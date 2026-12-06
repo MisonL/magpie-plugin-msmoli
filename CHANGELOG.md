@@ -1,0 +1,208 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+### Added
+
+- `docs/` manual, split out of the README; the README is now the landing page.
+- `AGENTS.md` with the repository's commands, boundaries, masking contract,
+  and file map.
+- Connection-string password masking (`scheme://user:password@host`) and
+  `PASSWORD=`/`PASSWD=` assignment masking.
+
+### Changed
+
+- The terminal masks a base64 body with `+` or `=` past the shape readers'
+  bound whole, instead of masking only its first part.
+- A long lowercase run with no word's vowel share is treated as a key.
+- A page of one-character middot pieces, slash cells or key-shaped cells
+  (`a·b·…`, `a/1/…`, `AbCd1234/…`) is read in linear time: the word walk
+  reads at most 4 096 pieces, a run of key characters is probed once instead
+  of once per position, and words of one or two characters pass the word pass
+  by. A 4 MB page of these shapes dropped from 26–38 s of cpu to 5–11 s.
+- README install, accounts, check-in, privacy, scope, and troubleshooting
+  details now live in `docs/`.
+
+### Fixed
+
+- An already masked `PASSWORD=` value is not masked again, and its field name
+  is not taken for a key on a second pass.
+- All-caps constants with underscores (`CHECKIN_BUDGET_MS`, `DEFAULT_TIMEOUT`,
+  `REQUEST_TIMEOUT`) are no longer mistaken for keys and masked.
+- Constant names made of several capitalised words (`DEFAULT_TIMEOUT_SECONDS`)
+  are kept as written; so are two-word names that spell words
+  (`DEFAULT_THRESHOLD`, `REQUEST_THRESHOLD`) and a name with one lowercase word
+  inside it (`CN_ORIGINandINTL_ORIGIN`, `CN_ORIGIN and INTL_ORIGIN`). The
+  two-group all-caps key shape (`ABCDEFGH_IJKLMNOP`) keeps its mask.
+- A key cut by a bare middot or bullet inside one word
+  (`ark-AbCd1234·EfGh5678…`, `AbCd1234+/Ef·Gh5678…`, `hf_AbCd…·…`) is masked
+  whole on the terminal instead of printing its first cell or leaving eight
+  characters at the seam.
+- A key the display cut into path segments
+  (`/keys/sk-ant-a/pi03-AbC/…`, `C:\keys\SG.AbCd1\…`,
+  `/keys/AbCd1234/+/EfGh56/…`) is masked whole on both doors, and the folders
+  before and after it stay as written.
+- A masked path value (`/keys/AbCd…12==`, `/keys/sk-a…7890`) is not read as a
+  display cut again on a second pass; the terminal's output is idempotent.
+- A middot-cut key inside a page-sized token (`a·b·…` up to 4 MB, past the
+  4 096-character token skip) is masked whole on the terminal instead of
+  printing its front beside the mask.
+- A vendor key glued to the tail of a long blob (`aaaa…xoxb-…` is one word to
+  the readers) is masked whole on the terminal; the whole-word key test is
+  never skipped for a long word.
+- A masked page is not read as a key again on a second pass
+  (`a1a1…1a1a/1/a/…` stayed as it was; the folded copy's dots had rebuilt a
+  "key" from the mask and the text after it and collapsed the page to nine
+  characters).
+- A key cut into path segments beside masks the page readers wrote, and one
+  whose base64 padding is glued to the page's next cell
+  (`IjKl9012==a/1/…`), is masked whole on the terminal: a span is cut at the
+  masks and each stretch between them is read on its own, and "=" padding is
+  recognized inside its segment.
+- A base64 key glued to a word or a page (`AbCd1234+/EfGh5678+/IjKl9012==aaaa`,
+  or beside a long page on either side) is masked on the card too: the reading
+  runs after the join passes, anchors on the "=" padding, and keeps phrases
+  with a plus, arithmetic, "name=value" and regex character classes as
+  written. Its walks are bounded by the body's own 256 characters: a page
+  whose plus marks sit at its head walked 800 million characters and took
+  45 s of cpu on the card before the bound (measured), and now reads in
+  fractions of a second.
+- The card's b64 reading also reads the full-width spelling of the key
+  (`ＡｂＣｄ１２３４＋／…＝＝aaaa`): the run folds to its ASCII form one
+  character per index and is masked as that form would be. It printed whole
+  on every card door before (measured, also before the b64 reading existed).
+- A base64 key whose padding is a single "=" (`…9012=aaaa`, 23 data
+  characters and one "=") is masked whole on both doors, glued to a word or
+  inside a page of path segments. A character class's "/=" pairs
+  (`[A-Za-z0-9+/=_.-]`) and "name=value" chains stay as written.
+- A macOS temporary walk (`/var/folders/<xx>/<random>_…/T/…`) is not read as
+  a display-cut key on either door: a cut inserts its separator at a fixed
+  width, so its interior pieces are that width and only its last one can be
+  short — the one-character `T` folder is a path's own. Measured on a
+  prepublish run whose mkdtemp name carried two case flips: the folder the
+  message named printed masked (`/var/folders/hq/q19j…bSuN`).
+- A full-width base64 key glued behind a word is masked on the terminal too:
+  the run folds to its ASCII form one code point per index and is read as
+  that form, the same reading the card got in the previous entry. It printed
+  whole before (measured), the "==" spelling included.
+- A base64 key cut into slash segments with a single "=" of padding
+  (`AbCd1234/EfGh5678/IjKl9012=aaaa`) is masked on the card; the terminal's
+  path-cut reading reads it too. Both printed it whole before (measured; the
+  released 0.3.0 card leaks the same text).
+- A key the display cut into path segments inside a page of numbered path
+  segments (`1/1/…/AbCd1234/+/EfGh56/…`, `123/…`, key at either end or in
+  the middle) is masked whole on the terminal, and so is one whose base64
+  padding is followed by another path segment (`/keys/…9012==/info`). A "="
+  that is not its segment's padding (a quoted regex class) is still text.
+- A long base64 body in its full-width spelling (a page of
+  `ＡｂＣｄ１２３４＋／…` glued behind a word) is masked whole on both doors:
+  past the readers' 256-character window the body printed its tail from the
+  first clear character after the window (measured). The long-body reading
+  (97–4 096 characters with a "+" or "=" inside) now runs on the folded run
+  before the window search.
+- A key glued to a page longer than the terminal's 32 KiB reading chunk is
+  masked whole across the cut: the page's one-letter run was taken for the
+  page, and the key's middle — runs under the shape floors, sitting between
+  its "+" and "/" — printed between the page's mask and the key's own ends
+  (measured, 32 754-character page). A word carrying "/" that is at least 97
+  characters of the key alphabet and ends in padding (or holds "==", or a
+  "+" beside a case mix) is now read as one key. Shorter words stay with the
+  run and path readings: taking them here masked a regex character class
+  (`[A-Za-z0-9+/=_-]`) and the quoted samples in this file's own comments.
+- A key pasted with an invisible character in front of it, or with a Hangul
+  filler (U+115F, U+1160, U+3164, U+FFA0 — blank, but Unicode letters, so no
+  invisible class named them) inside its body or beside its padding, is
+  masked whole on both doors: the invisible step asked for a key character on
+  both sides of the run, so a mark in front of the token stopped every
+  reading and the key printed whole behind it (measured 2026-12-05), and a
+  filler cut the spans in two. A mark in front is now stepped over when eight
+  or more key-alphabet characters follow — a key's body clears that, while a
+  regular expression's character class keeps its invisible members — and the
+  fillers joined the invisible class. The terminal's scrub pipeline steps the
+  mark before its own shape passes, which had half-masked a key and left the
+  rest for arg(). A braille blank (U+2800) is a visible-width cell and is
+  left alone; an invisible character with nothing key-shaped after it keeps
+  its text.
+- A key cut by a line break or a blank is masked whole on the card: every
+  word reading judges one word, and a body cut in two is two words under
+  every floor — the first half printed beside a mask over the second
+  ("AbCd1234+/Ef\nGh56…aaaa" on every door, measured 2026-12-05; the "=="
+  family survived because maskSpaced's run reading joins across blanks, the
+  single "=" families had no such joiner). The chain of b64 pieces is joined
+  and handed to the two readers that own the uncut form — the b64 run
+  reading and the path-cut reading — and only a body either of them masks is
+  masked; a frame in front ("token=") keeps its name and the mask stands for
+  the value alone, and a chain past 4 096 characters is a page, not a key. An
+  AWS secret cut by a space ("wJalr…/K7MDENG/bPxRfi CYEXAMPLEKEY") is one
+  mask now instead of three.
+- A key cut by inline markup (`<b>AbCd1234+/Ef</b><span>Gh5678+/
+  IjKl9012==</span>`, `<em>AbCd1234+/EfGh</em> 5678+/IjKl9012==`) is masked
+  piece by piece on both doors: the word readings judge one word, and the
+  tags' own letters broke every shape question, so the halves' windows
+  printed beside a mask (measured 2026-12-06). The tags are markup around one
+  key: the chain of pieces (a blank or a tag run between them) joined is
+  asked the door's own questions and, when it reads as a key, each piece is
+  masked where it stands — tags, their order, and a frame's name ("token=")
+  stay as written. A plain grid of cells (`<td>9f8e7d6c</td>…`) is the cell
+  readings' own and keeps its single mask, and prose markup keeps its words.
+- A query string glued to a key with "&" (`access_token=<b64 key>&x=1`,
+  `wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY&page=2`, the URL and the bare
+  forms alike) is masked whole on the terminal and the parameter prints as
+  typed behind the mask: the framed walk's last word held the key's tail and
+  the next parameter together, failed the key alphabet, and the run stopped
+  before it — the front's mask and the tail's own mask printed with the key's
+  slash between them in the clear (measured 2026-12-06, "wJal…DENG/bPxR…EKEY"
+  and "AbCd…678+/IjKl9012==" with "&x=1" behind them). The walk now reads the
+  word's key-material front when "&" follows it — the query separator, or the
+  head of a quoted entity — and stops there, so the parameter stays readable.
+  The terminal also no longer reads its own masked URL value as a display cut
+  on the second pass ("child: https://h/…ge=2" for the whole segment); a
+  display-cut value with a digit and a case mix is still read across its mark.
+- A token with no vendor front wrapped onto three or more lines is one mask:
+  the framed walk stopped at its 96-character bound, so a 60-column wrap of a
+  JWT was masked as two — the pieces up to the bound joined, the rest was read
+  again, and the seam kept four characters of either mask in the clear
+  ("dXJl" + "LW5v", measured 2026-12-06, at every wrap width past two lines).
+  The walk now reads on to the same 4 096-character bound the other readings
+  use; a wrapped sentence keeps its words, and no line of this repository's
+  own text reads differently.
+- A vendor key inside a path is masked from the whole front on both doors:
+  the folder reading judged the front by its first piece ("sk" of "sk_live_",
+  two letters) and kept the rest as a folder, printing ten contiguous
+  characters of the key beside the mask ("sk_live_AbCd", folds to
+  "skliveabcd", measured 2026-12-06; "sk-ant-" and "sk-proj-" the same). The
+  front is now the whole vendor front, and a four-letter front keeps its
+  folder as the README promises ("/tmp/ghp_16C7…"). A SendGrid key inside a
+  path is one mask: its own dots cut it into two that met with "Kl90.AbCd" in
+  the clear. The path's own output is not read again as a display cut (the
+  folders stayed as written), while a bare "ghp_AbCd…QrSt" is still a display
+  cut and is still masked.
+- A known secret echoed behind a frame is masked whatever the piece: the
+  shared-tail rule read the frame's "=" or ":" as another token's padding and
+  left "token=<twelve characters of the secret>" whole on the terminal
+  (measured 2026-12-07; a frame's mark is not key material). A piece glued to
+  real key material still stays with the other token.
+- A capitalised word after a key is not read into its mask: the framed walk
+  broke at a word with no capital, and a sentence's first word has one —
+  "error: <key>\nPlease retry" joined "Please" into the key, whose mask then
+  showed "ease" of it and the next line lost its first letters (measured
+  2026-12-07). Words shaped like written words ("Please", "Thanks") are the
+  text's; key material that alternates case or carries a digit or a longer
+  run is still joined into one mask.
+
+## [0.3.0] - 2026-11-12
+
+The package release documented by this repository: two-site ModelScope
+check-in, the usage card, the sync CLI, and masked output.
+
+## [0.2.0] - 2026-11-04
+
+International-site support (`modelscope.ai`) alongside `modelscope.cn`.
+
+## [0.1.0] - 2026-11-03
+
+Initial release for `modelscope.cn`.
