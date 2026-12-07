@@ -9090,7 +9090,12 @@ test("a read-back that finds a different token says login did not land", (t) => 
     mkdirSync(join(dir, "data"))
     writeFileSync(join(dir, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
     const launcher = join(dir, "magpie")
-    writeFileSync(launcher, "#!/bin/sh\nprintf '%s' '{\"accounts\":{\"modelscope\":{\"type\":\"api\",\"key\":\"ms-bbbb1111-cccc-2222-dddd-333344445555\"}}}' > \"$FAKE_WRITE\"\nexit 0\n")
+    // the token rides in on stdin. A launcher that exits without reading it
+    // races the write: when the shell closes first, spawnSync answers EPIPE
+    // and the run reports "跑不动" — measured red once on the clock (18) job
+    // with the same tree green on three runs around it. Drain stdin first, so
+    // the write always lands and the launcher's own work decides the outcome.
+    writeFileSync(launcher, "#!/bin/sh\ncat >/dev/null\nprintf '%s' '{\"accounts\":{\"modelscope\":{\"type\":\"api\",\"key\":\"ms-bbbb1111-cccc-2222-dddd-333344445555\"}}}' > \"$FAKE_WRITE\"\nexit 0\n")
     chmodSync(launcher, 0o755)
     const r = spawnSync(process.execPath, [bin, "--dir", join(dir, "data"), "--magpie", launcher, "--to-plugin"], {
       encoding: "utf8",
