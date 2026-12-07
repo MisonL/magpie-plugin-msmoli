@@ -8331,7 +8331,17 @@ export async function MsmoliPlugin(input) {
                   amount: usedToday,
                   limit: earnedToday,
                   unit: "魔粒",
-                  resetsAt: earliest,
+                  // The host's contract says resetsAt is when the window
+                  // resets, and runsOutAt is "when the soonest credits left
+                  // in it are lost, apart from its reset". The daily grants'
+                  // soonest expiry is the latter: sent as resetsAt it made
+                  // magpie 0.1.5861 read the countdown as a reset that had
+                  // already passed and stamp the card "expired window;
+                  // current allowance unknown" from that minute on (measured
+                  // 2026-12-07: reset Dec 7 10:03, not read since). There is
+                  // no window reset to name — credits arrive daily and
+                  // expire 24 h after they land — so no resetsAt is sent.
+                  runsOutAt: earliest,
                   span: 86400,
                 },
               ],
@@ -8358,7 +8368,6 @@ export async function MsmoliPlugin(input) {
                   amount: 0,
                   limit: 0,
                   unit: "魔粒",
-                  resetsAt: "",
                   span: 86400,
                 },
               ],

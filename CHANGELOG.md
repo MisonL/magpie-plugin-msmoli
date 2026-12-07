@@ -193,6 +193,13 @@ All notable changes to this project are documented here. The format follows
   2026-12-07). Words shaped like written words ("Please", "Thanks") are the
   text's; key material that alternates case or carries a digit or a longer
   run is still joined into one mask.
+- The card's countdown rides the host contract's `runsOutAt` (when the
+  soonest credits left are lost), not `resetsAt` (when the window resets):
+  magpie read the daily grants' expiry as a reset that had already passed and
+  stamped the real card "reset Dec 7 10:03, not read since · expired window;
+  current allowance unknown" from that minute (measured 2026-12-07 on
+  magpie 0.1.5861). There is no window reset to name — credits arrive daily
+  and expire 24 h after they land — so no `resetsAt` is sent any more.
 
 ## [0.3.0] - 2026-11-12
 

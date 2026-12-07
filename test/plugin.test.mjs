@@ -1905,7 +1905,7 @@ test("a ModelScope time is parsed as Beijing time, whatever the host's zone", as
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
       // <tomorrow> 00:00:24 +08:00 is the day before at 16:00:24Z
       const want = new Date(`${tomorrow}T00:00:24+08:00`).toISOString()
-      assert.equal(u.windows[0].resetsAt, want)
+      assert.equal(u.windows[0].runsOutAt, want)
     },
   )
 })
@@ -3801,9 +3801,9 @@ test("a pluginLeft entry that is not a record is skipped, not tripped over", asy
 
 test("the countdown reads the daily grants only, not every EARN row", async () => {
   // A promo credit (infocomplement_*) carries its own expiry and can be gone
-  // before the daily batch is. resetsAt is the daily batches' soonest loss —
+  // before the daily batch is. runsOutAt is the daily batches' soonest loss —
   // the comment on that loop says so — so a promo must not move it: the card
-  // would point its ↻ at a grant that is not the one the user claims every
+  // would count down to a grant that is not the one the user claims every
   // day. Both `&&`s of that condition can be widened to `||` without any
   // other test noticing, so the row has to be here.
   const promo = day({
@@ -3820,7 +3820,7 @@ test("the countdown reads the daily grants only, not every EARN row", async () =
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, `${tomorrow}T01:46:41.000Z`, `the daily grant is the countdown, not the promo: ${u.windows[0].resetsAt}`)
+      assert.equal(u.windows[0].runsOutAt, `${tomorrow}T01:46:41.000Z`, `the daily grant is the countdown, not the promo: ${u.windows[0].runsOutAt}`)
     },
   )
 })
@@ -3834,7 +3834,7 @@ test("an expiry the plugin cannot parse resets nothing, rather than 1970", async
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, "", "an unparseable expiry is no reset time")
+      assert.equal(u.windows[0].runsOutAt, "", "an unparseable expiry is no reset time")
     },
   )
 })
@@ -4192,7 +4192,7 @@ test("usage resets at the earliest grant that is still running", async () => {
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
       const want = new Date(Date.parse(`${at(2 * 3600e3).replace(" ", "T")}+08:00`)).toISOString()
-      assert.equal(u.windows[0].resetsAt, want, `the soonest still-running grant: ${u.windows[0].resetsAt}`)
+      assert.equal(u.windows[0].runsOutAt, want, `the soonest still-running grant: ${u.windows[0].runsOutAt}`)
     },
   )
 })
@@ -4222,7 +4222,7 @@ test("the countdown follows a grant from yesterday that has not run out yet", as
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
       const want = new Date(Date.parse(`${at(3 * 3600e3).replace(" ", "T")}+08:00`)).toISOString()
-      assert.equal(u.windows[0].resetsAt, want, `yesterday's grant expires first: ${u.windows[0].resetsAt}`)
+      assert.equal(u.windows[0].runsOutAt, want, `yesterday's grant expires first: ${u.windows[0].runsOutAt}`)
       // and it is not counted as today's grant
       assert.equal(u.windows[0].limit, 200, "yesterday's amount is not today's")
     },
@@ -4252,7 +4252,7 @@ test("a grant that already expired is not the moment the credits run out", async
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
       const want = new Date(Date.parse(`${at(20 * 3600e3).replace(" ", "T")}+08:00`)).toISOString()
-      assert.equal(u.windows[0].resetsAt, want, `an expired grant is behind us, not ahead: ${u.windows[0].resetsAt}`)
+      assert.equal(u.windows[0].runsOutAt, want, `an expired grant is behind us, not ahead: ${u.windows[0].runsOutAt}`)
     },
   )
 })
@@ -4836,7 +4836,7 @@ test("a time that is not a time is refused instead of rolled over", async () => 
       },
       async () => {
         const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-        assert.equal(u.windows[0].resetsAt, "", `${why} is no time at all: ${JSON.stringify(u.windows[0])}`)
+        assert.equal(u.windows[0].runsOutAt, "", `${why} is no time at all: ${JSON.stringify(u.windows[0])}`)
       },
     )
   }
@@ -4851,7 +4851,7 @@ test("a time that is not a time is refused instead of rolled over", async () => 
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, `${nextYear}-10-05T01:13:40.000Z`, "the control stamp is a time")
+      assert.equal(u.windows[0].runsOutAt, `${nextYear}-10-05T01:13:40.000Z`, "the control stamp is a time")
     },
   )
   // a late-evening stamp, for the round-trip check's own +8: taken with 9
@@ -4867,7 +4867,7 @@ test("a time that is not a time is refused instead of rolled over", async () => 
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, `${nextYear}-10-05T15:30:00.000Z`, "a 23:30 expiry is a time")
+      assert.equal(u.windows[0].runsOutAt, `${nextYear}-10-05T15:30:00.000Z`, "a 23:30 expiry is a time")
     },
   )
   // the year is four digits, not "three or more": a stamp whose year lost a
@@ -4883,7 +4883,7 @@ test("a time that is not a time is refused instead of rolled over", async () => 
       },
       async () => {
         const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-        assert.equal(u.windows[0].resetsAt, "", `a ${stamp.split("-")[0].length}-digit year is no time: ${JSON.stringify(u.windows[0])}`)
+        assert.equal(u.windows[0].runsOutAt, "", `a ${stamp.split("-")[0].length}-digit year is no time: ${JSON.stringify(u.windows[0])}`)
       },
     )
   }
@@ -4919,7 +4919,7 @@ test("a time at the edge of every range is still a time", async () => {
       },
       async () => {
         const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-        assert.equal(u.windows[0].resetsAt, want, `${why} is a time: ${JSON.stringify(u.windows[0])}`)
+        assert.equal(u.windows[0].runsOutAt, want, `${why} is a time: ${JSON.stringify(u.windows[0])}`)
       },
     )
   }
@@ -6141,7 +6141,7 @@ test("a time that carries a zone is not read as Beijing time", async () => {
       },
       async () => {
         const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-        assert.equal(u.windows[0].resetsAt, "", `${stamp} carries a zone or junk we do not read`)
+        assert.equal(u.windows[0].runsOutAt, "", `${stamp} carries a zone or junk we do not read`)
       },
     )
   }
@@ -6156,7 +6156,7 @@ test("a time that carries a zone is not read as Beijing time", async () => {
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, `${F}T01:13:40.000Z`, "the bare stamp is a time")
+      assert.equal(u.windows[0].runsOutAt, `${F}T01:13:40.000Z`, "the bare stamp is a time")
     },
   )
 })
@@ -6176,7 +6176,7 @@ test("a February that has no 30th is no time at all", async () => {
     },
     async () => {
       const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].resetsAt, "", "an impossible date is no date at all")
+      assert.equal(u.windows[0].runsOutAt, "", "an impossible date is no date at all")
     },
   )
 })
@@ -13608,7 +13608,7 @@ test("a still-running grant on the page past yesterday is not missed by the coun
   )
   assert.ok(!r.error, r.error)
   // day()'s own expire_at is "${tomorrow} 00:00:24" Beijing — 16:00:24Z a day earlier
-  assert.match(r.windows[0].resetsAt, /T16:00:24\.000Z$/, JSON.stringify(r.windows[0]))
+  assert.match(r.windows[0].runsOutAt, /T16:00:24\.000Z$/, JSON.stringify(r.windows[0]))
 })
 
 test("a courtesy page that refuses the token does not undo the claim", async () => {
@@ -18427,7 +18427,7 @@ test("a page without a total does not end the walk while the rows outnumber the 
   )
   assert.ok(!r.error, r.error)
   const want = new Date(Date.parse(`${at(2 * 3600e3).replace(" ", "T")}+08:00`)).toISOString()
-  assert.equal(r.windows[0].resetsAt, want, `the sooner grant was never read: ${urls.join(", ")}`)
+  assert.equal(r.windows[0].runsOutAt, want, `the sooner grant was never read: ${urls.join(", ")}`)
 })
 
 test("a value cut by a wide blank whose halves no shape names is one mask", () => {
