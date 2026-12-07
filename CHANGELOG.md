@@ -29,6 +29,21 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A query string glued to a cut key's cell (`… · e4d3c2b1a0&page=2`) is the
+  page's, not the key's: the grid, chain and split readers on both doors now
+  take the material in front of the `&` and print the tail behind the mask.
+  Every door printed the last cell whole (10 contiguous characters) and the
+  terminal printed a two-cell digest whole.
+- A display-cut value in a compact JSON frame (`{"key":"AKIAIOSF...MPLE"}`)
+  is masked on both doors; the label readers knew `key=value` and
+  `key: value` but not the compact spelling.
+- A value cut by a wide blank behind an entity-written quote
+  (`token=&quot;wJalr…    bPxR…&quot;`) is masked whole on the card; the
+  wide-cut reader knew the quote mark but not its entity or percent spelling.
+- A sentence that opens with a digit-bearing name (`qwen2026 is …`,
+  `ModelScope20261031 is a provider id`, `ECONNREFUSED 127.0.0.1:8080`) is
+  kept as written: the sentence guards' head test knew only pure letters, and
+  the run readers masked the whole sentence as one key's cut.
 - An already masked `PASSWORD=` value is not masked again, and its field name
   is not taken for a key on a second pass.
 - All-caps constants with underscores (`CHECKIN_BUDGET_MS`, `DEFAULT_TIMEOUT`,

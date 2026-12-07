@@ -1781,6 +1781,34 @@ const tailSplit = (t) => {
 // are the caller's to read. (The walk used to return its first hit, and the
 // caller re-entered the whole reading on the rest of the text — a page of
 // 1000 UUIDs took 16 s, four times longer for twice the page.)
+// a sentence's head: a name carrying a year or a version, a host:port, or a
+// word in capitals ("qwen2026", "ModelScope20261031", "ECONNREFUSED",
+// "127.0.0.1:7890"). A key's own heads carry more case flips, a vendor front,
+// or digits inside their pieces, and fail this.
+const proseHead = (h) => {
+  const caps = (h.match(/[A-Z]/g) ?? []).length
+  if (/^[A-Za-z][A-Za-z0-9]{3,}$/.test(h) && /[a-z]/.test(h) && caps <= 2) return "word"
+  if (/^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(h)) return "ip"
+  if (/^[A-Za-z][A-Za-z0-9.-]*:\d{1,5}$/.test(h) && /[a-z]/.test(h) && caps <= 2) return "ip"
+  if (/^[A-Z]{4,16}$/.test(h) && /[aeiouy]/i.test(h)) return "caps"
+  return ""
+}
+// ...and a piece of it: a word, a short word of letters, a hyphenated word, or
+// a word with a numeral tail ("qwen2026", "Node18"). Behind a host:port or a
+// word in capitals, a piece in capitals ("refused the CONNECT") or another
+// host:port is the sentence's too. A key's pieces keep digits inside them or
+// flip case, and fail every arm here.
+const prosePiece = (raw, head) => {
+  const t = raw.replace(/^[^A-Za-z0-9]+/, "").replace(/[^A-Za-z0-9]+$/, "")
+  const wordLike = (w) => /^[A-Za-z]+$/.test(w) && /[a-z]/.test(w) && /[aeiouy]/i.test(w)
+  if (wordLike(t) || /^[A-Za-z]{1,3}$/.test(t) || /^[A-Za-z]+(?:-[A-Za-z]+)+$/.test(t)) return true
+  if (/^[A-Za-z]+[0-9]{1,8}$/.test(t) && /[a-z]/.test(t) && /[aeiouy]/i.test(t) && (t.match(/[A-Z]/g) ?? []).length <= 2) return true
+  if (head !== "word") {
+    return /^[A-Z]{2,16}$/.test(t) || /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(t) || (/^[A-Za-z][A-Za-z0-9.-]*:\d{1,5}$/.test(t) && /[a-z]/.test(t))
+  }
+  return false
+}
+
 function splitKeys(s) {
   // a page of one- and two-character pieces is the worst case for a walk that
   // starts at every piece, and no value this long is one key cut up (a 32 KiB
@@ -1935,6 +1963,19 @@ function splitKeys(s) {
             break
           }
         }
+        // a query string glued to the piece is the page's: the piece is the
+        // material in front of the '&', the run ends here, and the tail
+        // prints behind the mask
+        const [tq] = splitQuery(pieces[k].text)
+        if (tq !== pieces[k].text && piece(tq)) {
+          const body = joined + tq
+          if (body.length >= 12 && /\d/.test(body) && isKey(body, false)) {
+            hits.push({ from: pieces[from].at + ent0.length, to: pieces[k].at + tq.length, body })
+            resume = k + 1
+            best = -1
+            break
+          }
+        }
         break
       }
       // a long numeral after the key is a count or a year, not the key's own
@@ -1970,6 +2011,10 @@ function splitKeys(s) {
     // as one at the second of them too, and masking there left the last piece
     // to the per-word pass ("ghp_…9012·IjKl…7890")
     if (best > 0) {
+      // a sentence is the text's, not one key's cut (the card's guard):
+      // "ModelScope20261031 is a …" read as a head and pieces
+      const head0 = proseHead(headText)
+      if (head0 && pieces.slice(from, best + 1).every((p) => prosePiece(p.text, head0))) continue
       const last = pieces[best]
       // (the body is the pieces the walk took, not the running join: the
       // short word behind a middot is the key's end and is only moved into
@@ -1998,6 +2043,18 @@ const capsPiece = (w) => /^[A-Z0-9]{4,}$/.test(w) && /[A-Z]/.test(w)
 // lastIndex from one call to the next and answer false on the second look
 const tokenShaped1 = new RegExp(tokenShaped.source, "iu")
 const keyedBody = (body) => (body.match(/[a-z][A-Z]/g) ?? []).length >= 2 && /[A-Z]/.test(body) && /[a-z]/.test(body)
+// a query string glued to a piece ("e4d3c2b1a0&page=2", "…&amp;page=2&n=1") is
+// the page's, not the key's: the run reads the material in front of the first
+// '&', the walk stops at the tail, and the tail prints behind the mask. A bare
+// '&' names no value ("Tom&Jerry") and is no query — the word keeps its old
+// reading and still breaks the run there. The card door keeps the twin.
+const QUERY_TAIL = /^(?:&(?:amp;)?[A-Za-z][A-Za-z0-9_-]*(?:=[^\s&]*)+)+/
+const splitQuery = (w) => {
+  for (let i = w.indexOf("&"); i > 0; i = w.indexOf("&", i + 1)) {
+    if (QUERY_TAIL.test(w.slice(i))) return [w.slice(0, i), w.slice(i)]
+  }
+  return [w, ""]
+}
 const maskCut = (s) => {
   // a body of many KiB of one-character words costs far more reading than a
   // card ever shows: past 32 KiB the pass is skipped, and the other readings
@@ -2107,13 +2164,17 @@ const maskCut = (s) => {
     // one character per word. Anything else is the per-word pass's
     // ("spawnSync /tmp/…" is a sentence, not a cut).
     const w0 = words[i][0]
+    // a query string glued to the head is the page's: every question the head
+    // is asked is asked of the material in front of the '&', and the tail
+    // falls inside the span the mask covers
+    const wq0 = splitQuery(w0)[0]
     // a key cut once by a space whose halves flip case every character
     // ("AbCdEfGh IjKlMnOpQrSt"): neither half is a word — a word keeps three
     // of its letters in one case in a row — and the join reads as a key. The
     // run walk below took each half for a long piece of prose and ended before
     // the mask, so the pair is read here, before the heads.
     const flipGroup = (w) => w.length >= 4 && /^[A-Za-z]+$/.test(w) && /[a-z]/.test(w) && /[A-Z]/.test(w) && !/[a-z]{3,}/.test(w) && !/[A-Z]{3,}/.test(w)
-    if (flipGroup(w0) && i + 1 < words.length && /^[ \t\u00a0\u3000]+$/.test(gap(i + 1))) {
+    if (flipGroup(wq0) && i + 1 < words.length && /^[ \t\u00a0\u3000]+$/.test(gap(i + 1))) {
       const joined = w0 + words[i + 1][0]
       if (flipGroup(words[i + 1][0]) && joined.length >= 20 && isKey(joined, false)) {
         out.push(s.slice(from, at(i)), mask(joined))
@@ -2126,43 +2187,43 @@ const maskCut = (s) => {
     // together ("A K I A IOSF…" is the README's own example) — a single
     // short word beside a long one is not a head, and asking after it at
     // every position is what made a body of them quadratic
-    const tiny = w0.length <= 2 && words[i + 3] !== undefined && words.slice(i, i + 4).every((x) => x[0].length <= 2)
-    const msHead = /^ms-/i.test(w0) && !isKey(w0) && !/^ms-[\x21-\x7e]{11,}$/i.test(w0)
+    const tiny = wq0.length <= 2 && words[i + 3] !== undefined && words.slice(i, i + 4).every((x) => x[0].length <= 2)
+    const msHead = /^ms-/i.test(wq0) && !isKey(wq0) && !/^ms-[\x21-\x7e]{11,}$/i.test(wq0)
     // a key cut inside a mixed-case word ("wJal rXUt nFEM …" is an AWS
     // secret): the join has to be a key of its own, which a sentence's first
     // word after a path is not
-    const mixedHead = w0.length <= 16 && /[a-z]/.test(w0) && /[A-Z]/.test(w0) && !/^[A-Z][a-z]+$/.test(w0)
+    const mixedHead = wq0.length <= 16 && /[a-z]/.test(wq0) && /[A-Z]/.test(wq0) && !/^[A-Z][a-z]+$/.test(wq0)
     // a vendor front itself cut in two ("xox b-1 234 …", "ghp _1234 …"): the
     // front is not a word any floor keeps, and the cut falls inside it
     const frontish =
-      w0.length <= 5 &&
-      /^[A-Za-z]+$/.test(w0) &&
+      wq0.length <= 5 &&
+      /^[A-Za-z]+$/.test(wq0) &&
       i + 1 < words.length &&
-      (VENDOR.test(w0 + words[i + 1][0]) || VENDOR.test(w0 + words[i + 1][0].slice(0, 2)))
+      (VENDOR.test(wq0 + words[i + 1][0]) || VENDOR.test(wq0 + words[i + 1][0].slice(0, 2)))
     // a piece of a digest ("9f8e 7d6c …", "9f8e·7d6c·…", "123e4567-e"): hex
     // with a digit in it, which no word of prose is, and the hyphens a UUID's
     // pieces carry. The card reads the same run
     const digestPiece = (w) => /[0-9]/.test(w) && /^[0-9a-f-]+$/i.test(w) && !/^-+$/.test(w)
-    const hexHead = digestPiece(w0)
+    const hexHead = digestPiece(wq0)
     // a key written in one lower-case alphabet ("abcd1234efgh 5678ijkl9012
     // mnop3456"): the card takes the same run, and no head reading above does
     // — a piece of it is no vendor front, carries no capital, is no digest and
     // is longer than a front's. The run still has to read as one key joined
     // below, so a page of words with numerals is not taken
-    const lcHead = w0.length >= 4 && /^[a-z0-9]+$/.test(w0) && /[0-9]/.test(w0) && /[a-z]/.test(w0)
+    const lcHead = wq0.length >= 4 && /^[a-z0-9]+$/.test(wq0) && /[0-9]/.test(wq0) && /[a-z]/.test(wq0)
     // a head behind a frame's punctuation ("key=AK IA…", a JSON quote, a
     // bracket): the key material is what follows the frame, and the frame
     // itself is kept as printed. Two characters of it at least — a single
     // letter behind a frame is the per-word pass's ("NickName=[A") — and the
     // run still has to read as a key below
-    const { mat } = frameAt(w0)
+    const { mat } = frameAt(wq0)
     // a word with no frame may carry the key's head inside it ("no key
     // ms-aaaa…"): its part that reads as a digest. A path is not read that
     // way ("/tmp/ms-ZZZZ…" is masked as the token it is, by the per-word pass)
     // (a bare short numeral is no key's band either: "字ＡＢＣ12" carries a
     // "12", and reading that as a head made every word of a page one. A key
     // behind a frame is four characters at least, or carries a letter)
-    const band = /[\\/]/.test(w0) || fronted(w0) ? undefined : (w0.match(/[A-Za-z0-9]+/g) ?? []).find((b) => digestPiece(b) && (b.length >= 4 || /[A-Za-z]/.test(b)))
+    const band = /[\\/]/.test(wq0) || fronted(wq0) ? undefined : (wq0.match(/[A-Za-z0-9]+/g) ?? []).find((b) => digestPiece(b) && (b.length >= 4 || /[A-Za-z]/.test(b)))
     // (a word that opens with a vendor front is the key's from its first
     // character: a digest band inside it — the "12" of "ghp_12" — is not a
     // frame, and the four characters the mask shows would be that band)
@@ -2171,7 +2232,7 @@ const maskCut = (s) => {
 // a run that began there never read as a key whole — the prose break ended it
 // and two keys in one sentence were masked as one span ("the log said
 // 9f8e…4000" swallowed "and then")
-    const t0 = mat !== w0 && mat.length >= 2 ? mat : band && band.length >= 2 && !VENDOR.test(w0) && !/^ms-/i.test(w0) ? (w0.indexOf(band) === 0 && isKey(w0, false) ? w0 : band) : w0
+    const t0 = mat !== wq0 && mat.length >= 2 ? mat : band && band.length >= 2 && !VENDOR.test(wq0) && !/^ms-/i.test(wq0) ? (wq0.indexOf(band) === 0 && isKey(wq0, false) ? wq0 : band) : wq0
     // the head's key material with its frame kept outside the mask
     const tailHead = t0 !== w0
     // (a frame whose material is one character is no head's: "NickName=[1,"
@@ -2179,9 +2240,9 @@ const maskCut = (s) => {
     // shape can still start a run — a whole key-shaped word is the key
     // whatever stands in front of it — but being a mixed-case word behind a
     // frame is not enough)
-    const framedOne = mat !== w0 && mat.length < 2
-    if (!VENDOR.test(w0) && !capsPiece(w0) && !msHead && !tiny && !mixedHead && !frontish && !hexHead && !tailHead && !lcHead) continue
-    if (framedOne && !VENDOR.test(w0) && !capsPiece(w0) && !msHead && !frontish && !hexHead && !lcHead) continue
+    const framedOne = mat !== wq0 && mat.length < 2
+    if (!VENDOR.test(wq0) && !capsPiece(wq0) && !msHead && !tiny && !mixedHead && !frontish && !hexHead && !tailHead && !lcHead) continue
+    if (framedOne && !VENDOR.test(wq0) && !capsPiece(wq0) && !msHead && !frontish && !hexHead && !lcHead) continue
     // two key-shaped words are two keys when a front shows on one of them:
     // one mask for both would hide the second's front ("ms-aaaa… ms-zzzz…"
     // is not one key). Two bare halves ("AbCd1234EfGh5678 AbCd1234EfGh5678")
@@ -2231,14 +2292,19 @@ const maskCut = (s) => {
     // (a front-led run is read past the 128-character prose bound: a
     // fine-grained GitHub PAT runs past ninety characters on its own, and a
     // bound there masked the front and left the rest beside the mask)
-    for (let k = i + 1; !pairOfKeys && k < words.length && k - i <= 48 && (body.length < 128 || VENDOR.test(t0)) && (/^[ \t\u00a0\u3000\r\n]+$/.test(gap(k)) || middotGap(k, w0, i)); k += 1) {
+    for (let k = i + 1; !pairOfKeys && k < words.length && k - i <= 48 && (body.length < 128 || VENDOR.test(t0)) && (/^[ \t\u00a0\u3000\r\n]+$/.test(gap(k)) || middotGap(k, wq0, i)); k += 1) {
       const x = words[k][0]
+      // a query string glued to a piece is the page's: the piece is asked as
+      // the material in front of the '&', the walk stops here, and the tail
+      // prints behind the mask
+      const xq = splitQuery(x)[0]
+      const xQt = splitQuery(x)[1]
       // a frame's closing mark — punctuation, a sentence's full stop, or a
       // quote written as an entity — glued to a piece ("…14174000&#34;") is the
       // frame's, not the key's: judged on its whole spelling the piece failed
       // the long-word guard and the walk broke there, and the key's second
       // half printed as written
-      const xg = tailSplit(x)[0]
+      const xg = tailSplit(xq)[0]
       // a word the shell spells as a long flag ("--status") is the text's:
       // joining it hid the rest of the line ("--dir … --status" printed
       // "--dir1…atus"), and a key's continuation is never spelled with a
@@ -2264,13 +2330,13 @@ const maskCut = (s) => {
       // cut into threes ends at "9ab" without it, and twenty-four characters
       // of the body stay on the terminal)
       if (
-        /^[a-z]{1,3}$/.test(x) &&
-        !VENDOR.test(x) &&
+        /^[a-z]{1,3}$/.test(xq) &&
+        !VENDOR.test(xq) &&
         (j > i || isKey(body)) &&
         !(keyPiecey(x) || nextPiecey(words[k + 1]?.[0]) || (x.length === 1 && /^[0-9a-f]$/i.test(x) && isKey(body)))
       ) break
       last = k
-      if (/[0-9]/.test(x) || VENDOR.test(x)) sawKey = true
+      if (/[0-9]/.test(xq) || VENDOR.test(xq)) sawKey = true
       // every piece is short enough or a vendor front; a word of a sentence in
       // between ("the log said") goes on only when what follows is key-shaped
       // again and the body has a capital or a digit — an echo's own words
@@ -2293,13 +2359,13 @@ const maskCut = (s) => {
       // the cut of a vendor front into capitals and digits ("xox b-1 234 567
       // 890 12- …"): the piece after the front starts with a digit, the pieces
       // are short, and none is a capitalised word ("Release", "Notes")
-      const capsy = i + 1 < words.length && /^-?[0-9]/.test(words[i + 1][0]) && x.length <= 16 && /[A-Z0-9]/.test(x)
-      body += x
-      pieces.push(x)
-      notePiece(x)
-      if (!sawHard && (/[A-Z]/.test(x) || /\d/.test(x))) sawHard = true
-      if (!anyDigit && /[0-9]/.test(x)) anyDigit = true
-      if (!anyCap && /[A-Z]/.test(x)) anyCap = true
+      const capsy = i + 1 < words.length && /^-?[0-9]/.test(words[i + 1][0]) && xq.length <= 16 && /[A-Z0-9]/.test(xq)
+      body += xq
+      pieces.push(xq)
+      notePiece(xq)
+      if (!sawHard && (/[A-Z]/.test(xq) || /\d/.test(xq))) sawHard = true
+      if (!anyDigit && /[0-9]/.test(xq)) anyDigit = true
+      if (!anyCap && /[A-Z]/.test(xq)) anyCap = true
       // the head is not a word of the run's own: "xoxb -123 4567 …" begins at
       // a front cut in two, and reading the front as prose ended the run
       // a piece joined by a middot or a bullet is key material whether or not
@@ -2314,7 +2380,7 @@ const maskCut = (s) => {
       // a hex-letter-only piece after key material with a digit ("bcdef",
       // the last group of a digest cut at twelve characters) is the key's,
       // not prose: the word-shaped guards read it as a lower-case word
-      if (prose && !(/^ms-/i.test(w0) && tokenShaped1.test(body) && msKey(body, false)) && !((keyAt(x) || /^[a-f]+$/i.test(x)) && sawHard)) continue
+      if (prose && !(/^ms-/i.test(wq0) && tokenShaped1.test(body) && msKey(body, false)) && !((keyAt(xq) || /^[a-f]+$/i.test(xq)) && sawHard)) continue
       // the body of a key cut by spaces: 20+, a key-shaped run in the head —
       // the front, or the word after it ("ghp_ 1234 AbCd…"; "sk-a nt-a pi03…"
       // is a vendor key whose body is all its pieces, and the head's run is
@@ -2330,7 +2396,7 @@ const maskCut = (s) => {
       // a lower-case run of four or more letters after the head is prose, or
       // a path's word ("/tmp/ms-ZZZZ…"): a key's pieces carry capitals or
       // digits
-      const plain = x.length > 4 && /^[a-z]{4,}$/.test(x) && !VENDOR.test(x)
+      const plain = xq.length > 4 && /^[a-z]{4,}$/.test(xq) && !VENDOR.test(xq)
       // a bare front (ghp_, sk-, xoxb-) is a word no key floor keeps, and the
       // pieces after it are the key; a vendor-like word that carries more than
       // the front ("sk-preset-20261031") is a provider id, and its run only
@@ -2378,10 +2444,21 @@ const maskCut = (s) => {
         (k - i >= 2 || !bareFront || bodyish)
       if (!cut) continue
       j = k
+      if (xQt) break
     }
     if (j === i) {
       if (!sawKey && last > i) i = last
       continue
+    }
+    // a sentence is the text's, not one key's cut (the card's guard): a
+    // wordy head and every piece a word — behind a host:port or capitals, a
+    // piece in capitals too
+    {
+      const head0 = proseHead(wq0)
+      if (head0 && words.slice(i, j + 1).every((x) => prosePiece(x[0], head0))) {
+        if (!sawKey && last > i) i = last
+        continue
+      }
     }
     // the head's frame is kept as printed and only its key material goes into
     // the mask ("key=AK IA…", "no key ms-aaaa…" loses none of its "no key")
@@ -2389,7 +2466,7 @@ const maskCut = (s) => {
     // frame in front of it ("(ghp_…") is kept, and the four characters the
     // mask shows are the key's, not the frame's leftovers
     const keep = s.slice(at(i), at(i) + w0.length).indexOf(t0)
-    const parts = [t0, ...words.slice(i + 1, j + 1).map((w) => w[0])]
+    const parts = [t0, ...words.slice(i + 1, j + 1).map((w) => splitQuery(w[0])[0])]
     // a word of nothing but punctuation is the frame's ("(… )"), not the
     // key's: the mask's last four characters are the key's own
     // a frame's closing mark glued to the last piece ("…14174000)") is the
@@ -2406,6 +2483,10 @@ const maskCut = (s) => {
       const popped = parts.pop().replace(/^[A-Za-z0-9]+/, "")
       tailP = popped === lastMark ? popped : lastMark + popped
     }
+    // a query tail that stopped the walk prints behind the mask: the page's
+    // own characters, no key material in them
+    const qTailOut = splitQuery(words[j][0])[1]
+    if (qTailOut && j > i && tailP === lastMark) tailP += qTailOut
     const keyText = parts.join("").replace(MASKED, "")
     out.push(s.slice(from, at(i) + keep), mask(keyText.replaceAll(MASKED, "")), tailP)
     from = end(j)
@@ -2705,6 +2786,15 @@ const cellGrid = (s, from = 0) => {
       let q = p
       while (q < s.length && q - p <= 25 && cellGridCh(cellGridAt(s, q))) q += cellGridAt(s, q).length
       if (firstQ < 0) firstQ = q
+      // a query string glued to the cell ("e4d3c2b1a0&page=2") is the page's:
+      // the cell is the material in front of the '&', the run ends here, and
+      // the tail prints behind the mask
+      let tailEnds = false
+      if (q < s.length && s[q] === "&") {
+        let e = q
+        while (e < s.length && !/\s/.test(s[e])) e += 1
+        tailEnds = QUERY_TAIL.test(s.slice(q, e))
+      }
       let body = s.slice(p, q)
       let namedCell = false
       if (cells.length === 0 && q - p <= 26) {
@@ -2744,6 +2834,7 @@ const cellGrid = (s, from = 0) => {
       flatLen += body.length
       runEnd = q
       if (!over && (cells.length >= 512 || flatLen > 4096)) over = true
+      if (tailEnds) break
       let g = q
       // a full stop standing in a cell of its own ("A | . | b") is the text's
       // punctuation, not material: the card's body holds it and the bridge
@@ -3083,7 +3174,7 @@ const cutMid = (text) => {
     // behind a value's own run, and the reading above owns it)
     if (/(?:^|[^A-Za-z0-9+/=_.-])[a-z_][a-z0-9_]*[=:([{"'`<][A-Za-z0-9+/=_.-]{4}…[A-Za-z0-9+/=_.-]{1,4}(?:&|$)/.test(word)) return word
     const joined = body.replace(/…/g, "").replace(/\.{3,}/g, "")
-    const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+    const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
     const span = label ? joined.slice(label[0].length) : joined
     // (a frame's name is the label's, and the value is judged without it)
     const bare = span.replace(/[^A-Za-z0-9]+$/, "")
@@ -3439,7 +3530,13 @@ const shortGridCli = (text) => {
   const GM_ONLY = /^[,:、。｜|;：，；.—–·•∙‧・-]+$/
   const GM_HEAD = /^[,:、。｜|;：，；.—–·•∙‧・-]+/
   const GM_TAIL = /[,:、。｜|;：，；.—–·•∙‧・-]+$/
-  const cellOf = (w) => w.slice((w.match(GM_HEAD) || [""])[0].length, w.length - (w.match(GM_TAIL) || [""])[0].length)
+  const cellOf = (w) => splitQuery(w.slice((w.match(GM_HEAD) || [""])[0].length, w.length - (w.match(GM_TAIL) || [""])[0].length))[0]
+  // a cell's printed end sits before a query tail glued to it ("e4d3&page=2"):
+  // the tail is frame, and it prints after the mask the run grows over
+  const cellEnd = (w) => {
+    const bare = w.replace(GM_TAIL, "")
+    return bare.length - splitQuery(bare)[1].length
+  }
   const out = []
   let from = 0
   for (let i = 0; i < words.length; i += 1) {
@@ -3448,7 +3545,7 @@ const shortGridCli = (text) => {
     if (!gridHead(c0)) continue
     const cells = [c0]
     let last = i
-    let end = words[i].index + words[i][0].length - (words[i][0].match(GM_TAIL) || [""])[0].length
+    let end = words[i].index + cellEnd(words[i][0])
     // (the walk is not capped: a cap at 64 cells split one long grid into two
     // masks and the seam between them kept eight characters of the key)
     while (true) {
@@ -3464,7 +3561,7 @@ const shortGridCli = (text) => {
       if (!GRID_WIDE.test(c) || c.length !== c0.length) break
       cells.push(c)
       last = r
-      end = words[r].index + words[r][0].length - (words[r][0].match(GM_TAIL) || [""])[0].length
+      end = words[r].index + cellEnd(words[r][0])
     }
     // A uniform wide run is a display cut too: three groups of five or more
     // characters are a grid when their join reads as the key ("wJalr, XUtnF,
@@ -3496,7 +3593,7 @@ const shortGridCli = (text) => {
         if (!GRID_WIDE.test(c) || !(/[\dA-Z]/.test(c) || /^[a-f]+$/i.test(c))) break
         cells.push(c)
         last = r
-        end = words[r].index + words[r][0].length - (words[r][0].match(GM_TAIL) || [""])[0].length
+        end = words[r].index + cellEnd(words[r][0])
       }
     }
     if (cells.length < minCells) { i = last; continue }
@@ -3557,7 +3654,7 @@ const cutWords = (text) =>
     if (core.includes("…") && MASKED_SHAPE.test(core)) return word
     const joined = (lead + core).replace(/…/g, "").replace(/\.{3,}/g, "")
     if (!joined) return word
-    const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+    const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
     const span = label ? joined.slice(label[0].length) : joined
     if (span.length >= 8 && cutSpanKey(span)) {
       // the display writes "..." for the ellipsis, and the other half of the

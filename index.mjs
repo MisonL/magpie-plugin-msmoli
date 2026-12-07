@@ -1456,7 +1456,7 @@ const REST_VENDOR = /sk-|sk_(?:live|test)_|gh[pousr]_|xox[abposr]-|ms-|akia|asia
 // the value of a frame ("efg=" / "NickName=[") is the key's own span; the
 // name in front of it is what made the run read as one word, and isKeyWord
 // judges a word, so the name has to come off first
-const REST_NAME = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/
+const REST_NAME = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/
 const REST_RUN = /[A-Za-z0-9_+\/=-]{8,}/g
 // (a frame's own punctuation is not the key's: "=dGhpc2lzYQ==" is the value
 // behind the "=" the cut fell on)
@@ -2128,17 +2128,10 @@ function maskSpaced(s, letters, frameValues = true) {
     // whole run: a head of letters with a vowel and at most two capitals,
     // and every piece a word, a short word of letters, or a hyphenated word.
     // Key material carries digits or more case flips, and fails it.
-    if (
-      /^[A-Za-z]{4,}$/.test(words[i][0]) &&
-      /[a-z]/.test(words[i][0]) &&
-      (words[i][0].match(/[A-Z]/g) ?? []).length <= 2 &&
-      words.slice(i, j + 1).every((w) => {
-        // the sentence's own punctuation rides on the last word ("API."), and
-        // is not part of it
-        const t = w[0].replace(/^[^A-Za-z]+/, "").replace(/[^A-Za-z]+$/, "")
-        return wordLike(t) || /^[A-Za-z]{1,3}$/.test(t) || /^[A-Za-z]+(?:-[A-Za-z]+)+$/.test(t)
-      })
-    ) {
+    // (the head may carry a year or a version — "qwen2026",
+    // "ModelScope20261031" — and the reading below is proseHead's)
+    const head0 = proseHead(words[i][0])
+    if (head0 && words.slice(i, j + 1).every((w) => prosePiece(w[0], head0))) {
       continue
     }
 
@@ -3288,6 +3281,10 @@ const wideCut = (s, letters) => {
   if (words.length < 2) return s
   const KEYWORD = /^[A-Za-z0-9+/=_.-]+$/
   const onward = (w) => KEYWORD.test(w) && (/\d/.test(w) || /[A-Z]/.test(w) || VENDOR.test(w))
+  // a quote written as an entity ("&quot;", "&#34;", "%22") is the frame's,
+  // not the value's: on either side of the value it stays as typed
+  const ENT = /(?:&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9a-fA-F]{1,6});|%2[27])/i
+  const ENT_TAIL = /(?:&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9a-fA-F]{1,6});|%2[27])+$/i
   // a value cut by a wide blank is not always of a shape this reading knows by
   // name: two halves that are each key material ("AbCdEfGhIjKlMnOp" and
   // "QrStUvWxYz012345") join into one the word pass reads as a key, and the
@@ -3323,6 +3320,10 @@ const wideCut = (s, letters) => {
     if (a[0].includes(MASKED) || words[i + 1][0].includes(MASKED)) continue
     let headAt = 0
     for (let j = 0; j < a[0].length; j += 1) if (/[=:([{,"'`<>]/.test(a[0][j])) headAt = j + 1
+    // a quote written as an entity sits between the frame and the value
+    // ("token=&quot;wJal…"): it is the frame's, not the key's
+    const entA = a[0].slice(headAt).match(ENT)
+    if (entA && entA.index === 0) headAt += entA[0].length
     const head = a[0].slice(headAt)
     if (!head || PATHY.test(head) || /^[\\/]/.test(head)) continue
     let joined = head
@@ -3342,7 +3343,7 @@ const wideCut = (s, letters) => {
       if (!/^[ \t\u00a0\u3000]{1,8}$/.test(g)) break
       const w = words[k][0]
       if (w.includes(MASKED)) break
-      const clean = w.replace(/[^A-Za-z0-9+/=_.-]+$/, "")
+      const clean = w.replace(ENT_TAIL, "").replace(/[^A-Za-z0-9+/=_.-]+$/, "").replace(ENT_TAIL, "")
       // a piece of a display's cut can be one character ("…   e   178B4a"):
       // it is the key's when the value after it carries key material, and a
       // word of the text's ("of") is not a piece of a key
@@ -3354,7 +3355,7 @@ const wideCut = (s, letters) => {
         // as the key's own and the grid's mask never formed)
         let sameWidth = 1
         for (let q = k + 1; q < words.length && sameWidth < 5; q += 1) {
-          const t = words[q][0].replace(/[^A-Za-z0-9+/=_.-]+$/, "")
+          const t = words[q][0].replace(ENT_TAIL, "").replace(/[^A-Za-z0-9+/=_.-]+$/, "").replace(ENT_TAIL, "")
           if (!t || !/^[A-Za-z0-9+/=_.-]+$/.test(t) || t.length !== clean.length) break
           sameWidth += 1
         }
@@ -3812,6 +3813,46 @@ const cpOffsets = (chars) => {
 // has to read as a key. A list of captions is not a chain (a caption either
 // side of a separator is a list's; a model's name with its version — "Qwen3" —
 // is key-shaped, and a caption glued to nothing but letters is not).
+// a sentence's head: a name carrying a year or a version, a host:port, or a
+// word in capitals ("qwen2026", "ModelScope20261031", "ECONNREFUSED",
+// "127.0.0.1:7890"). A key's own heads carry more case flips, a vendor front,
+// or digits inside their pieces, and fail this.
+const proseHead = (h) => {
+  const caps = (h.match(/[A-Z]/g) ?? []).length
+  if (/^[A-Za-z][A-Za-z0-9]{3,}$/.test(h) && /[a-z]/.test(h) && caps <= 2) return "word"
+  if (/^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(h)) return "ip"
+  if (/^[A-Za-z][A-Za-z0-9.-]*:\d{1,5}$/.test(h) && /[a-z]/.test(h) && caps <= 2) return "ip"
+  if (/^[A-Z]{4,16}$/.test(h) && /[aeiouy]/i.test(h)) return "caps"
+  return ""
+}
+// ...and a piece of it: a word, a short word of letters, a hyphenated word, or
+// a word with a numeral tail ("qwen2026", "Node18"). Behind a host:port or a
+// word in capitals, a piece in capitals ("refused the CONNECT") or another
+// host:port is the sentence's too. A key's pieces keep digits inside them or
+// flip case, and fail every arm here.
+const prosePiece = (raw, head) => {
+  const t = raw.replace(/^[^A-Za-z0-9]+/, "").replace(/[^A-Za-z0-9]+$/, "")
+  const wordLike = (w) => /^[A-Za-z]+$/.test(w) && /[a-z]/.test(w) && /[aeiouy]/i.test(w)
+  if (wordLike(t) || /^[A-Za-z]{1,3}$/.test(t) || /^[A-Za-z]+(?:-[A-Za-z]+)+$/.test(t)) return true
+  if (/^[A-Za-z]+[0-9]{1,8}$/.test(t) && /[a-z]/.test(t) && /[aeiouy]/i.test(t) && (t.match(/[A-Z]/g) ?? []).length <= 2) return true
+  if (head !== "word") {
+    return /^[A-Z]{2,16}$/.test(t) || /^\d{1,3}(?:\.\d{1,3}){3}(?::\d{1,5})?$/.test(t) || (/^[A-Za-z][A-Za-z0-9.-]*:\d{1,5}$/.test(t) && /[a-z]/.test(t))
+  }
+  return false
+}
+
+// a query string glued to a cell ("e4d3c2b1a0&page=2", "…&amp;page=2&n=1") is
+// the page's, not the key's: the chain and grid readers take the material in
+// front of the first '&', and a tail at a cell's own end prints behind the
+// mask. A bare '&' names no value ("Tom&Jerry") and is no query — the word
+// keeps its old reading and still breaks the run there.
+const QUERY_TAIL = /^(?:&(?:amp;)?[A-Za-z][A-Za-z0-9_-]*(?:=[^\s&]*)+)+/
+const splitQuery = (w) => {
+  for (let i = w.indexOf("&"); i > 0; i = w.indexOf("&", i + 1)) {
+    if (QUERY_TAIL.test(w.slice(i))) return [w.slice(0, i), w.slice(i)]
+  }
+  return [w, ""]
+}
 const chainCells = (s, letters) => (w) => {
   if (!/^[A-Za-z0-9+/=_.-]+$/.test(w)) return false
   if (w.length >= 4 && (VENDOR.test(w) || UUID.test(w) || /^[0-9a-f]{24,}$/i.test(w) || keyBody.test(w) ||
@@ -3880,7 +3921,11 @@ const maskSepChainHits = (s, letters) => {
         const marked = /[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]$/.test(lw) || /^[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]/.test(rw)
         const gapText = s.slice(Math.min(from, to), Math.max(from, to))
         if (!gapQ(gapText, marked)) return
-        const c = cellW(words[r][0])
+        // a query tail glued to a cell is the page's (see splitQuery): the
+        // chain takes the material in front of the '&' and stops — a chain
+        // read past a query string joined two cells the page separated
+        const [wq, qTail] = splitQuery(words[r][0])
+        const c = cellW(wq)
         if (!c) return
         // A gap with no mark of its own is one that rode on a cell's edge
         // plus blanks. It is a cut only while the mark sits on the edge the
@@ -3909,9 +3954,10 @@ const maskSepChainHits = (s, letters) => {
           if (!keyish || whole.length < 16 || !(isKeyWord(whole, letters) || (whole.match(/[A-Za-z0-9]+/g) ?? []).some((w) => keyRun(w, letters)))) return
         }
         if (dir < 0 && frontOnly) return
-        if (dir > 0) cells.push({ c, q: r, gapFrom: from, gapTo: to })
-        else cells.unshift({ c, q: r, gapFrom: from, gapTo: to })
+        if (dir > 0) cells.push({ c, q: r, gapFrom: from, gapTo: to, tail: qTail.length })
+        else cells.unshift({ c, q: r, gapFrom: from, gapTo: to, tail: 0 })
         cur = r
+        if (qTail) return
       }
     }
     hop(1)
@@ -3942,7 +3988,8 @@ const maskSepChainHits = (s, letters) => {
     if (!led && !bare) continue
     const firstW = words[cells[0].q]
     const lastW = words[cells[cells.length - 1].q]
-    hits.push({ from: firstW.index, to: lastW.index + lastW[0].length, core: joined })
+    const lastCell = cells[cells.length - 1]
+    hits.push({ from: firstW.index, to: lastW.index + lastW[0].length - (lastCell.tail || 0), core: joined })
     used = cells[cells.length - 1].q
   }
   return hits
@@ -4001,7 +4048,13 @@ const shortGrid = (s, letters = true) => {
   const MARKONLY = /^[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+$/
   const MARKHEAD = /^[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+/
   const MARKTAIL = /[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+$/
-  const cellOf = (w) => w.slice((w.match(MARKHEAD) || [""])[0].length, w.length - (w.match(MARKTAIL) || [""])[0].length)
+  const cellOf = (w) => splitQuery(w.slice((w.match(MARKHEAD) || [""])[0].length, w.length - (w.match(MARKTAIL) || [""])[0].length))[0]
+  // a cell's printed end sits before a query tail glued to it ("e4d3&page=2"):
+  // the tail is frame, and it prints after the mask the run grows over
+  const cellEnd = (w) => {
+    const bare = w.replace(MARKTAIL, "")
+    return bare.length - splitQuery(bare)[1].length
+  }
   const out = []
   let from = 0
   for (let i = 0; i < words.length; i += 1) {
@@ -4033,7 +4086,7 @@ const shortGrid = (s, letters = true) => {
     const CELLW = /^[A-Za-z0-9\/+_.=-]{1,8}$/
     const cells = [c0]
     let last = i
-    let end = words[i].index + words[i][0].length - (words[i][0].match(MARKTAIL) || [""])[0].length
+    let end = words[i].index + cellEnd(words[i][0])
     // (the walk is not capped: a cap at 64 cells split one long grid into two
     // masks and the seam between them kept eight characters of the key)
     // cells of two widths are one cut ("w J a l rXUt nFEM "): a wider cell is
@@ -4052,7 +4105,7 @@ const shortGrid = (s, letters = true) => {
       if (!GRIDW_WIDE.test(c) || c.length !== c0.length) break
       cells.push(c)
       last = r
-      end = words[r].index + words[r][0].length - (words[r][0].match(MARKTAIL) || [""])[0].length
+      end = words[r].index + cellEnd(words[r][0])
     }
     // a run that changes cell width part-way ("wJal rXUt nFEM I/K7 MDEN
     // G/bPx RfiC") is still one key: the display cut it unevenly, and a reader
@@ -4080,7 +4133,7 @@ const shortGrid = (s, letters = true) => {
         if (!GRIDW_WIDE.test(c) || !(/[\dA-Z]/.test(c) || /^[a-f]+$/i.test(c))) break
         cells.push(c)
         last = r
-        end = words[r].index + words[r][0].length - (words[r][0].match(MARKTAIL) || [""])[0].length
+        end = words[r].index + cellEnd(words[r][0])
       }
     }
     if (cells.length < minCells) {
@@ -5252,15 +5305,13 @@ function maskCut(s, letters) {
     // sentence's short words ("has", "no") and hyphenated ones ("check-in")
     // fail it; this asks each piece with its edge punctuation stripped, and
     // key material carries digits or more case flips and fails it
-    if (
-      /^[A-Za-z]{4,}$/.test(words[i][0]) &&
-      /[a-z]/.test(words[i][0]) &&
-      (words[i][0].match(/[A-Z]/g) ?? []).length <= 2 &&
-      run.every((w) => {
-        const t = w[0].replace(/^[^A-Za-z]+/, "").replace(/[^A-Za-z]+$/, "")
-        return wordLike(t) || /^[A-Za-z]{1,3}$/.test(t) || /^[A-Za-z]+(?:-[A-Za-z]+)+$/.test(t)
-      })
-    ) continue
+    // (the head may carry a year or a version, a host:port, or capitals —
+    // "qwen2026", "127.0.0.1:7890", "ECONNREFUSED" — and the reading is
+    // proseHead's)
+    {
+      const head0 = proseHead(words[i][0])
+      if (head0 && run.every((w) => prosePiece(w[0], head0))) continue
+    }
     // the mask is the key's characters alone; the separators it was cut by
     // stay inside it, as in the run reading
     const spanned = run.map((x) => x[0]).join("").replace(/[·•∙‧・⋅]/g, "")
@@ -5335,7 +5386,7 @@ const cutOfWord = (word, letters = true) => {
   // holds the mark itself
   if (markRun && (markRun.includes("…") || markRun.length >= 2)) {
     const pre = core.slice(0, m)
-    const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(pre)
+    const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(pre)
     const span = label ? pre.slice(label[0].length) : pre
     // a span already carrying the tool's own mark is the walk's word, not a
     // cut; and a span under eight folded characters has nothing to hide (the
@@ -5388,7 +5439,7 @@ const cutOfWord = (word, letters = true) => {
     // 2. a hex span joined across the mark, with an optional label in front
     const joined = core.replace(/…/g, "").replace(/\.{3,}/g, "")
     {
-      const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+      const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
       const span = label ? joined.slice(label[0].length) : joined
       const compact = span.replace(/[^A-Za-z0-9]/g, "")
       if (compact.length >= 24 && /^[0-9a-f]+$/i.test(compact) && /[a-f]/i.test(compact) && /\d/.test(compact)) {
@@ -5421,7 +5472,7 @@ const cutOfWord = (word, letters = true) => {
     // "ReleaseNotes…ChangeLog" grew a mask and a call to arms; those words keep
     // no digit, and a shortened key nearly always keeps one.)
     {
-      const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+      const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
       const span = label ? joined.slice(label[0].length) : joined
       // a caption pair either side of the mark ("Version2026…ReleaseNotes",
       // "Invoice2026…Receipt2027") joins into a long mixed word with a digit
@@ -5442,7 +5493,7 @@ const cutOfWord = (word, letters = true) => {
       // "parseJWTToken…"). The flips are asked of the part in front of the
       // mark alone: the tail may be any of the key's own groups
       const markIdx = core.includes("…") ? core.indexOf("…") : core.indexOf("...")
-      const beforeMark = core.slice(0, markIdx).replace(/^[A-Za-z_][A-Za-z0-9_]*[=:[]/, "")
+      const beforeMark = core.slice(0, markIdx).replace(/^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/, "")
       const flipCut =
         !/\d/.test(span) &&
         beforeMark.length >= 6 &&
@@ -5468,7 +5519,7 @@ const cutOfWord = (word, letters = true) => {
   // digit and is left ("and so on...").
   if (cutTwice !== null) {
     const joined = cutTwice.replace(/…/g, "").replace(/\.{3,}/g, "")
-    const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+    const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
     const span = (label ? joined.slice(label[0].length) : joined).replace(/[^A-Za-z0-9]+$/, "")
     if (
       span.length >= 12 &&
@@ -5596,7 +5647,7 @@ const maskKeys = (s, letters = true) => {
       // head that is exactly a group of eight hex characters followed by the
       // rest of a value reading as a UUID is the display's cut, not a mask
       const joined = core0.replace(/…/g, "")
-      const label = /^[A-Za-z_][A-Za-z0-9_]*[=:[]/.exec(joined)
+      const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
       const span = label ? joined.slice(label[0].length) : joined
       const uuidFace =
         /^[0-9a-f]{1,8}$/i.test(face) &&

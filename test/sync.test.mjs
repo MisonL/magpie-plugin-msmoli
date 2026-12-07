@@ -6110,6 +6110,69 @@ test("a key cut by a middot in the middle of its path is masked whole", () => {
 // the ceiling below is on cpu time, not on the runner's clock: Bun's default
 // per-test timeout is 5 s, and the two runs plus the runner's own overhead
 // reached it on a loaded machine. The assertion is the cpu bound.
+test("a display-cut value in a compact JSON frame is masked in the CLI too", () => {
+  // the card's twin: the label readers knew "key=value" and "key: value" but
+  // not the compact JSON spelling, and the cut value printed whole
+  const cases = [
+    ["AKIAIOSFODNN7EXAMPLE", `{"key":"AKIAIOSF...MPLE"}`],
+    ["AKIAIOSFODNN7EXAMPLE", `{"key":"AKIAIOSF…MPLE"}`],
+    ["AKIAIOSFODNN7EXAMPLE", `{'key':'AKIAIOSF...MPLE'}`],
+    ["ghp_16C7e42F292c6912E7710c838347Ae178B4a", `{"token":"ghp_16C7e42F...B4a"}`],
+  ]
+  for (const [key, v] of cases) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${tag} masked nothing: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+  // prose behind the same frames keeps its reading
+  for (const v of [`{"msg":"release notes...done"}`, `{"key":"Qwen3-Max"}`, `{"note":"and so on..."}`]) {
+    assert.equal(arg(v), v, `prose was read as a cut: ${v} → ${arg(v)}`)
+  }
+})
+
+test("a sentence that opens with a digit-bearing name is left as written in the CLI too", () => {
+  // splitKeys read "ModelScope20261031 is a …" as one key's head and pieces,
+  // and maskCut read a host:port and the words after it as a cut
+  for (const v of [
+    "qwen2026 is the next model generation",
+    "ModelScope20261031 is a provider id",
+    "Error: connect ECONNREFUSED 127.0.0.1:8080",
+    "Node18 and Node20 are both supported",
+  ]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(out, v, `${tag} masked a sentence: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a query string glued to a middot-cut cell is masked whole in the CLI too", () => {
+  // the card's twin: arg()'s run walk breaks at a piece longer than sixteen
+  // characters that reads as no key body, and a glued "&page=2" made the
+  // digest's own cell exactly that — it printed whole after the seam
+  const cases = [
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&page=2"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&amp;page=2"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&n=1&m=22"],
+    ["a39281706f5e4d3c2b1a0", "a39281706f5 · e4d3c2b1a0&page=2"],
+    ["e4d3c2b1a0a39281706f5", "e4d3c2b1a0&page=2 · a39281706f5"],
+    ["a39281706f5e4d3c2b1a0", "a39281706f5 · e4d3c2b1a0&page=2 · b6c5d4e3f2a1"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4·a39281706f5·e4d3c2b1a0&page=2"],
+  ]
+  for (const [key, v] of cases) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${tag} masked nothing: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+  // the page's own tail prints behind the mask, not inside it
+  assert.match(arg("9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&page=2"), /&page=2$/)
+  // a bare '&' names no value and is no query: prose keeps its reading
+  for (const v of ["Tom&Jerry · abc", "Q&A · usage notes"]) {
+    assert.equal(arg(v), v, `prose behind a bare & was read: ${v} → ${arg(v)}`)
+  }
+})
+
 test("the CLI's 32 KiB worst case stays fast", { timeout: 120_000 }, () => {
   // Before this round the CLI took 9 s on "1A1 " × 8192 and 1.8 s on 32 KiB of
   // one-character words. A run that finds nothing now hands the scan on to its

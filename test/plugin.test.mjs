@@ -13070,6 +13070,105 @@ test("a key cut into cells by middots with blanks is masked whole on the card", 
   }
 })
 
+test("a query string glued to a chain cell is the page's, not the key's", () => {
+  // a digest copied out of a page link keeps the link glued to its last cell
+  // ("… · e4d3c2b1a0&page=2"): every reader stopped at the '&' and printed
+  // the cell it glued to whole — ten contiguous characters behind the seam
+  const cases = [
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&page=2"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&amp;page=2"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&n=1&m=22"],
+    ["a39281706f5e4d3c2b1a0", "a39281706f5 · e4d3c2b1a0&page=2"],
+    ["e4d3c2b1a0a39281706f5", "e4d3c2b1a0&page=2 · a39281706f5"],
+    ["a39281706f5e4d3c2b1a0", "a39281706f5 · e4d3c2b1a0&page=2 · b6c5d4e3f2a1"],
+    ["9f8e7d6c5b4a39281706f5e4d3c2b1a0", "9f8e7d6c5b4·a39281706f5·e4d3c2b1a0&page=2"],
+  ]
+  for (const [key, v] of cases) {
+    for (const [tag, out] of [
+      ["maskAll", testables.maskAll(v, true)],
+      ["card", testables.cardText(v, "")],
+      ["name", testables.nameText(v, "")],
+      ["host", testables.hostText(v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+  // the page's own tail prints behind the mask, not inside it
+  assert.match(testables.maskAll("9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0&page=2", true), /&page=2$/)
+  // a bare '&' names no value and is no query: prose keeps its reading
+  for (const v of ["Tom&Jerry · abc", "Q&A · usage notes"]) {
+    assert.equal(testables.maskAll(v, true), v, `prose behind a bare & was read: ${v} → ${testables.maskAll(v, true)}`)
+  }
+})
+test("a display-cut value in a compact JSON frame is masked on the card too", () => {
+  // the label readers knew "key=value" and "key: value" but not the compact
+  // JSON spelling, and a cut value behind it printed its visible halves whole
+  const cases = [
+    ["AKIAIOSFODNN7EXAMPLE", `{"key":"AKIAIOSF...MPLE"}`],
+    ["AKIAIOSFODNN7EXAMPLE", `{"key":"AKIAIOSF…MPLE"}`],
+    ["AKIAIOSFODNN7EXAMPLE", `{'key':'AKIAIOSF...MPLE'}`],
+    ["ghp_16C7e42F292c6912E7710c838347Ae178B4a", `{"token":"ghp_16C7e42F...B4a"}`],
+  ]
+  for (const [key, v] of cases) {
+    for (const [tag, out] of [
+      ["maskAll", testables.maskAll(v, true)],
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${tag} masked nothing: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+  // prose behind the same frames keeps its reading
+  for (const v of [`{"msg":"release notes...done"}`, `{"key":"Qwen3-Max"}`, `{"note":"and so on..."}`]) {
+    assert.equal(testables.maskAll(v, true), v, `prose was read as a cut: ${v} → ${testables.maskAll(v, true)}`)
+  }
+})
+test("a wide blank behind an entity-written quote still masks the value", () => {
+  // the wide-cut reader knew the quote mark but not its entity spelling
+  // ("&quot;", "&#34;", "%22"): the head behind the frame failed the key
+  // shapes and printed its half whole while the tail's half was masked
+  const key = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+  const cases = [
+    `token=&quot;wJalrXUtnFEMI/K7MDENG    bPxRfiCYEXAMPLEKEY&quot;`,
+    `token=&#34;wJalrXUtnFEMI/K7MDENG    bPxRfiCYEXAMPLEKEY&#34;`,
+    `token=%22wJalrXUtnFEMI/K7MDENG    bPxRfiCYEXAMPLEKEY%22`,
+  ]
+  for (const v of cases) {
+    for (const [tag, out] of [
+      ["maskAll", testables.maskAll(v, true)],
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${tag} masked nothing: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+})
+test("a sentence that opens with a digit-bearing name is left as written", () => {
+  // the sentence guard's head test knew only pure letters, so a product name
+  // with a year ("qwen2026", "ModelScope20261031") or a host:port walked past
+  // it and the whole sentence was read as one key's cut
+  for (const v of [
+    "qwen2026 is the next model generation",
+    "ModelScope20261031 is a provider id",
+    "the proxy at 127.0.0.1:7890 refused the CONNECT",
+    "Node18 and Node20 are both supported",
+  ]) {
+    for (const [tag, out] of [
+      ["maskAll", testables.maskAll(v, true)],
+      ["card", testables.cardText(v, "")],
+      ["name", testables.nameText(v, "")],
+      ["host", testables.hostText(v)],
+    ]) {
+      assert.equal(out, v, `${tag} masked a sentence: ${JSON.stringify(v)} → ${JSON.stringify(out)}`)
+    }
+  }
+  // a key's own cells still read as one key: digits inside a piece are the
+  // key's evidence, not a sentence's
+  const key = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+  assert.equal(leakOfKey(testables.maskAll("9f8e7d6c5b4 · a39281706f5 · e4d3c2b1a0", true), key), "")
+})
 test("a row of cells that are all key material is masked whole on the card", () => {
   // a marked HTML row previously read as prose (ModelScope-V2|Online keeps
   // its tags) — but a row whose every cell is key material has no caption in
