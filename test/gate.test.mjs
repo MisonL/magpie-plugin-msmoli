@@ -77,17 +77,17 @@ const entry = (file) => PER_FILE.find((e) => e.file === file)
 const ranAll = () => true
 
 test("a case-folding skip is spent only where the volume skips by design", () => {
-  // Linux CI: the two case-folding checks skip, 443 of 445 pass — the exact
+  // Linux CI: the two case-folding checks skip, 444 of 446 pass — the exact
   // run that failed the old static `pass: 382` floor
-  assert.deepEqual(fileVerdict({ passed: 443, skipped: 2, present: 445 }, entry("test/sync.test.mjs"), "linux", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 444, skipped: 2, present: 446 }, entry("test/sync.test.mjs"), "linux", ranAll), [])
   // the same skips on macOS leave the file short of its passing floor
-  const mac = fileVerdict({ passed: 443, skipped: 2, present: 445 }, entry("test/sync.test.mjs"), "darwin", ranAll)
+  const mac = fileVerdict({ passed: 444, skipped: 2, present: 446 }, entry("test/sync.test.mjs"), "darwin", ranAll)
   assert.equal(mac.length, 1)
   assert.match(mac[0], /2 tests skipped .* allowance of 0 on darwin/)
-  // macOS runs all 445
-  assert.deepEqual(fileVerdict({ passed: 445, skipped: 0, present: 445 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
+  // macOS runs all 446
+  assert.deepEqual(fileVerdict({ passed: 446, skipped: 0, present: 446 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
   // one skip beyond the allowance fails even with the count intact
-  const extra = fileVerdict({ passed: 442, skipped: 3, present: 445 }, entry("test/sync.test.mjs"), "linux", ranAll)
+  const extra = fileVerdict({ passed: 443, skipped: 3, present: 446 }, entry("test/sync.test.mjs"), "linux", ranAll)
   assert.equal(extra.length, 1)
   assert.match(extra[0], /3 tests skipped .* allowance of 2/)
 })
@@ -132,7 +132,7 @@ test("a summary cut before its own total is no count", () => {
 test("a short or unreadable file names its floor", () => {
   const short = fileVerdict({ passed: 630, skipped: 0, present: 630 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(short.length, 1)
-  assert.match(short[0], /630 tests .* floor of 669/)
+  assert.match(short[0], /630 tests .* floor of 670/)
   const unread = fileVerdict({ passed: NaN, skipped: 0, present: NaN }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(unread.length, 1)
   assert.match(unread[0], /no test count/)
@@ -142,12 +142,12 @@ test("a critical test that did not run fails the file whatever the counts say", 
   // keyChainSpan's only test is named in the gate; a skip or a rename must
   // not be able to leave the arm unguarded behind a healthy count
   const name = MUST_RUN["test/sync.test.mjs"][0]
-  const reasons = fileVerdict({ passed: 445, skipped: 0, present: 445 }, entry("test/sync.test.mjs"), "darwin", (n) => n !== name)
+  const reasons = fileVerdict({ passed: 446, skipped: 0, present: 446 }, entry("test/sync.test.mjs"), "darwin", (n) => n !== name)
   assert.equal(reasons.length, 1)
   assert.match(reasons[0], /critical test .* did not run/)
   // every listed name is one the file's own run reports (the healthy run
   // passes the gate; a renamed test would fail it)
-  assert.deepEqual(fileVerdict({ passed: 445, skipped: 0, present: 445 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 446, skipped: 0, present: 446 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
 })
 
 test("the floors and the named files stay in step", () => {
@@ -155,7 +155,7 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1133)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1135)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // skip allowances and critical names only on files the gate runs
