@@ -3395,13 +3395,6 @@ const sepSpacedCutCli = (text) => {
   }
   return out.join("") + text.slice(from)
 }
-// The shortest cells: a key a display cut into two- or three-character pieces
-// with a mark and its blanks between them ("AK , IA , QW , …", "AK | IA | …").
-// The mark readers ask a cell for four characters and the run readers for a
-// whole word, so a uniform short grid had no reader here. A grid is a key only
-// when the joined run reads as one — a vendor's own front, the word pass's
-// key, or a hex digest — so a list of short cells joins into none of them.
-const SHORTGRID_CELL = /^[A-Za-z0-9\/]{1,4}$/
 // A display cuts a key into groups of its own width, and five or eight
 // characters is as ordinary as four: the chain reader asks each cell to be a
 // key on its own (a hex group with no digit is not), so a uniform wide run is
@@ -6388,5 +6381,3 @@ if (isMain()) {
       process.exitCode = 1
     })
 }
-
-export const __t = { msKey, msBody, isKey, compact, VENDOR, keyRun }
