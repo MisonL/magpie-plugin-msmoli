@@ -37,24 +37,38 @@ const fromTest = () => {
 //     A test's fixture and expectation are read within a handful of reads of
 //     each other, far inside one wrap, so they still always differ. Without
 //     the wrap a full run would end ~800s ahead of real time.
-//   - A read whose offset would land on another Beijing day keeps real time.
-//     Fixtures are stamped with the Beijing date the suite computes at load,
-//     and the plugin filters rows by the date *it* computes from real time; a
-//     run that starts just before Beijing midnight would otherwise stamp
-//     fixtures with tomorrow and fail a dozen tests for the shim's reason.
-//     The cost is that the guard is inert for the last minute before
-//     midnight — the honest trade against false reds.
+//   - A read whose offset would land on another Beijing day stays in the
+//     day: the tick goes backwards instead of forwards. Fixtures are stamped
+//     with the Beijing date the suite computes at load, and the plugin
+//     filters rows by the date *it* computes from real time; a run that
+//     starts just before Beijing midnight would otherwise stamp fixtures with
+//     tomorrow and fail a dozen tests for the shim's reason. Returning real
+//     time there (the earlier trade) made two reads in the last minute before
+//     midnight equal, and the counting tests — and the gate's own probe, which
+//     reads the clock twice and asserts they differ — failed inside exactly
+//     that minute. Backwards stays in the day and still moves.
 
 const RealDate = Date
 let ticks = 0
 
-const beijingDay = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10)
 
+// The tick is applied modulo the Beijing day: advancing past midnight wraps
+// to the start of the SAME day instead of being refused. Before, the last
+// minute before midnight ticked backwards, and the first minute after it had
+// no direction left inside the day — there the clock fell back to real time,
+// and two reads inside that minute came out equal. The gate's twice-read
+// probe and any counting test then failed on a tree that works (measured: the
+// ticking run red at 00:03, green at 23:49). A modulo keeps the value inside
+// the day at every moment and still moves by `off` (off is 1–59 s and the day
+// is 86,400 s, so the wrap never lands on the same millisecond).
+const DAY_MS = 86_400_000
 const ticked = () => {
   const real = RealDate.now()
   if (!fromTest()) return real
-  const at = real + ((++ticks % 60) * 1000)
-  return beijingDay(at) === beijingDay(real) ? at : real
+  const off = (++ticks % 60) * 1000
+  if (off === 0) return real
+  const dayStart = Math.floor((real + 8 * 3600e3) / DAY_MS) * DAY_MS - 8 * 3600e3
+  return dayStart + ((real - dayStart + off) % DAY_MS)
 }
 
 class TickingDate extends RealDate {

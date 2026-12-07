@@ -18,34 +18,23 @@
 
 import { spawnSync } from "node:child_process"
 import { existsSync } from "node:fs"
-
-// Today's suite is 873 tests (the plain run); the floor leaves room for a
-// legitimate consolidation while still catching a whole file that vanished.
-// (Keep this number current: a stale one reads as a suite that shrank. It sat
-// at 600 while the comment said 726, so about 160 tests could have gone
-// missing — most of one test file — with the gate still green.)
-const MIN_TESTS = 700
-
-// The count floor alone does not catch one file going missing: sync.test.mjs is
-// 326 tests and style.test.mjs is 7, so dropping either still clears 700, and
-// the runner reports a green mode for what is left. (Measured: with
-// test/style.test.mjs deleted the gate printed "every mode passed".) The three
-// files are named here so a publish cannot go out with one of them gone.
-const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.test.mjs"]
-
-// Present is not the same as intact: a file truncated by a bad merge to its
-// first test still clears the global floor. Measured on the 768-test suite,
-// with test/style.test.mjs trimmed from 7 tests to 1 the gate printed "every
-// mode passed" at 762 — the line-ending, trailing-whitespace and indentation
-// checks had silently gone, and the publish went out on a suite missing a
-// file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (527 / 339 / 7) less room
-// for a legitimate consolidation; keep them current the way MIN_TESTS is.
-const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 430 },
-  { file: "test/sync.test.mjs", min: 280 },
-  { file: "test/style.test.mjs", min: 5 },
-]
+// The gate's rules and output parsers live in tools/gate-logic.mjs so they
+// have tests of their own (test/gate.test.mjs); this file runs the modes.
+import {
+  MIN_TESTS,
+  MIN_PASS,
+  FILES,
+  PER_FILE,
+  MUST_PACK,
+  passedOf,
+  failedOf,
+  skippedOf,
+  testsOf,
+  cancelledOf,
+  probeRan,
+  clockMarkers,
+  fileVerdict,
+} from "./gate-logic.mjs"
 
 const missing = FILES.filter((f) => !existsSync(f))
 if (missing.length) {
@@ -54,23 +43,8 @@ if (missing.length) {
 }
 
 const FAKE_NOW = "1893456000000"
-// A passing row and a count are still not the probe's value: a probe edited
-// down to no assertions, or a shim replaced by a no-op class, prints both.
-// Each clock mode's probe also prints a value only its working shim produces,
-// and the gate holds it to that value — the shifted run's read must clear the
-// shift this file set, and the ticking run's two reads must differ. (The MARKER
-// is on the probe itself, beside its assertion; a probe that still prints it
-// without asserting would need both lines edited away at once.)
-const clockMarkers = {
-  shifted: (out, shift) => {
-    const m = /^MSMOLI-CLOCK-SHIFT (\d+)$/m.exec(out)
-    return m !== null && Number(m[1]) >= Number(shift)
-  },
-  ticking: (out) => {
-    const m = /^MSMOLI-CLOCK-TICK (\d+) (\d+)$/m.exec(out)
-    return m !== null && m[1] !== m[2]
-  },
-}
+// The clock markers' parsers live in gate-logic.mjs beside the other readings,
+// so their two reporter shapes have tests of their own (test/gate.test.mjs).
 const modes = [
   { name: "node --test", cmd: "node", args: ["--test"] },
   {
@@ -98,62 +72,26 @@ const modes = [
   { name: "bun test", cmd: "bun", args: ["test"], optional: true },
 ]
 
-// the runner's own summary, whichever one wrote it: Node 24's reporter prints
-// "ℹ pass 676", Node 18 and 22 print the TAP form "# pass 676", and Bun prints
-// " 676 pass". Node 18 is the engine floor in package.json, so a summary this
-// could not read was a gate that passed on a count it never had.
-// The LAST summary line, not the first: a stray test file beside the suite is
-// collected by `node --test` too, and anything it prints — even a line that
-// looks like the runner's own "ℹ pass 999" — arrives before the runner's
-// summary. Reading the first match let that line stand in for the count
-// (measured: a decoy *.test.mjs printing the summary cleared the floor).
-// ...and the last summary line of ANY form in output order, not the last of
-// each form: a decoy printing Bun's " 999 pass" ahead of the runner's own
-// "ℹ pass 3" stood in for the count when the forms were collected per format
-const SUMMARY_PASS = [/^ℹ pass (\d+)$/, /^# pass (\d+)$/, /^\s*(\d+) pass$/]
-const SUMMARY_FAIL = [/^ℹ fail (\d+)$/, /^# fail (\d+)$/, /^\s*(\d+) fail$/]
-const lastSummary = (out, forms) => {
-  let seen = NaN
-  for (const line of out.split("\n")) {
-    for (const form of forms) {
-      const m = form.exec(line)
-      if (m) seen = Number(m[1])
-    }
-  }
-  return seen
-}
-const passedOf = (out) => lastSummary(out, SUMMARY_PASS)
-// and a zero-fail line beside it: exit 0 is the runner's word, but a summary
-// that names a failure is the gate's own evidence either way. Bun writes
-// " 1 fail", Node writes "ℹ fail 1" and the TAP form "# fail 1"
-const failedOf = (out) => lastSummary(out, SUMMARY_FAIL) || 0
-// the probe's own name has to be reported as a test result, not merely
-// printed: a decoy's log line carrying the name stood in for the probe itself.
-// A result row has a shape — the spec reporter writes "✔ name (0.3ms)", the
-// TAP reporter "ok 1 - name" — and a log line has neither the timing nor the
-// dash (measured: a test printing "ok 1 the ticking clock shim is in effect
-// for test files" matched a gate that only asked for ok/✔ somewhere before
-// the name). What output cannot prove is the probe's own body: a probe test
-// edited down to no assertions — or a shim quietly replaced — still prints a
-// passing row, and the count delta beside this check only shows an extra test
-// is registered, not that its assertions or the clock mode are real (measured:
-// a no-op ticking shim with assertion-free probes still printed 825/826/826).
-// A gate that reads output cannot read the test it is reading the output of;
-// a fully forged "✔ name (0.3ms)" line matches too.
-const probeRan = (out, name) => {
-  const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-  const spec = new RegExp(`^\\s*[✔✓] ${esc} \\(\\d+(?:\\.\\d+)?\\s?ms\\)$`, "m")
-  const tap = new RegExp(`^ok \\d+ - ${esc}$`, "m")
-  return spec.test(out) || tap.test(out)
-}
 
 let failed = false
 let plain = null
+// "node" in a mode means this Node, not whichever one PATH finds first: the
+// gate is also how the engine floor is checked (a v18 binary running this
+// file must run the suite on v18), and a PATH-resolved "node" silently ran
+// whatever the PATH had first instead. Bun stays PATH-resolved — it has no
+// execPath to inherit. (npm pack below stays PATH "npm": it only lists the
+// tarball, and the npm that installs and packs this package is the one that
+// runs it.)
+const nodeCmd = (cmd) => (cmd === "node" ? process.execPath : cmd)
 for (const m of modes) {
-  process.stdout.write(`\n$ ${[m.cmd, ...m.args].join(" ")}${m.env ? "  (env " + Object.keys(m.env).join(",") + ")" : ""}\n`)
-  const r = spawnSync(m.cmd, m.args, {
+  const cmd = nodeCmd(m.cmd)
+  process.stdout.write(`\n$ ${[cmd, ...m.args].join(" ")}${m.env ? "  (env " + Object.keys(m.env).join(",") + ")" : ""}\n`)
+  const r = spawnSync(cmd, m.args, {
     encoding: "utf8",
     maxBuffer: 64 * 1024 * 1024,
+    // the gate exists to catch hangs (a FIFO fixture, a lock); a runner that
+    // hangs forever is a hang it cannot report
+    timeout: 10 * 60 * 1000,
     env: { ...process.env, ...(m.env ?? {}) },
   })
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
@@ -174,19 +112,33 @@ for (const m of modes) {
   }
   // exit 0 is not enough: a run that found nothing is not a green suite
   const passed = passedOf(out)
+  const skipped = skippedOf(out)
+  const present = passed + skipped
   if (failedOf(out) > 0) {
     process.stdout.write(`FAILED: ${m.name}: the summary names ${failedOf(out)} failing tests.\n`)
     failed = true
     continue
   }
-  if (!Number.isFinite(passed) || passed < MIN_TESTS) {
-    process.stdout.write(`FAILED: ${m.name}: the summary reports ${Number.isFinite(passed) ? `${passed} passing tests` : "no test count"}, below the ${MIN_TESTS} floor; the suite did not run.\n`)
+  // recorded before the floors below can turn this mode away: the plain run is
+  // the first mode, and a later mode's "+1" check compares against its count —
+  // a floor failure here left the base null and the message read "no more than
+  // the plain run's null"
+  if (plain === null) plain = present
+  if (!Number.isFinite(passed) || present < MIN_TESTS) {
+    process.stdout.write(`FAILED: ${m.name}: the summary reports ${Number.isFinite(passed) ? `${present} tests (${passed} passing, ${skipped} skipped)` : "no test count"}, below the ${MIN_TESTS} floor; the suite did not run.\n`)
     failed = true
     continue
   }
-  if (plain === null) plain = passed
-  if (m.expectsExtraTest && passed <= plain) {
-    process.stdout.write(`FAILED: ${m.name}: ${passed} tests, no more than the plain run's ${plain}; the mode's own probe did not run, so its clock shim may be inert.\n`)
+  if (passed < MIN_PASS) {
+    process.stdout.write(`FAILED: ${m.name}: ${passed} tests passed (${skipped} skipped) against a passing floor of ${MIN_PASS}; a suite whose tests were all switched to skip is not a suite that ran.\n`)
+    failed = true
+    continue
+  }
+  if (skipped > 0) {
+    process.stdout.write(`${m.name}: ${skipped} test${skipped === 1 ? "" : "s"} skipped by the runner, counted as present; each row's reason is printed above.\n`)
+  }
+  if (m.expectsExtraTest && present <= plain) {
+    process.stdout.write(`FAILED: ${m.name}: ${present} tests, no more than the plain run's ${plain}; the mode's own probe did not run, so its clock shim may be inert.\n`)
     failed = true
   }
   // the count is a weak proof on its own: a stray *.test.mjs in the folder is
@@ -206,9 +158,10 @@ for (const m of modes) {
 // floor, and the runner's summary does not say which file a count came from.
 // The three files are independent (none imports another), so running one is
 // the same suite CI runs for it, and the count is the file's own.
-for (const { file, min } of PER_FILE) {
+for (const entry of PER_FILE) {
+  const { file, min } = entry
   process.stdout.write(`\n$ node --test ${file}\n`)
-  const r = spawnSync("node", ["--test", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+  const r = spawnSync(process.execPath, ["--test", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10 * 60 * 1000 })
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
   if (r.error) {
     process.stdout.write(`FAILED: ${file}: ${r.error.message}\n`)
@@ -216,6 +169,8 @@ for (const { file, min } of PER_FILE) {
     continue
   }
   const passed = passedOf(out)
+  const skipped = skippedOf(out)
+  const present = passed + skipped
   if (failedOf(out) > 0) {
     process.stdout.write(`FAILED: ${file}: the summary names ${failedOf(out)} failing tests.\n`)
     failed = true
@@ -227,12 +182,59 @@ for (const { file, min } of PER_FILE) {
     failed = true
     continue
   }
-  if (!Number.isFinite(passed) || passed < min) {
-    process.stdout.write(`FAILED: ${file}: ${Number.isFinite(passed) ? `${passed} passing tests` : "no test count"}, below its own floor of ${min}; the file is there but short.\n`)
+  // the counts and the critical names are one verdict (tools/gate-logic.mjs);
+  // its boundary cases are asserted in test/gate.test.mjs
+  const reasons = fileVerdict(
+    { passed, skipped, present, tests: testsOf(out), failed: failedOf(out), cancelled: cancelledOf(out) },
+    entry,
+    process.platform,
+    (name) => probeRan(out, name),
+  )
+  if (reasons.length) {
+    for (const reason of reasons) process.stdout.write(`FAILED: ${file}: ${reason}\n`)
     failed = true
     continue
   }
-  process.stdout.write(`${file}: ${passed} tests, floor ${min}.\n`)
+  process.stdout.write(`${file}: ${passed} passing${skipped ? `, ${skipped} skipped` : ""}, floor ${min}.\n`)
+}
+
+// --ignore-scripts: this package's own "prepack" script runs this file, and
+// `npm pack` runs prepack — without the flag the pack spawns a prepublish that
+// spawns a pack, each level a full suite deep. (Measured by the reviewer: the
+// lifecycle reproduced nested depths 0, 1 and 2 before the run was cut.)
+process.stdout.write("\n$ npm pack --dry-run --json --ignore-scripts\n")
+{
+  // On Windows npm is a .cmd, and Node (18.20.2+ / 20.12+) refuses to spawn
+  // one without a shell, so a local release from Windows failed here with
+  // EINVAL. The args are plain flags; a shell has nothing to quote. CI runs
+  // this file on ubuntu only, which is why the failure never showed there.
+  const r = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+    timeout: 10 * 60 * 1000,
+    shell: process.platform === "win32",
+  })
+  let files = null
+  try {
+    const parsed = JSON.parse(r.stdout ?? "")
+    // npm's dry run answers an array on some versions and an object keyed by
+    // the package name on others; both carry one entry with the file list
+    const entry = Array.isArray(parsed) ? parsed[0] : Object.values(parsed ?? {})[0]
+    files = entry?.files?.map((f) => f.path) ?? null
+  } catch {}
+  if (r.error || r.status !== 0 || !Array.isArray(files)) {
+    process.stdout.write(`FAILED: npm pack --dry-run: ${r.error?.message ?? `exit ${r.status}`}; the tarball's file list could not be read.\n`)
+    failed = true
+  } else {
+    const missing = MUST_PACK.filter((f) => !files.includes(f))
+    const stray = files.filter((f) => !MUST_PACK.includes(f))
+    if (missing.length || stray.length) {
+      process.stdout.write(`FAILED: the tarball would ${missing.length ? `miss ${missing.join(", ")}` : ""}${missing.length && stray.length ? " and " : ""}${stray.length ? `carry ${stray.join(", ")}` : ""}.\n`)
+      failed = true
+    } else {
+      process.stdout.write(`tarball packs ${files.length} files: ${MUST_PACK.join(", ")} and no test or tooling file.\n`)
+    }
+  }
 }
 
 if (failed) {

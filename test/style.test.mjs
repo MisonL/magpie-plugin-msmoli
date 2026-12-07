@@ -68,7 +68,11 @@ test("the tree walk finds the files it is meant to guard", () => {
   }
 })
 
-test("every JS, JSON and YAML file is LF, with no CR anywhere", () => {
+// (the tree scans below are I/O-bound; a slow disk — an external volume under
+// backup load — took reads from milliseconds to seconds and failed the runner's
+// default five-second bound without changing a byte of the tree. The bound is
+// generous; the checks are the same.)
+test("every JS, JSON and YAML file is LF, with no CR anywhere", { timeout: 30_000 }, () => {
   for (const rel of sortedFiles(INDENTED)) {
     const text = read(rel)
     const cr = text.indexOf("\r")
@@ -76,7 +80,7 @@ test("every JS, JSON and YAML file is LF, with no CR anywhere", () => {
   }
 })
 
-test("every JS, JSON and YAML file ends with a single newline", () => {
+test("every JS, JSON and YAML file ends with a single newline", { timeout: 30_000 }, () => {
   for (const rel of sortedFiles(INDENTED)) {
     const text = read(rel)
     assert.ok(text.endsWith("\n"), `${rel} does not end with a newline`)
@@ -84,7 +88,7 @@ test("every JS, JSON and YAML file ends with a single newline", () => {
   }
 })
 
-test("no JS, JSON or YAML file has trailing whitespace on a line", () => {
+test("no JS, JSON or YAML file has trailing whitespace on a line", { timeout: 30_000 }, () => {
   for (const rel of sortedFiles(INDENTED)) {
     const lines = read(rel).split("\n")
     lines.forEach((line, i) => {
@@ -93,7 +97,7 @@ test("no JS, JSON or YAML file has trailing whitespace on a line", () => {
   }
 })
 
-test("no JS, JSON or YAML file indents with a tab", () => {
+test("no JS, JSON or YAML file indents with a tab", { timeout: 30_000 }, () => {
   // The tab is looked for anywhere in the line's leading whitespace, not only
   // at column zero: "  \tfoo" passed both this check and the even-spaces one,
   // and it is exactly the mis-indent an editor with mixed settings makes.
@@ -105,7 +109,7 @@ test("no JS, JSON or YAML file indents with a tab", () => {
   }
 })
 
-test("every indented JS, JSON and YAML line is a multiple of two spaces", () => {
+test("every indented JS, JSON and YAML line is a multiple of two spaces", { timeout: 30_000 }, () => {
   // The floor is the style .editorconfig declares. A line that opens with an
   // odd number of spaces is a mis-indent an editor made, not a deliberate
   // alignment (continuations still land on an even column).
@@ -119,10 +123,28 @@ test("every indented JS, JSON and YAML line is a multiple of two spaces", () => 
   }
 })
 
-test("the markdown files are LF and end with one newline", () => {
+test("the markdown files are LF and end with one newline", { timeout: 30_000 }, () => {
   for (const rel of sortedFiles(MD)) {
     const text = read(rel)
     assert.equal(text.indexOf("\r"), -1, `${rel} has a CR; the repo is LF-only`)
     assert.ok(text.endsWith("\n") && !text.endsWith("\n\n"), `${rel} must end with exactly one newline`)
+  }
+})
+
+test("the tree's other rule-carrying files are LF and whole", { timeout: 30_000 }, () => {
+  // the walk above is extension-based and never sees these: .gitattributes is
+  // what keeps a checkout's CRLF away from the shebang, .editorconfig states
+  // the rules every other test here enforces, and .gitignore and LICENSE are
+  // edited by hand outside any check.
+  for (const rel of ["LICENSE", ".gitignore", ".gitattributes", ".editorconfig"]) {
+    const text = read(rel)
+    const cr = text.indexOf("\r")
+    assert.equal(cr, -1, `${rel} has a CR at byte ${cr}; the repo is LF-only`)
+    assert.ok(text.endsWith("\n"), `${rel} does not end with a newline`)
+    assert.ok(!text.endsWith("\n\n"), `${rel} ends with a blank line`)
+    // .editorconfig's global trim_trailing_whitespace covers these too
+    text.split("\n").forEach((line, i) => {
+      assert.ok(!/[ \t]+$/.test(line), `${rel}:${i + 1} has trailing whitespace`)
+    })
   }
 })

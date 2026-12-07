@@ -11,6 +11,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       matrix:
         # 18 is the engine floor in package.json; 24 is current. magpie runs
@@ -33,11 +34,13 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
-          bun-version: latest
+          # Pinned to the version the suite was verified with; bump deliberately.
+          bun-version: "1.4.4"
       - run: bun test
 
   # Windows is a first-class target (magpie ships a portable Windows build),
@@ -45,6 +48,7 @@ jobs:
   # an appdir under %LOCALAPPDATA%. Both runtimes, for the same reason.
   windows:
     runs-on: windows-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -57,12 +61,39 @@ jobs:
   # strings on ubuntu: nothing ran it on the platform it exists for.
   macos:
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "24"
       - run: node --test
+
+  # The publish gate itself: it runs every mode with its floors, reads each
+  # mode's own summary, and checks the tarball's file list. A release made on
+  # a machine that never ran it is how a suite that never ran went out once.
+  # Every engine the suite supports, not a sample: the gate reads each mode's
+  # summary line, and Node 18/20/22's TAP reporter prefixes stdout with "# "
+  # while 24's spec reporter does not — the clock-value check shipped anchored
+  # to ^ and passed only on 24, and 22 was never in this matrix when that
+  # happened.
+  prepublish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["18", "20", "22", "24"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Pinned to the version the suite was verified with; bump deliberately.
+          bun-version: "1.4.4"
+      - run: node tools/prepublish.mjs
 
   # Three countdown tests used to read the clock twice — once for the fixture,
   # once for the expected value — and each read truncates to whole seconds, so
@@ -71,13 +102,21 @@ jobs:
   # drifts back to two reads passes 999 runs out of 1000. tools/ticking-clock.mjs
   # advances the clock a second per read *from a test file*, so the old shape
   # fails every time.
+  # Two engines: the engine floor (18) and 24. They print stdout differently
+  # (`# ` on test output under 18's TAP reporter), and a check that only ran on
+  # 24 shipped broken on 18.
   clock:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["18", "24"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "24"
+          node-version: ${{ matrix.node }}
       - run: node --import ./tools/ticking-clock.mjs --test
 
   # The check-in target is a hash of the day, and a fixture that pins a date
@@ -86,13 +125,20 @@ jobs:
   # for. MSMOLI_FAKE_NOW moves the whole clock a fixed distance, so a fixture
   # tied to the calendar day it runs breaks here. The offset is picked to land
   # in a different year and a different weekday from any plausible run.
+  # Two engines, as the ticking job: the gate's own clock check shipped broken
+  # on Node 18 because it had only ever run on 24.
   shifted-clock:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["18", "24"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
-          node-version: "24"
+          node-version: ${{ matrix.node }}
       - run: node --test
         env:
           MSMOLI_FAKE_NOW: "1893456000000"
