@@ -2,6 +2,10 @@
 
 Thanks for looking at this. Two things worth knowing before changing anything.
 
+The user manual is in `docs/` (index: [docs/README.md](docs/README.md)); the
+top-level README is the landing page. The masking contract is in
+[the install guide](docs/install.md) and "Things that are deliberate" below.
+
 ## The one rule
 
 **`GET /api/v1/users/login/info` is also the check-in trigger.** ModelScope
@@ -42,8 +46,16 @@ compare-and-set, so an edit that lands *after* the fresh read returns and
 *before* the write takes the store is overwritten by the write, which carries
 the read's copy. Closing it needs a conditional write or a merged update from
 magpie's side — another external re-read only makes the window narrower. The
-practical exposure is a nickname or `site` field landing beside a key change
-made in that same sub-second; it does not touch the token itself.
+window is the fresh read plus the wait for the store's lock, which the hook
+caps at three seconds (`WRITE_WAIT_MS`) but which can stretch past the cap: a
+write abandoned by the cap still finishes behind the hook. The exposure is
+real and includes the token: the write body carries `key: token`, so a key
+pasted (or a `magpie-plugin-msmoli --to-plugin --force` run landing) between
+the fresh read and the
+write is reverted to the read's copy. magpie's own write saves the store it
+replaces as `plugin-auth.json.bak`, which still holds the pasted key; a
+`--status` after the overlap shows the two sides differing. A nickname or
+`site` field lands in the same window.
 
 It reads one file to know when not to write: magpie keeps a user's own account
 names in `providers.json`, keyed by the label the account had when it was
@@ -69,7 +81,7 @@ the same de-dup the loader uses.
 
 ## The sync CLI
 
-`bin/sync.mjs` is the sync CLI the README documents (run it straight from
+`bin/sync.mjs` is the sync CLI the install guide documents (run it straight from
 magpie's plugin folder, or `npx magpie-plugin-msmoli` from npm), which copies
 an existing ModelScope key between the built-in preset (`providers.json`) and
 this plugin's sign-in (`plugin-auth.json`). Its tests live in
@@ -105,9 +117,12 @@ Three invariants to keep when touching it:
   `bin/sync.mjs`) takes a key whose pieces all clear the word floors, the cut
   reading takes one whose front is itself cut (`sk-a nt-a pi03 …`), and the
   per-word pass takes everything else. A key written one character per word is
-  the cut reading too, read only from a head of five or more consecutive
-  pieces of one or two characters (asking after every short word made a body
-  of them quadratic). The gaps a run is read across are one space, a no-break
+  the cut reading too: the CLI starts one only from a head of four or more
+  consecutive pieces of one or two characters (a key written one character per word, `A K I A
+  IOSF…`; asking after every short word made a body of them quadratic), while
+  the card reads such a run from a single character on and stops it at its own
+  floors (a page of them cost the card's budget when every short word was
+  asked after). The gaps a run is read across are one space, a no-break
   space, an ideographic space, a single line break, and a middot or a bullet
   (one or two in a row, at most one space either side) — the middot whenever a
   piece beside it is not a word (a key's front, a framed or key-shaped head,
@@ -116,7 +131,25 @@ Three invariants to keep when touching it:
   between words on both sides and stay prose. A run of single-character pieces
   is read across any of those gaps, and a piece standing behind a frame's
   punctuation is its first (`key=1·2·3·…`, `(AK·IA·…`), the frame kept as
-  printed. The CLI's per-word pass reads framed digest pieces too
+  printed, and a middot with the space only after it (`ghp_AbCd· 1234…`) is
+  the same cut as one without. A value a frame's name or a quote written as an
+  entity opens (`token=`, `NickName=[`, `&#34;`, `%22`, and a backtick, which
+  the CLI has carried all along) is read from behind the
+  frame: the head is the value, not the name, and a key cut right behind it
+  (`token=123e4567-…` cut by a space, `glpat- AbCd…` cut inside the front) is
+  joined from there. An angle bracket frames a value only when a digit follows
+  it on the card: an HTML line's tags have none, and reading them as frames
+  joined a table row into one "key". A key wrapped before its last slash piece
+  (`wJalrXUtnFEMI/K7MDENG /bPxRfi…`) is read from its own first piece when the
+  run whole reads as a key; a path's first piece never does. A space and then
+  a slash (`AbCd /1234…`, `123e4567 /-e89b-…`, a UUID cut inside one of its
+  groups) is the same cut's gap: the slash stands for the hyphen the wrap cut
+  at, and the join still has to read as a key — a path's segments do not. A word that is
+  only a frame (`error:`, `NickName=[`) ends at the frame's mark: the run's own
+  length is the value's, and a key cut behind it is masked whole. A frame's
+  closing mark glued to the key's last piece
+  (`…4000)`, `…4000&#34;`, a sentence's full stop) prints after the mask.
+  The CLI's per-word pass reads framed digest pieces too
   (`123e4567-·e89b-…`). A vendor front
   that is itself cut in two (`xox b-1 234 …`) is read from the piece that
   starts it. Both card and CLI also have a caps pass for a vendor key written
@@ -145,7 +178,12 @@ Three invariants to keep when touching it:
   to the same 32 KiB, and skips a head with no digit or letter within the 48
   pieces it reads on in one pre-pass:
   a key cut by a space on a long line is joined (`ghp_ 1234 AbCd …`), a page
-  of one plain word is passed over. A sentence's word is no longer read as a
+  of one plain word is passed over. Its walk goes on after a hit: a page of
+  keys cut the same way is one pass over its pieces, not one pass per key over
+  the rest of the page (the test bounds the 800-key page at 5 s of CPU; the
+  walk's own measurement before that change was 14.9 s on Node 18, and the
+  bound is on the walk, not on a machine). The text between keys is still read by the rest of
+  the pipeline. A sentence's word is no longer read as a
   cut's head — `check-in failed: …` and `Hello World Example 2026` were masked
   whole before — and a mask the CLI wrote is not joined across (`arg` is
   idempotent: `NickName=[ms-F…6789·abcdefABCDEF]` is left as it is). A mask
@@ -270,6 +308,19 @@ bun test                                                # the runtime magpie act
 variable first (`$env:MSMOLI_FAKE_NOW='1893456000000'`, then `node --test`),
 which is what CI does with an `env:` block.
 
+`npm run prepublishOnly` (`node tools/prepublish.mjs`) is the release gate:
+it runs the plain, ticking and shifted modes and bun in turn, holds each one
+to the suite's floors — a global count and passing floor, plus a per-file
+count and passing floor so a file truncated by a bad merge is named instead
+of hiding under the total — reads each mode's own summary, and checks what
+`npm pack` would publish. A per-file skip allowance caps conditional skips
+where one is legitimate, and a short list of critical tests must be reported
+by name: a skipped or renamed one fails the gate. The gate's own rules and
+summary parsers live in `tools/gate-logic.mjs`, with tests of their own
+(`test/gate.test.mjs`) — held to a per-file floor like the suite's other files,
+so a gate trimmed or switched to skips cannot publish either. It is not a mode
+of the suite — it is the script that decides whether the four above passed.
+
 The ticking-clock run makes a fixture that reads the clock twice (once to build,
 once to expect) fail every time instead of one run in a thousand; the shifted
 clock makes a fixture pinned to the calendar day it runs break. The bun run is
@@ -344,13 +395,14 @@ Release:
 ```bash
 node --test                     # the suite, no network
 npm pack --dry-run             # what goes in: module, sync CLI, README, licence, package.json
+                                # (this runs prepack, which is the whole gate — one pass)
 npm version <patch|minor> -m "v%s — <one line>"
 git push origin main --tags
-npm publish                     # prepublishOnly runs every mode again, and
-                                # checks each one's own count: a mode that
-                                # found no tests is not a green mode. Bun is
-                                # optional here — skipped when it is not
-                                # installed, and CI's bun job covers it
+npm publish                     # prepublishOnly runs the gate, and then prepack runs it
+                                # again: two full passes, each checking every mode's own
+                                # count (a mode that found no tests is not a green mode).
+                                # Bun is optional here — skipped when it is not installed,
+                                # and CI's bun job covers it
 gh release create "v$(node -p 'require("./package.json").version')" \
   --title "v$(node -p 'require("./package.json").version')" --verify-tag --generate-notes
 ```
@@ -465,11 +517,12 @@ versions. It is not submitted to the community marketplace.
 - **A window with one bound means that minute.** `["09:00"]`, `"09:00"` and
   `"09:00-"` all read as 09:00 itself; a bound that is *there* and unreadable
   (`["09:00", "24:30"]`) is still a bad pair and falls back to the default, and
-  two ends that meet are still refused (a width of zero is plan()'s modulo by
-  zero).
+  two ends that meet are still refused (the target sits on the start minute; a
+  span of zero is read as such, never as plan()'s modulo by zero).
 - **`--status` exits with its verdict.** 0 when there is nothing to do, 1 when
-  the plan would run or is refused — the same codes as a real run, so a script
-  does not have to parse the text.
+  the plan would run or is refused. The code is the verdict's, not the run's —
+  a real run that does the work exits 0 — so a script can ask "is there
+  anything to run?" without parsing the text.
 - **`mask` answers its own output unchanged.** Its two shapes — four
   characters, `…`, four characters, and `（N 字符）` — are returned as they
   stand. Masked a second time, "ms-1…5c6d" became "（9 字符）" and lost the
@@ -511,8 +564,8 @@ versions. It is not submitted to the community marketplace.
   message verbatim under the red dot, so it is the only text the user sees for
   those hours; the line (a claim time, then the half-hourly re-ask) puts the
   answer before the reason. The config path stays out — it repeated
-  on every ask and ended up in users' screenshots — and lives in the README
-  instead. Nothing in it is relative: the card keeps the line until the next
+  on every ask and ended up in users' screenshots — and lives in the install guide
+  (`docs/install.md`) instead. Nothing in it is relative: the card keeps the line until the next
   ask, half an hour later, so a relative countdown is wrong for most of the
   time it is on screen.
   `test/plugin.test.mjs` reads the target back out of that line, so changing
