@@ -7864,9 +7864,22 @@ test("a page of middot pieces, slash cells or key-shaped cells is read in linear
   // bounds below the same pages read in about 2.5 s, 3.3 s and 1.4 s. The
   // ceilings sit between the two, and are on cpu time so another process on
   // the machine cannot fail them.
+  //
+  // The ceilings are calibrated per engine: node 18's V8 reads these paths
+  // measurably slower, so its ceilings sit between its own numbers and the
+  // pre-bound ones, while the faster engines keep the tighter ceilings the
+  // bounds were tuned for. Measured 2026-12-07 inside this runner: node 18 at
+  // 4.7 s / 4.7–5.9 s / 1.1 s of cpu, node 24 at 1.9/2.9/1.1, bun 1.4.4 at
+  // 1.7/2.1/0.8 (it reports a modern node in process.versions and takes the
+  // fast ceilings). A 5000 slash ceiling sat inside node 18's own spread and
+  // CI's 18 job failed a suite that had not regressed; the widened ceilings
+  // leave that engine ~30% headroom and still sit far under its pre-bound
+  // numbers (about 8 s and 15 s scaled from the 24 measurements above), so a
+  // return of the per-word / per-position passes still reads as a failure.
+  const slowV8 = Number(process.versions.node.split(".")[0]) < 20
   const cases = [
-    ["a·b·".repeat(256 * 1024), 4000],
-    ["a/1/".repeat(256 * 1024), 5000],
+    ["a·b·".repeat(256 * 1024), slowV8 ? 6500 : 4000],
+    ["a/1/".repeat(256 * 1024), slowV8 ? 7500 : 5000],
     ["AbCd1234/".repeat(Math.floor((1024 * 1024) / 9)), 2500],
   ]
   for (const [v, ceiling] of cases) {
