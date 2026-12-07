@@ -9476,12 +9476,16 @@ test("a long run of punctuation behind a key front is read in linear time", { ti
   // two linear passes now, and the question each start asks is a lookup.
   const page = "ms-" + "a!".repeat(16383)
   // cpu time, not wall: the bound is the work, and a loaded machine inflated
-  // this page's wall clock past it while its CPU stayed under a third
+  // this page's wall clock past it while its CPU stayed under a third.
+  // 2000, not 1000: inside the full four-file suite on node 18 this page
+  // measures ~600-950 ms of cpu, and a 1000 ceiling sat ~6% above what the
+  // parallel load can add; the pre-fix shape measured 2.7 s here, so 2000
+  // still tells the quadratic walk from the linear one.
   const started = process.cpuUsage()
   testables.cardText(page, "")
   const spent = process.cpuUsage(started)
   const ms = (spent.user + spent.system) / 1000
-  assert.ok(ms < 1000, `a 32 KB punctuation page took ${Math.round(ms)} ms of CPU`)
+  assert.ok(ms < 2000, `a 32 KB punctuation page took ${Math.round(ms)} ms of CPU`)
 
   // the arm still answers the same way it did: a front followed by a run of
   // punctuation with a numeral in it is a key; the same run without one is not
@@ -9499,12 +9503,14 @@ test("a page of capitals is read in linear time, not cubic", { timeout: 60_000 }
   // longest a key written without its spaces can be (4*RUNCUT).
   const page = "ABCD EFGH ".repeat(4096)
   // measured on this machine: 222 ms of CPU (node) / 308 ms (bun) while the
-  // wall clock read 1054 ms under concurrent load — the bound is the work
+  // wall clock read 1054 ms under concurrent load — the bound is the work.
+  // 2000 for the calibration the punctuation page above explains; the pre-fix
+  // page measured 71 s, so the discriminant here is 35x.
   const started = process.cpuUsage()
   testables.cardText(page, "")
   const spent = process.cpuUsage(started)
   const ms = (spent.user + spent.system) / 1000
-  assert.ok(ms < 1000, `a 40 KB capitals page took ${Math.round(ms)} ms of CPU`)
+  assert.ok(ms < 2000, `a 40 KB capitals page took ${Math.round(ms)} ms of CPU`)
 
   // a body a key could actually be still joins: "AKIAIOSFODNN 7EXAMPLE" is one
   // key, and the cap must not have taken that away
@@ -9522,13 +9528,15 @@ test("a long line of caption cells is read in linear time", { timeout: 60_000 },
   // caption, or a caption without a digit — which is exactly the guard's own
   // verdict, so the output is unchanged.
   const page = "Qwen3-Max · ".repeat(1024)
-  // cpu time, not wall: the bound is the work, not the scheduler
+  // cpu time, not wall: the bound is the work, not the scheduler — same
+  // 2000 calibration as the punctuation page above; the pre-fix card read
+  // 4 s here, so the quadratic walk is still told from the linear one.
   const started = process.cpuUsage()
   const out = testables.maskAll(page)
   const spent = process.cpuUsage(started)
   const ms = (spent.user + spent.system) / 1000
   assert.equal(out, page, "a caption list is not a key")
-  assert.ok(ms < 1000, `a 12 KB caption list took ${Math.round(ms)} ms of CPU`)
+  assert.ok(ms < 2000, `a 12 KB caption list took ${Math.round(ms)} ms of CPU`)
 
   // the early stop is the guard's own answer, not a new reading: a
   // key-material chain is still one mask

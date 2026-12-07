@@ -7861,38 +7861,43 @@ test("a page of middot pieces, slash cells or key-shaped cells is read in linear
   // 5.5 s of cpu (maskCut asked a head's questions of every one-character
   // piece), "a/1/" about 9.5 s (cellGrid re-probed its unbroken run of key
   // characters from every position), "AbCd1234/" about 2.6 s. After the
-  // bounds below the same pages read in about 2.5 s, 3.3 s and 1.4 s. The
-  // ceilings sit between the two, and are on cpu time so another process on
-  // the machine cannot fail them.
+  // bounds below the same pages read in about 2.5 s, 3.3 s and 1.4 s on 24.
   //
-  // The ceilings are calibrated per engine: node 18's V8 reads these paths
-  // measurably slower, so its ceilings sit between its own numbers and the
-  // pre-bound ones, while the faster engines keep the tighter ceilings the
-  // bounds were tuned for. Measured 2026-12-07 inside this runner: node 18 at
-  // 4.7 s / 4.7–5.9 s / 1.1 s of cpu, node 24 at 1.9/2.9/1.1, bun 1.4.4 at
-  // 1.7/2.1/0.8 (it reports a modern node in process.versions and takes the
-  // fast ceilings). A 5000 slash ceiling sat inside node 18's own spread and
-  // CI's 18 job failed a suite that had not regressed; the widened ceilings
-  // leave that engine ~30% headroom and still sit far under its pre-bound
-  // numbers (about 8 s and 15 s scaled from the 24 measurements above), so a
-  // return of the per-word / per-position passes still reads as a failure.
-  // A run under --experimental-test-coverage is the one measured exception:
-  // the instrumentation multiplies these regex-heavy paths (~1.3x on 24,
-  // measured 4.6 s on the middot page) and this test's absolute ceilings can
-  // fail there. A coverage run is not a gate; the ceilings are the plain
-  // runner's.
-  const slowV8 = Number(process.versions.node.split(".")[0]) < 20
-  const cases = [
-    ["a·b·".repeat(256 * 1024), slowV8 ? 6500 : 4000],
-    ["a/1/".repeat(256 * 1024), slowV8 ? 7500 : 5000],
-    ["AbCd1234/".repeat(Math.floor((1024 * 1024) / 9)), 2500],
-  ]
-  for (const [v, ceiling] of cases) {
-    const started = process.cpuUsage()
+  // The judgement is a ratio of two page sizes, not an absolute time. The
+  // absolute ceilings came first and failed where CI runs: on node 18 these
+  // pages measured up to 6.4 s and 7.0 s of cpu inside the full four-file
+  // suite, a coverage run multiplies the paths, and the ceilings had to be
+  // re-tuned twice in one day for shapes that had not regressed. Four times
+  // the page at linear cost is ~4x the time on any engine under any load,
+  // while the per-piece / per-position passes this test exists for re-walk
+  // the input once per piece and land near 16x. The ratio cancels every
+  // global factor (engine, parallel load, instrumentation); 8 sits between
+  // the two with room for gc and jit warmth — a cold first page only pushes
+  // the ratio down, the safe direction, and the 100 ms floor keeps a
+  // pathologically fast first page from making the ratio meaningless.
+  //
+  // The one absolute ceiling that stays is a backstop for a constant-factor
+  // collapse a ratio cannot see (~10x across every page at once): today's
+  // measured maxima are 7.0 s (node 18, parallel suite) and 2.9 s (24).
+  const measure = (v) => {
+    const t = process.cpuUsage()
     arg(v)
-    const spent = process.cpuUsage(started)
-    const ms = (spent.user + spent.system) / 1000
-    assert.ok(ms < ceiling, `${JSON.stringify(v.slice(0, 6))}… took ${ms.toFixed(0)} ms of cpu`)
+    const s = process.cpuUsage(t)
+    return (s.user + s.system) / 1000
+  }
+  const cases = [
+    ["a·b·", 64 * 1024],
+    ["a/1/", 64 * 1024],
+    ["AbCd1234/", Math.floor((256 * 1024) / 9)],
+  ]
+  for (const [unit, reps] of cases) {
+    const smallMs = measure(unit.repeat(reps))
+    const bigMs = measure(unit.repeat(reps * 4))
+    assert.ok(
+      bigMs < Math.max(smallMs, 100) * 8,
+      `${JSON.stringify(unit)}: ${Math.round(smallMs)} ms at one page vs ${Math.round(bigMs)} ms at four — the walk is superlinear again`,
+    )
+    assert.ok(bigMs < 15_000, `${JSON.stringify(unit)}: ${Math.round(bigMs)} ms at four pages — slower than any bound this file has carried`)
   }
 })
 
