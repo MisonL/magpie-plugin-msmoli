@@ -75,4 +75,4 @@ the version without an explicit request.
 - `CHANGELOG.md` — release notes in Keep a Changelog form.
 - `CONTRIBUTING.md` — architecture, deliberate behaviors, publishing rules.
 - `README.md` — landing page, features, quick start, documentation index.
-- `docs/` — the full manual (install/masking, accounts, check-in, privacy, scope, troubleshooting).
+- `docs/` — the full manual (install, accounts, check-in, credits, provider, privacy, risk, scope, troubleshooting).

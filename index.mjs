@@ -1797,7 +1797,7 @@ function maskSpaced(s, letters, frameValues = true) {
     // digit: a key's pieces after a front are its own)
     let capsy = (headFront || /[0-9]/.test(body)) && /^[A-Z0-9]{1,2}$/.test(body)
     let tinyCaps = capsy
-    for (let k = i + 1; mayRun(i, 48) && !pairOfKeys && k < words.length && k - i <= 48 && runGap(k, i); k += 1) {
+    for (let k = i + 1; mayRun(i, 96) && !pairOfKeys && k < words.length && k - i <= 96 && runGap(k, i); k += 1) {
       last = k
       // a run already long enough to be a key is not extended on a guess: 20
       // characters of key material is the floor every reading below asks for.
@@ -1807,7 +1807,14 @@ function maskSpaced(s, letters, frameValues = true) {
       // A front-led run is the exception: a fine-grained GitHub PAT runs past
       // ninety characters on its own, and a cap there masked the front and
       // left the rest beside the mask.
-      if (body.length >= 96 && !(headFront && okPieces)) break
+      // (96 was this cap, and a bare key wrapped into three or more pieces
+      // stopped there: the pieces up to the bound were masked as one and
+      // everything behind it was read again — at a 33-column wrap of a JWT
+      // the fourth line printed eight characters beside the mask and the
+      // fifth printed whole, measured 2026-12-07. The cap is the key length
+      // the framed join on the other door uses (4 096), and so is the word
+      // count, so the two doors read the same wrap the same way.)
+      if (body.length >= 4096 && !(headFront && okPieces)) break
       // (a run that has already read as a key goes on to its cap only over
       // the separator it read it with: a space-joined run that read as one key
       // is read on — "ms-abcd… efgh …" is one key cut by spaces — and a page
@@ -3725,11 +3732,26 @@ const maskAllRaw = (s, letters) => maskKeys(maskSpaced(maskCut(maskSpaced(maskCe
 // of the value alone, after a frame the joined head carries. Past 4 096
 // characters the chain is a page, not a wrapped key, and it is left as
 // written.
-const B64_CHAIN = /[A-Za-z0-9+/=_-]{8,}(?:[ \t\r\n]{1,2}[A-Za-z0-9+/=_-]{8,})+/g
+const B64_CHAIN = /[A-Za-z0-9+/=_-]{8,}(?:[ \t\r\n]{1,2}[A-Za-z0-9+/=_-]{8,})*(?:[ \t\r\n]{1,2}[A-Za-z0-9+/=_-]{1,7}(?![A-Za-z0-9+/=_-]))?/g
 const B64_HEADFRAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,15}[=:([{,"'`<]/
 const maskCutJoin = (s, letters) => {
   if (typeof s !== "string" || s.length < 17 || !/[ \t\r\n]/.test(s)) return s
   return s.replace(B64_CHAIN, (chain) => {
+    // a key wrapped at a width that leaves its last piece under the chain's
+    // own eight-character segment floor would mask the rest and print that
+    // piece beside the mask's tail ("wJal…EKEY" + "abc123" — eight contiguous
+    // characters of the body, measured 2026-12-07; a slash key's pad piece
+    // "2=aaaa" leaked the same way at two widths). The optional short tail
+    // in the pattern reads that piece in when it is key material the floors
+    // miss — a digit or a capital in one to seven characters, the same rule
+    // the space run uses — and the joined value still has to be masked by one
+    // of the two readers below, so a short word after a long one is never
+    // eaten on a guess ("documentation 2026" stays prose to both).
+    const parts = chain.split(/[ \t\r\n]{1,2}/)
+    const tailPiece = parts.length >= 2 && parts[parts.length - 1].length < 8 ? parts[parts.length - 1] : ""
+    if (tailPiece && !/[0-9A-Z=+]/.test(tailPiece)) return chain
+    // a lone word is no cut: a chain needs a piece on each side of a gap
+    if (!/[ \t\r\n]/.test(chain)) return chain
     const joined = chain.replace(/[ \t\r\n]+/g, "")
     if (joined.length > 4096) return chain
     const frame = B64_HEADFRAME.exec(joined)
@@ -4309,14 +4331,27 @@ const pathKey = (s, letters = true) => {
         continue
       }
       const joined = segs.slice(t, e).join("")
-      if (joined.length < 20 || !/\d/.test(joined)) { t = e - 1; continue }
+      // (16 is the cut reading's own floor on the other door: a 19-character
+      // body with four seam flips was masked by the CLI and printed whole
+      // here, and the two doors answer the same value the same way)
+      if (joined.length < 16 || !/\d/.test(joined)) { t = e - 1; continue }
       // a run of capitalised dictionary words is a filesystem's folders, not
       // a key cut by slashes ("/src/components/MyBigComponent/AnotherThing/
       // SomethingElse/Version123" was masked whole): key material shows a
-      // segment that is no word — digits inside capitals, a lower-case lead,
-      // run-together capitals
+      // segment that is no word — and a plain lower-case name or a drive
+      // letter is folder material too, as the cut reading has it: a Windows
+      // profile chain ("C:\Users\mison\AppData\Local\Temp\…") is a path, and
+      // a window of folder words is no key whatever its seam flips say
+      // (measured 2026-12-07: with the word-only test the profile folder was
+      // masked as a cut on every card line naming it)
       const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
-      if (!segs.slice(t, e).some((g) => !wordseg.test(g))) { t = e - 1; continue }
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
+      // one segment carrying a base64 pad or a "+" is material on its own: a
+      // folder name has no base64 padding, and a key written
+      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
+      // (rejecting it here took the mask off every door's card)
+      const material = segs.slice(t, e)
+      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) { t = e - 1; continue }
       // a base64 body cut by slashes keeps its own pads instead of the case
       // flips a generated key shows ("AbCd1234/+/EfGh56/…"); the pad can be
       // a single "=" ("…/IjKl9012=aaaa"), so the pad alone is the evidence —
@@ -5970,7 +6005,14 @@ const maskStructured = (s) => {
   }
   return x
     .replace(PRIVATE_BLOCK, (_, kind, body) => `-----BEGIN ${kind}-----${maskToken(body.replace(/\s/g, ""))}-----END ${kind}-----`)
-    .replace(DOTTED, (word) => {
+    .replace(DOTTED, (word, offset, whole) => {
+    // a dotted prefix that ends its line with key material continuing on the
+    // next one is a key the display wrapped, not a whole value: masked here
+    // the first line became a mask the line join could not see past, and the
+    // tail line printed whole at some widths (a JWT at 130 and 139 columns,
+    // measured 2026-12-07). Left as written, the run reading joins the pair.
+    const cont = /^\r?\n([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+    if (cont && /[0-9]/.test(word) && isKeyWord(word + cont[1])) return word
     // the bodies sit at the even indexes, the written separators between them
     // at the odd ones, so a rebuild keeps the text's own spelling around a
     // value the reading does not take

@@ -5227,26 +5227,39 @@ test("the folder the report names is masked the same way on every line it names 
 test("a Windows temp folder is a path, not a key cut across its seams", () => {
   // windows-latest CI: a folder under %TEMP% (\Users\RUNNER~1\AppData\Local\
   // Temp\msmoli-…) was masked as one cut body ("AppD…k5ga") on every line
-  // naming it — the config-dir line, the read-from line and the refusal that
-  // names both sides. The path reader's flip count was taken across the
-  // dropped separators, and "AppData" + "Local" reads as a flip the cut never
-  // wrote; the random mkdtemp tail could even supply four by itself. The
-  // gate now counts flips inside each segment and asks for two segments of
-  // material a folder name does not write, so the folders read as written.
-  const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
-  for (const dir of ["msmoli-hdr-M6xLcI", "msmoli-shim-real-k5garX", "msmoli-okid-4UPW", "msmoli-hdr-aBcDeF"]) {
-    for (const v of [`magpie 配置目录：${temp}${dir}`, `${temp}${dir}\\data`, `magpie 会写到：${temp}${dir}/bin/data`]) {
-      assert.equal(arg(v), v, `a temp folder was masked: ${JSON.stringify(arg(v))}`)
-      assert.equal(scrub(v), v, `a temp folder was masked on the scrub: ${JSON.stringify(scrub(v))}`)
+  // naming it — the path reader's flip count was taken across the dropped
+  // separators, and "AppData" + "Local" reads as a flip the cut never wrote;
+  // the random mkdtemp tail could even supply four by itself. The gate asks
+  // for two segments of material a folder name does not write (a plain
+  // lower-case name and a drive letter are folder material too), so the
+  // folders read as written even when the joined flip count knows each seam.
+  // (the CI runner's "RUNNER~1" was only a lucky spelling: its one-character
+  // segment tripped the cut reading's own path guard. A real profile name has
+  // no such segment, and every one of these folders printed masked until the
+  // folder-segment gate below — measured on 16ac80c, 2026-12-07)
+  for (const temp of [
+    "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\",
+    "C:\\Users\\mison\\AppData\\Local\\Temp\\",
+    "C:\\Users\\alice\\AppData\\Local\\Temp\\",
+    "C:\\Users\\Mison\\AppData\\Local\\Temp\\",
+  ]) {
+    for (const dir of ["msmoli-hdr-M6xLcI", "msmoli-shim-real-k5garX", "msmoli-okid-4UPW", "msmoli-hdr-aBcDeF"]) {
+      for (const v of [`magpie 配置目录：${temp}${dir}`, `${temp}${dir}\\data`, `magpie 会写到：${temp}${dir}/bin/data`]) {
+        assert.equal(arg(v), v, `a temp folder was masked: ${JSON.stringify(arg(v))}`)
+        assert.equal(scrub(v), v, `a temp folder was masked on the scrub: ${JSON.stringify(scrub(v))}`)
+      }
     }
   }
   // a key inside a folder name is still masked with its vendor front, and
   // the folders around it stay as written
-  const keyed = `${temp}msmoli-two-line-iEEXlu\\ghs_abcdefghijklmnopqrstuvwxyz012345`
-  const out = arg(keyed)
-  assert.ok(out.startsWith(`${temp}msmoli-two-line-iEEXlu\\`), `the folders went into the mask: ${JSON.stringify(out)}`)
-  assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole: ${JSON.stringify(out)}`)
-  assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends: ${JSON.stringify(out)}`)
+  {
+    const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
+    const keyed = `${temp}msmoli-two-line-iEEXlu\\ghs_abcdefghijklmnopqrstuvwxyz012345`
+    const out = arg(keyed)
+    assert.ok(out.startsWith(`${temp}msmoli-two-line-iEEXlu\\`), `the folders went into the mask: ${JSON.stringify(out)}`)
+    assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole: ${JSON.stringify(out)}`)
+    assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends: ${JSON.stringify(out)}`)
+  }
 })
 
 test("a value of nothing but spaces is a missing value, not a folder named ' '", async () => {
@@ -8485,6 +8498,22 @@ test("a page of mark-separated cells is read in linear time", () => {
   assert.equal(arg("token: 9f8e7d6c5b • 4a39281706 • f5e4d3c2b1 • a0"), "token: 9f8e…b1a0")
 })
 
+test("a page of glued queries is read in linear time", { timeout: 60_000 }, () => {
+  // The grid walk's query-tail test scanned to the end of the line from every
+  // cell ("&" glued to the cell: is what follows a query string?) and cut the
+  // whole remaining line for the regexp each time — measured on 16ac80c,
+  // 12/24/48 KB of "abcdefg&amp;" took 0.4/1.0/2.3 s of CPU (the growth is
+  // the quadratic), so 96 KB is over 2.5 s before the fix and well under it
+  // after: the line end is found once per line and the tail test reads a
+  // bounded prefix.
+  const page = "abcdefg&amp;".repeat(8000)
+  const started = process.cpuUsage()
+  arg(page)
+  const spent = process.cpuUsage(started)
+  const ms = (spent.user + spent.system) / 1000
+  assert.ok(ms < 2500, `${Math.round(page.length / 1024)} KB of glued queries took ${Math.round(ms)} ms of CPU`)
+})
+
 test("a grid past the bounds is masked whole, a page of words is not", () => {
   // Measured on db9c8e5: a run past the cell or flat bound was skipped, so a
   // 513-cell grid and a 4111-character one printed whole. A key is not longer
@@ -9946,6 +9975,11 @@ test("a key the display cut into path segments is masked on the terminal", () =>
     ["/keys/AbCd1234/+/EfGh56/78+/IjKl/9012==", "/keys/", "AbCd1234+/EfGh5678+/IjKl9012=="],
     ["C:\\keys\\AbCd1234\\+/EfGh56\\78+/IjKl\\9012==", "C:\\keys\\", "AbCd1234+/EfGh5678+/IjKl9012=="],
     ["C:\\keys\\SG.AbCd1\\234EfGh5\\678IjKl9\\0.AbCd12\\34EfGh56\\78IjKl90\\12MnOp", "C:\\keys\\", "SG.AbCd1234EfGh5678IjKl90.AbCd1234EfGh5678IjKl9012MnOp"],
+    // a body with no vendor front and no base64 marks: its only evidence is
+    // the case flips at the seams, and counting them per segment lost the
+    // one the cut's own separator wrote ("…Sy/JWn" is a real "yJ") — the
+    // whole key printed on 16ac80c (masked before it, measured 2026-12-07)
+    ["/keys/qHinlVuE/xd0AUVSy/JWn", "/keys/", "qHinlVuExd0AUVSyJWn"],
   ]) {
     for (const [sink, out, lead] of [
       ["arg", arg(v), keep],
@@ -10304,9 +10338,13 @@ test("a bare key wrapped past two lines is one mask on the terminal", () => {
   // does not matter; the bound does.
   const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlIiwiZXhwIjoxNTE2MjM5MDIyfQ.c3ludGhldGljLWZpeHR1cmUtc2lnbmF0dXJlLW5vdC1hLWNyZWRlbnRpYWw"
   const bare = "AbCd1234EfGh5678IjKl9012MnOp3456".repeat(3)
+  // (the two-piece widths are the residual case: the dotted JWT reading
+  // masked the first line as a whole value before the framed join could see
+  // the pair, and at 130 the tail line printed thirteen characters whole —
+  // measured 2026-12-07 on 16ac80c)
   for (const [key, widths] of [
-    [jwt, [30, 33, 40, 60]],
-    [bare, [32, 24]],
+    [jwt, [30, 33, 40, 60, 92, 100, 120, 130, 139]],
+    [bare, [32, 24, 50, 60, 80, 95]],
   ]) {
     for (const width of widths) {
       const v = key.match(new RegExp(`.{1,${width}}`, "g")).join("\n")

@@ -498,7 +498,7 @@ versions. It is not submitted to the community marketplace.
 - **An expiry the scan never read is not named at all.** The card's
   "到期时间可能更早" is a floor for a time it shows, so it is printed only
   when there is an expiry to be earlier than. A cut scan that read no
-  `expire_at` row carries no `resetsAt` and no hint.
+  `expire_at` row carries no `runsOutAt` and no hint.
 - **A 200 carrying `Code: 401` is the sign-in refused.** The login layer
   answers some refusals inside a 200 envelope. Only an explicit 401 code
   counts — a 200 whose words merely mention an expiry ("积分已过期") is the

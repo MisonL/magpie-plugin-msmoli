@@ -541,22 +541,33 @@ const maskPathCut = (s) => {
       if (!/\d/.test(body) || !/[A-Za-z]/.test(body)) return ""
       // a run of capitalised words is a filesystem's folders, not a key cut —
       // and neither is a mkdtemp name ("msmoli-two-line-iEEXlu": lower-case
-      // words joined by hyphens with a short tail). A window made of those
-      // is a path however its case flips line up across the seams, so the
-      // window must carry at least two segments that are material a folder
-      // name does not write; the flip count below alone let a Windows temp
-      // folder through whenever its random suffix happened to alternate case.
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g)
-      if (segs.slice(a, b).filter((g) => !folderseg(g)).length < 2) return ""
+      // words joined by hyphens with a short tail) or a profile folder chain
+      // ("C:\Users\mison\AppData\Local\Temp\…": title-case words, one plain
+      // lower-case name, a drive letter). A window made of those is a path
+      // however its case flips line up across the seams, so the window must
+      // carry at least two segments that are material a folder name does not
+      // write. The gate has to hold with the joined flip count below: without
+      // the lower-case and drive spellings, "mison" and "C:" were the two
+      // material segments and a real profile folder was masked on every line
+      // naming it (measured 2026-12-07; the CI runner's "RUNNER~1" only
+      // escaped through its one-character segment).
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
+      // one segment carrying a base64 pad or a "+" is material on its own: a
+      // folder name has no base64 padding, and a key written
+      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
+      const material = segs.slice(a, b)
+      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
-      // the flip count is taken inside each segment, never across a dropped
-      // separator: joining "AppData" and "Local" reads as the flip "aL" that
-      // the cut never wrote, and a Windows temp path ("…\AppData\Local\Temp\
-      // msmoli-…") passed this gate on seam flips alone and was masked as one
-      // cut body on every line naming the folder.
-      const flips = segs.slice(a, b).reduce((n, g) => n + (g.match(/[a-z][A-Z]/g) ?? []).length, 0)
+      // the flip count is taken on the joined body: a display cut inserts its
+      // separator between two of the key's characters, so a flip at the seam
+      // is a flip the key wrote ("…Sy/JWn" is a real "yJ"). Counting inside
+      // each segment lost it, and a cut key whose only evidence was seam
+      // flips printed whole (measured 2026-12-07). The folder gate above is
+      // what keeps a Windows temp path out — its seam flips ("aL", "lT")
+      // never pass the two-material-segment test.
+      const flips = (body.match(/[a-z][A-Z]/g) ?? []).length
       if (!b64 && flips < 4) return ""
       return isKey(body) ? body : ""
     }
@@ -1700,7 +1711,16 @@ const maskStructured = (s) => {
       PRIVATE_BLOCK,
       (_, kind, body) => `-----BEGIN ${kind}-----${mask(body.replace(/\s/g, ""))}-----END ${kind}-----`
     )
-    .replace(DOTTED, (word) => {
+    .replace(DOTTED, (word, offset, whole) => {
+      // a dotted prefix that ends its line with key material continuing on
+      // the next one is a key the display wrapped, not a whole value: the
+      // signature's tail sits on the next line (a JWT at a 130-column wrap
+      // masked its first line here, the framed join behind this reading could
+      // not reach past that mask, and the tail line printed thirteen
+      // characters whole — measured 2026-12-07). Left as written, the framed
+      // join reads the pair and masks it as the one key it is.
+      const cont = /^\r?\n([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+      if (cont && /[0-9]/.test(word) && isKey(word + cont[1], false)) return word
       // the bodies sit at the even indexes and the written separators between
       // them at the odd ones, so a value the reading does not take rebuilds
       // with the text's own spelling
@@ -2801,13 +2821,16 @@ const cellGrid = (s, from = 0) => {
       if (firstQ < 0) firstQ = q
       // a query string glued to the cell ("e4d3c2b1a0&page=2") is the page's:
       // the cell is the material in front of the '&', the run ends here, and
-      // the tail prints behind the mask
+      // the tail prints behind the mask. The pattern is anchored at the '&'
+      // only (no $), so a bounded prefix decides it the same way a whole line
+      // would — and the whole-line scan it replaces read the page to its
+      // square: the word end was re-found (and the line re-sliced) from every
+      // cell of every grid call, and 94 KB of "abcdefg&amp;" took 5.4 s of
+      // CPU (12/24/48 KB measured 0.4/1.0/2.3 s, measured 2026-12-07). A
+      // query longer than the prefix is none this reading has met, and the
+      // "&" is left to the cell readings as before.
       let tailEnds = false
-      if (q < s.length && s[q] === "&") {
-        let e = q
-        while (e < s.length && !/\s/.test(s[e])) e += 1
-        tailEnds = QUERY_TAIL.test(s.slice(q, e))
-      }
+      if (q < s.length && s[q] === "&") tailEnds = QUERY_TAIL.test(s.slice(q, q + 1024))
       let body = s.slice(p, q)
       let namedCell = false
       if (cells.length === 0 && q - p <= 26) {
@@ -4689,7 +4712,15 @@ function joinFramed(s) {
       // floor, and the masked tail printed beside the head was fourteen
       // contiguous body characters. A word that opens a phrase and no key
       // ("for provider", "is a") has no key-shaped word after it either)
-      if (!/[0-9]/.test(stem) && !/[A-Z]/.test(stem) && stem.length < 12 && !(keyPiecey(stem) || nextPiecey(words[k + 1]?.text))) break
+      // (a piece carrying base64 padding is the key's own: the walk stopped
+      // before the pad's tail ("2=aaaa") and printed it beside the mask's
+      // last four — eight contiguous characters of the body, measured
+      // 2026-12-07. The pad has to look like padding — an "=" or "+" with an
+      // alphanumeric behind it, or a single "=" ending the piece — because a
+      // regex character class spells its alphabet the same letters
+      // ("[A-Za-z0-9+/=_-]" ends on a bare "=_-" piece and is prose).
+      const padPiece = /^(?:[=+][A-Za-z0-9][A-Za-z0-9+/=_.-]*|[A-Za-z0-9][A-Za-z0-9+/_.-]*=$)/.test(stem)
+      if (!/[0-9]/.test(stem) && !/[A-Z]/.test(stem) && stem.length < 12 && !padPiece && !(keyPiecey(stem) || nextPiecey(words[k + 1]?.text))) break
       joined += stem
       if (joined.length >= 12 && /[0-9]/.test(joined) && isKey(joined, false)) {
         best = joined
@@ -4806,9 +4837,20 @@ const pathKeyWord = (w) => {
       if (joined.length < 20 || !/\d/.test(joined) || (joined.match(/[a-z][A-Z]/g) ?? []).length < 4 || !isKey(joined)) { t = e - 1; continue }
       // a run of capitalised dictionary words is a filesystem's folders, not
       // a key cut by slashes (the card's reading, round 14): key material
-      // shows a segment that is no word
+      // shows a segment that is no word — and the same gate the cut reading
+      // above uses, so a Windows profile chain ("C:\Users\mison\AppData\…")
+      // stays a path here too: title-case words, one plain lower-case name
+      // and a drive letter are folder material, and a window of those is no
+      // key whatever its seam flips say. This gate is the whole reason the
+      // joined flip count below can be trusted (measured 2026-12-07: with
+      // the word-only test, "mison"'s profile folder was masked as a cut).
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
       const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
-      if (!segs.slice(t, e).some((g) => !wordseg.test(g))) { t = e - 1; continue }
+      // one segment carrying a base64 pad or a "+" is material on its own: a
+      // folder name has no base64 padding, and a key written
+      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
+      const material = segs.slice(t, e)
+      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) { t = e - 1; continue }
       best = t
       last = e
       break

@@ -9365,6 +9365,35 @@ test("a key cut by a line break or a space is masked whole on the card", () => {
     assert.ok(!testables.maskAll(v, true).includes("…"), `an ordinary phrase was masked: ${JSON.stringify(v)} -> ${JSON.stringify(testables.maskAll(v, true))}`)
 })
 
+test("a bare key wrapped past two lines is one mask on the card", () => {
+  // The card's run walk stopped at 96 characters ("a front-led run is the
+  // exception"), so a wrapped key's pieces past the bound were read again on
+  // their own: at 130 columns the tail printed thirteen characters whole, at
+  // 139 and 33 eight or more folded ones, and the dotted JWT reading masked
+  // the first line as a whole value before the line join could see the pair
+  // (measured 2026-12-07 on 16ac80c). The bound is the CLI framed join's own
+  // now — a key's length, 4096 — and a dotted prefix with key material on the
+  // next line is left to the join.
+  const jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJmaXh0dXJlIiwiZXhwIjoxNTE2MjM5MDIyfQ.c3ludGhldGljLWZpeHR1cmUtc2lnbmF0dXJlLW5vdC1hLWNyZWRlbnRpYWw"
+  const bare = "AbCd1234EfGh5678IjKl9012MnOp3456".repeat(3)
+  for (const [key, widths] of [
+    [jwt, [30, 33, 40, 48, 60, 80, 92, 100, 120, 130, 139]],
+    [bare, [24, 32, 48, 60, 72, 80]],
+  ]) {
+    for (const width of widths) {
+      const v = key.match(new RegExp(`.{1,${width}}`, "g")).join("\n")
+      for (const [door, out] of [
+        ["maskAll", testables.maskAll(v, true)],
+        ["cardText", testables.cardText(v)],
+      ])
+        assert.equal(leakOfKey(out, key), "", `${door} left a wrapped seam (width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
+    }
+  }
+  // prose wrapped the same way keeps its words
+  const lines = ["the quick brown fox jumps over the lazy dog", "and runs away into the forest", "where it sleeps tonight"]
+  assert.equal(testables.maskAll(lines.join("\n"), true), lines.join("\n"), "a wrapped sentence was rewritten")
+})
+
 test("a walk under the system temp folder is not read as a cut key on the card", () => {
   // The card's path reading joins a run of keyish segments the same way the
   // terminal's did: /var/folders/<xx>/<random>_…/T/ plus a mkdtemp name with
@@ -9375,10 +9404,24 @@ test("a walk under the system temp folder is not read as a cut key on the card",
     "/var/folders/hq/q19jry150l16mrrbkh7wm0_m0000gn/T/msmoli-misdir-aAbSuN",
     "/var/folders/hq/q19jry150l16mrrbkh7wm0_m0000gn/T/msmoli-misdir-bSuN",
     "/var/folders/hq/q19jry150l16mrrbkh7wm0_m0000gn/T/",
+    // a Windows profile folder is the same walk: no one-character segment,
+    // so the CI runner's "RUNNER~1" spelling proves nothing, and the folder
+    // chain printed masked until the folder gate — measured on 16ac80c,
+    // 2026-12-07
+    "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\msmoli-hdr-M6xLcI",
+    "C:\\Users\\mison\\AppData\\Local\\Temp\\msmoli-hdr-M6xLcI",
+    "C:\\Users\\alice\\AppData\\Local\\Temp\\msmoli-okid-4UPW",
+    "magpie 配置目录：C:\\Users\\mison\\AppData\\Local\\Temp\\msmoli-hdr-M6xLcI",
   ])
     assert.equal(testables.maskAll(v, true), v, `masked a walk: ${JSON.stringify(testables.maskAll(v, true))}`)
   // the display-cut keys the reading exists for keep their masks
   assert.ok(!testables.maskAll("/keys/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", true).includes("wJalrXUtnFEMI/K7MDENG"), "the cut key went out")
+  // ...including one whose only evidence is the seam flips of the cut
+  for (const [v, key] of [["/keys/qHinlVuE/xd0AUVSy/JWn", "qHinlVuExd0AUVSyJWn"]]) {
+    const out = testables.maskAll(v, true)
+    assert.equal(leakOfKey(out, key), "", `a seam-flip cut key printed: ${JSON.stringify(out)}`)
+    assert.ok(out.includes("…"), `a seam-flip cut key masked nothing: ${JSON.stringify(out)}`)
+  }
 })
 
 test("a vendor key cut by its own slashes is masked to its end on the card", () => {

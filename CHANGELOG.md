@@ -24,11 +24,35 @@ All notable changes to this project are documented here. The format follows
   reads at most 4 096 pieces, a run of key characters is probed once instead
   of once per position, and words of one or two characters pass the word pass
   by. A 4 MB page of these shapes dropped from 26–38 s of cpu to 5–11 s.
+- A page of glued queries (`abcdefg&amp;` repeated) is read in linear time:
+  the grid walk's query-tail test scanned to the line end from every cell and
+  re-sliced the rest of the line each time, and 94 KB took 5.4 s of cpu. The
+  tail test reads a bounded prefix now, and the answer is the same — its
+  pattern is anchored at the `&`, not at a line end.
 - README install, accounts, check-in, privacy, scope, and troubleshooting
   details now live in `docs/`.
 
 ### Fixed
 
+- A key the display cut into path segments is masked when its only evidence
+  is the case flips the cut's own separators wrote
+  (`/keys/qHinlVuE/xd0AUVSy/JWn`): the flip count was taken inside each
+  segment, and a `yJ` at the seam is a flip the key wrote. The key was masked
+  before 16ac80c and printed whole on it.
+- A Windows profile folder (`C:\Users\<name>\AppData\Local\Temp\…`) is a
+  path on both doors again: the path readers' folder gate counts a plain
+  lower-case name and a drive letter as folder material, so a real profile
+  name no longer reads as a key's cut. The regression test uses real names —
+  the CI runner's `RUNNER~1` only escaped through its one-character piece.
+- A key wrapped past two lines is one mask at every wrap width on both
+  doors. Three holes: the CLI's dotted-JWT reading masked the first line as a
+  whole value before the framed join could see the pair (a 130-column wrap
+  printed the tail's thirteen characters whole); the card's run walk stopped
+  at 96 characters (a 33-column wrap printed eight characters beside the mask
+  and the fifth line whole); and the card's chain join ignored a last piece
+  under eight characters (a 40-column wrap printed six). The card's bounds
+  are the CLI's own (a key's length, 4 096), and a width sweep of six key
+  shapes is clean on all four doors.
 - A query string glued to a cut key's cell (`… · e4d3c2b1a0&page=2`) is the
   page's, not the key's: the grid, chain and split readers on both doors now
   take the material in front of the `&` and print the tail behind the mask.
