@@ -5251,14 +5251,23 @@ test("a Windows temp folder is a path, not a key cut across its seams", () => {
     }
   }
   // a key inside a folder name is still masked with its vendor front, and
-  // the folders around it stay as written
-  {
-    const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
-    const keyed = `${temp}msmoli-two-line-iEEXlu\\ghs_abcdefghijklmnopqrstuvwxyz012345`
+  // the folders around it stay as written. The mkdtemp suffix is random, so
+  // the shapes below pin the ones that broke: a suffix carrying a case flip
+  // ("Al59bN", "iR5Sfv") is enough to carry the joined body's flip count on
+  // its own, and the window then read from AppData on — the token was its
+  // only material segment, and the "one material is enough" gate let the
+  // path in (measured 2026-12-07: 1586 of 4000 random suffixes masked the
+  // folders; the CI run failed on exactly this, 39% odds per run)
+  const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
+  for (const suffix of ["iEEXlu", "Al59bN", "nD4Cbu", "EKvM68", "GvqrE8", "iR5Sfv"]) {
+    const keyed = `${temp}msmoli-two-line-${suffix}\\ghs_abcdefghijklmnopqrstuvwxyz012345`
     const out = arg(keyed)
-    assert.ok(out.startsWith(`${temp}msmoli-two-line-iEEXlu\\`), `the folders went into the mask: ${JSON.stringify(out)}`)
-    assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole: ${JSON.stringify(out)}`)
-    assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends: ${JSON.stringify(out)}`)
+    assert.ok(out.startsWith(`${temp}msmoli-two-line-${suffix}\\`), `the folders went into the mask (${suffix}): ${JSON.stringify(out)}`)
+    assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole (${suffix}): ${JSON.stringify(out)}`)
+    assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends (${suffix}): ${JSON.stringify(out)}`)
+    const onScrub = scrub("echo " + keyed)
+    assert.ok(onScrub.includes(`${temp}msmoli-two-line-${suffix}\\`), `the folders went into the scrub mask (${suffix}): ${JSON.stringify(onScrub)}`)
+    assert.ok(!onScrub.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole on the scrub (${suffix}): ${JSON.stringify(onScrub)}`)
   }
 })
 

@@ -557,6 +557,14 @@ const maskPathCut = (s) => {
       const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
       const material = segs.slice(a, b)
       if (!material.some((g) => !folderseg(g))) return ""
+      // a vendor front is never a display cut's seam: it starts the key, so a
+      // window carrying one anywhere behind its first segment is a path with
+      // a whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
+      // read as one cut body from AppData on (the token was the window's only
+      // material, and the mkdtemp suffix's own flips carried the count). The
+      // vendor reading masks the token with the folders around it as written,
+      // so the window is not this reading's to take.
+      if (segs.slice(a + 1, b).some((g) => VENDOR.test(g))) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
