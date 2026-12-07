@@ -972,6 +972,17 @@ test("a FIFO where the config file should be does not hang the check-in", async 
   }
   const saved = process.env.MAGPIE_MSMOLI_CONFIG
   process.env.MAGPIE_MSMOLI_CONFIG = fifo
+  // the clock is pinned past the default window (08:30-10:00 Beijing). Where
+  // the fifo does not reach the guard's EISDIR answer (windows-latest's msys
+  // mkfifo does not stat as non-regular), the config reads back as "no
+  // overrides" and the default window applies — measured by the CI outcome,
+  // which was the default window's: a run before the window answers
+  // "09:25 后自动领取" instead of claiming. The assertion is about the pipe
+  // not hanging the claim, not about the wall clock the suite ran at:
+  // measured red on windows CI at 01:01 Beijing with the same tree that was
+  // green at 18:42 Beijing.
+  const realNow = Date.now
+  Date.now = () => Date.parse(`${today} 10:30:00`.replace(" ", "T") + "+08:00")
   try {
     const r = await withFetch(
       {
@@ -982,6 +993,7 @@ test("a FIFO where the config file should be does not hang the check-in", async 
     )
     assert.equal(r.outcome, "done", `a pipe is not a config file: ${JSON.stringify(r)}`)
   } finally {
+    Date.now = realNow
     if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
     else process.env.MAGPIE_MSMOLI_CONFIG = saved
   }
