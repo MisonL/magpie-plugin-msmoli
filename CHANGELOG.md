@@ -208,6 +208,14 @@ All notable changes to this project are documented here. The format follows
   2026-12-07). Words shaped like written words ("Please", "Thanks") are the
   text's; key material that alternates case or carries a digit or a longer
   run is still joined into one mask.
+- On Windows, a config folder under a long temp path
+  (`…\AppData\Local\Temp\msmoli-…`) was read as a key cut across its folder
+  seams and printed as one mask ("AppD…k5ga") on every line that named it —
+  the config-dir line, both sides of the `--dir`/`--magpie` refusal, the
+  report header (measured on windows-latest CI). The path reader now counts
+  a key's case flips inside each segment and asks a window for material a
+  folder name does not write, so the folders read as written; a key inside a
+  folder name is still masked with its vendor front.
 - The card's countdown rides the host contract's `runsOutAt` (when the
   soonest credits left are lost), not `resetsAt` (when the window resets):
   magpie read the daily grants' expiry as a reset that had already passed and

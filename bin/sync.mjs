@@ -539,12 +539,25 @@ const maskPathCut = (s) => {
       if (segs.slice(a, b - 1).some((g) => /^[A-Za-z0-9]$/.test(g))) return ""
       const body = segs.slice(a, b).join("")
       if (!/\d/.test(body) || !/[A-Za-z]/.test(body)) return ""
-      // a run of capitalised words is a filesystem's folders, not a key cut
-      if (!segs.slice(a, b).some((g) => !wordseg.test(g))) return ""
+      // a run of capitalised words is a filesystem's folders, not a key cut —
+      // and neither is a mkdtemp name ("msmoli-two-line-iEEXlu": lower-case
+      // words joined by hyphens with a short tail). A window made of those
+      // is a path however its case flips line up across the seams, so the
+      // window must carry at least two segments that are material a folder
+      // name does not write; the flip count below alone let a Windows temp
+      // folder through whenever its random suffix happened to alternate case.
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g)
+      if (segs.slice(a, b).filter((g) => !folderseg(g)).length < 2) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
-      if (!b64 && (body.match(/[a-z][A-Z]/g) ?? []).length < 4) return ""
+      // the flip count is taken inside each segment, never across a dropped
+      // separator: joining "AppData" and "Local" reads as the flip "aL" that
+      // the cut never wrote, and a Windows temp path ("…\AppData\Local\Temp\
+      // msmoli-…") passed this gate on seam flips alone and was masked as one
+      // cut body on every line naming the folder.
+      const flips = segs.slice(a, b).reduce((n, g) => n + (g.match(/[a-z][A-Z]/g) ?? []).length, 0)
+      if (!b64 && flips < 4) return ""
       return isKey(body) ? body : ""
     }
     const cutAt = (a, b, body) => {

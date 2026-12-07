@@ -3887,7 +3887,10 @@ test("on a system that tells cases apart, a differently-cased folder is not the 
     real: (p) => p,
     stat: (p) => ({ isFile: () => false, isDirectory: () => p.endsWith("data") || p.endsWith("magpie"), ino: 1, dev: 1 }),
   })
-  assert.equal(got, "/home/u/downloads/data", "the user's own folder is not the shared one")
+  // spelled with join() so the assertion holds on Windows too: the tool
+  // joins with the host's separator, and a runner spelling the path with
+  // backslashes is the same folder
+  assert.equal(got, join("/home/u/downloads", "data"), "the user's own folder is not the shared one")
   // the macOS fold is still in place: covered by the test below
 })
 
@@ -5219,6 +5222,31 @@ test("the folder the report names is masked the same way on every line it names 
     rmSync(home, { recursive: true, force: true })
     rmSync(parent, { recursive: true, force: true })
   }
+})
+
+test("a Windows temp folder is a path, not a key cut across its seams", () => {
+  // windows-latest CI: a folder under %TEMP% (\Users\RUNNER~1\AppData\Local\
+  // Temp\msmoli-…) was masked as one cut body ("AppD…k5ga") on every line
+  // naming it — the config-dir line, the read-from line and the refusal that
+  // names both sides. The path reader's flip count was taken across the
+  // dropped separators, and "AppData" + "Local" reads as a flip the cut never
+  // wrote; the random mkdtemp tail could even supply four by itself. The
+  // gate now counts flips inside each segment and asks for two segments of
+  // material a folder name does not write, so the folders read as written.
+  const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
+  for (const dir of ["msmoli-hdr-M6xLcI", "msmoli-shim-real-k5garX", "msmoli-okid-4UPW", "msmoli-hdr-aBcDeF"]) {
+    for (const v of [`magpie 配置目录：${temp}${dir}`, `${temp}${dir}\\data`, `magpie 会写到：${temp}${dir}/bin/data`]) {
+      assert.equal(arg(v), v, `a temp folder was masked: ${JSON.stringify(arg(v))}`)
+      assert.equal(scrub(v), v, `a temp folder was masked on the scrub: ${JSON.stringify(scrub(v))}`)
+    }
+  }
+  // a key inside a folder name is still masked with its vendor front, and
+  // the folders around it stay as written
+  const keyed = `${temp}msmoli-two-line-iEEXlu\\ghs_abcdefghijklmnopqrstuvwxyz012345`
+  const out = arg(keyed)
+  assert.ok(out.startsWith(`${temp}msmoli-two-line-iEEXlu\\`), `the folders went into the mask: ${JSON.stringify(out)}`)
+  assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole: ${JSON.stringify(out)}`)
+  assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends: ${JSON.stringify(out)}`)
 })
 
 test("a value of nothing but spaces is a missing value, not a folder named ' '", async () => {
@@ -9004,13 +9032,14 @@ test("a mark riding on a word's edge is the same cut as a mark standing alone", 
 })
 
 
-test("a read-back that finds a different token says login did not land", () => {
+test("a read-back that finds a different token says login did not land", (t) => {
   // --to-plugin's read-back trusts the file, not the exit code: the host
   // answered 0 and left a different token, and the run must say the value it
   // asked for is not there. (The "single record that is not the token" line
   // behind this check is unreachable while the target check stands in front
   // of it — the target check answers first — so this pins the message the
   // user actually sees.)
+  if (process.platform === "win32") return t.skip("the fake binary is a POSIX shell script; spawning it needs a POSIX runner")
   const dir = mkdtempSync(join(tmpdir(), "msmoli-wrongread-"))
   try {
     mkdirSync(join(dir, "data"))
@@ -9040,12 +9069,16 @@ test("a read-back that finds a different token says login did not land", () => {
   }
 })
 
-test("an empty argument is named as one, and an unreadable host names the fix", () => {
+test("an empty argument is named as one, and an unreadable host names the fix", (t) => {
   // the two copy paths the CLI reviewer found unasserted: changing them left
   // every test green
   const r = run([""])
   assert.equal(r.status, 1)
   assert.match(r.stdout + r.stderr, /不认识的参数：（空参数）/)
+  // the unreadable binary below is a mode-000 shell script: NTFS has no
+  // mode bit to clear and the fake binary could not run there at all, so the
+  // half of this test after the empty-argument check is POSIX-only
+  if (process.platform === "win32") return t.skip("an unrunnable binary needs chmod and a POSIX shell script")
   // a magpie that exists but cannot be run (EACCES) tells the user which flag
   // names the right binary: the portable layout, so --dir and the binary's
   // own data folder agree and the plan is reached

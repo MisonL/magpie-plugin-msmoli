@@ -14311,13 +14311,16 @@ test("a long run of hex digits is read in linear time", { timeout: 60_000 }, () 
   // keyBody's first arm was a greedy [0-9a-f]{11,} with a lookahead: at every
   // start it ate to the end of the run and backtracked, quadratic in the run.
   // Measured on "f"*32768 + "g": 12.7 s. The question is one left-to-right
-  // pass now.
+  // pass now. The bound is a backstop calibrated on the worst runner shape,
+  // like the other timing guards: a loaded bun run measured 454 ms for the
+  // 32768 pass (2026-12-07), still far from a quadratic arm, so 2 s keeps a
+  // loaded machine green and a lost linear pass red.
   for (const n of [16384, 32768]) {
     const page = "f".repeat(n) + "g!"
     const started = performance.now()
     testables.keyBody.test(page)
     const ms = performance.now() - started
-    assert.ok(ms < 200, `${n} hex digits took ${ms.toFixed(0)} ms`)
+    assert.ok(ms < 2000, `${n} hex digits took ${ms.toFixed(0)} ms`)
   }
   // the arm still answers as it did: a hex run of 11+ not followed by a
   // lower-case letter or digit is key material
