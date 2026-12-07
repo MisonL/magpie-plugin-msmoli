@@ -7876,6 +7876,11 @@ test("a page of middot pieces, slash cells or key-shaped cells is read in linear
   // leave that engine ~30% headroom and still sit far under its pre-bound
   // numbers (about 8 s and 15 s scaled from the 24 measurements above), so a
   // return of the per-word / per-position passes still reads as a failure.
+  // A run under --experimental-test-coverage is the one measured exception:
+  // the instrumentation multiplies these regex-heavy paths (~1.3x on 24,
+  // measured 4.6 s on the middot page) and this test's absolute ceilings can
+  // fail there. A coverage run is not a gate; the ceilings are the plain
+  // runner's.
   const slowV8 = Number(process.versions.node.split(".")[0]) < 20
   const cases = [
     ["a·b·".repeat(256 * 1024), slowV8 ? 6500 : 4000],
