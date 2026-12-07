@@ -9392,6 +9392,45 @@ test("a bare key wrapped past two lines is one mask on the card", () => {
   // prose wrapped the same way keeps its words
   const lines = ["the quick brown fox jumps over the lazy dog", "and runs away into the forest", "where it sleeps tonight"]
   assert.equal(testables.maskAll(lines.join("\n"), true), lines.join("\n"), "a wrapped sentence was rewritten")
+  // a capitalised word on the line behind a masked key is the sentence's,
+  // not the key's: the cross-line pairing joined it into the mask's own last
+  // four until the round-2 review (measured 2026-12-07)
+  const prose = "AbCd1234".repeat(12) + "AB+=\nFailed"
+  const pout = testables.maskAll(prose, true)
+  assert.ok(pout.includes("Failed"), `the sentence's word went into the mask: ${JSON.stringify(pout.slice(-30))}`)
+  assert.ok(pout.includes("…"), `the key on the first line masked nothing: ${JSON.stringify(pout.slice(0, 20))}`)
+  // the line's own punctuation and spacing before the break are read across
+  // ("eyJ…hLW,\nNyZW…", "eyJ…hLW  \n  NyZW…"): the sep reading took the
+  // first line as a whole value and the tail printed beside the mask — eight
+  // characters of the signature at the seam (found by the round-2 review,
+  // measured 2026-12-07)
+  for (const gapKey of [jwt, "5f3a9c1e8b7d2460af12cd34ef56ab78".repeat(2), "AbCd1234+/EfGh5678/IjKl9012=="]) {
+    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "]]) {
+      for (const width of [19, 30, 33, 48, 60, 92, 100, 120, 130, 139]) {
+        const v = gapKey.match(new RegExp(`.{1,${width}}`, "g")).join(`${gap1}\n${gap2}`)
+        for (const [door, out] of [
+          ["maskAll", testables.maskAll(v, true)],
+          ["cardText", testables.cardText(v)],
+        ])
+          assert.equal(leakOfKey(out, gapKey), "", `${door} left a seam across the line's own gap (${JSON.stringify(gap1 + "\n" + gap2)}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
+      }
+    }
+  }
+  // a plain word on the line behind a key is the sentence's: the dotted
+  // reading's defer must ask the continuation for a digit or a capital, or
+  // the line join reads the word into the mask's own last four ("value",
+  // "unauthorized" — found by the round-2 review, measured 2026-12-07)
+  const withText = testables.maskAll(`${jwt}\nvalue of the field`, true)
+  assert.ok(withText.includes("value of the field"), `the sentence's word went into the mask: ${JSON.stringify(withText.slice(-40))}`)
+  assert.ok(withText.includes("…"), `the key on the first line masked nothing: ${JSON.stringify(withText.slice(0, 20))}`)
+  const wordFirst = testables.maskAll(`token: ${jwt.slice(0, 130)}\nunauthorized.`, true)
+  assert.ok(wordFirst.includes("unauthorized."), `the sentence's word went into the mask: ${JSON.stringify(wordFirst.slice(-40))}`)
+  // a short word past a chained key is prose: the chain up to it still has to
+  // be read — leaving it whole printed thirteen characters of the key
+  // (found by the round-2 review, measured 2026-12-07)
+  const chained = testables.maskAll("AbCd1234+/EfGh5678 IjKl9012== the", true)
+  assert.ok(chained.includes("the"), `the sentence's word went into the mask: ${JSON.stringify(chained)}`)
+  assert.equal(leakOfKey(chained, "AbCd1234+/EfGh5678IjKl9012=="), "", `a chained key printed beside its prose tail: ${JSON.stringify(chained)}`)
 })
 
 test("a walk under the system temp folder is not read as a cut key on the card", () => {

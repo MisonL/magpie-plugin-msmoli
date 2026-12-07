@@ -155,10 +155,10 @@ Three invariants to keep when touching it:
   starts it. Both card and CLI also have a caps pass for a vendor key written
   without its spaces (`AKIAIOSFODNN 7EXAMPLE`, `AKI AIO SFO …`), and a
   full-width hyphen (U+FF0D, which NFKC does not fold) is folded before the
-  shape tests. Once a run has found a cut it is followed to its cap — 96
-  characters on the card, 128 in the CLI's run walk, and the framed walk
-  reads to 4096 — so a 32-character digest cut to one middot per piece is
-  covered whole; a
+  shape tests. Once a run has found a cut it is followed to its cap — the
+  same 4096 characters the framed walk reads on both doors — so a
+  32-character digest cut to one middot per piece is covered whole and a
+  wrapped key's tail joins its head; a
   run that has found nothing stops at 20 characters when it holds no digit
   and no mixed-case word (it can become no key), at 4×20 on one piece, and
   when it finds no key at all the next start is its end. The run readings

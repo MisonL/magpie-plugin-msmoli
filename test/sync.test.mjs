@@ -6729,6 +6729,13 @@ test("a key the child wrapped at a line break is masked across the lines", () =>
   ]) {
     assert.equal(scrub(`no key ${cut} for provider`), `no key ${want} for provider`, `wrapped at a line break: ${cut}`)
   }
+  // a capitalised word on the next line is the sentence's continuation, not
+  // the key's: the masked value keeps it as written (the card swallowed it
+  // until the round-2 review, measured 2026-12-07)
+  const prose = "AbCd1234".repeat(12) + "AB+=\nFailed"
+  const out = arg(prose)
+  assert.ok(out.includes("Failed"), `the sentence's word went into the mask: ${JSON.stringify(out.slice(-30))}`)
+  assert.ok(out.includes("…"), `the key on the first line masked nothing: ${JSON.stringify(out.slice(0, 20))}`)
 })
 
 test("a key cut in the middle is masked as one, not as two masks", () => {
@@ -9980,6 +9987,10 @@ test("a key the display cut into path segments is masked on the terminal", () =>
     // one the cut's own separator wrote ("…Sy/JWn" is a real "yJ") — the
     // whole key printed on 16ac80c (masked before it, measured 2026-12-07)
     ["/keys/qHinlVuE/xd0AUVSy/JWn", "/keys/", "qHinlVuExd0AUVSyJWn"],
+    // three word-shaped segments and one material segment: the round-2
+    // review caught this whole key printing once the folder gate asked for
+    // two material segments (it was masked on 16ac80c)
+    ["/keys/AbCd1234/EfGh5678/IjKl9012/xYz3456", "/keys/", "AbCd1234EfGh5678IjKl9012xYz3456"],
   ]) {
     for (const [sink, out, lead] of [
       ["arg", arg(v), keep],
@@ -10359,6 +10370,38 @@ test("a bare key wrapped past two lines is one mask on the terminal", () => {
   // space, as it does for every line of a child's output)
   const lines = ["the quick brown fox jumps over the lazy dog", "and runs away into the forest", "where it sleeps tonight"]
   assert.equal(arg(lines.join("\n")), lines.join(" "), "a wrapped sentence was rewritten")
+  // the line's own punctuation and spacing before the break are read across
+  // ("eyJ…hLW,\nNyZW…", "eyJ…hLW  \n  NyZW…"): the readings took the first
+  // line as a whole value and the tail printed beside the mask — eight
+  // characters of the signature at the seam (found by the round-2 review,
+  // measured 2026-12-07)
+  for (const gapKey of [jwt, "5f3a9c1e8b7d2460af12cd34ef56ab78".repeat(2), "AbCd1234+/EfGh5678/IjKl9012=="]) {
+    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "]]) {
+      for (const width of [19, 30, 33, 48, 60, 92, 100, 120, 130, 139]) {
+        const v = gapKey.match(new RegExp(`.{1,${width}}`, "g")).join(`${gap1}\n${gap2}`)
+        const out = arg(v)
+        assert.equal(leakOfKey(out, gapKey), "", `arg left a seam across the line's own gap (${JSON.stringify(gap1 + "\n" + gap2)}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
+      }
+    }
+  }
+  // a plain word on the continuation line is the sentence's, not the key's:
+  // "unauthorized" was joined into the mask's own last four until the round-2
+  // review (measured 2026-12-07)
+  const proseAfter = `token: ${jwt.slice(0, 130)}\nunauthorized.`
+  const pa = arg(proseAfter)
+  assert.ok(pa.includes("unauthorized."), `the sentence's word went into the mask: ${JSON.stringify(pa)}`)
+  assert.ok(pa.includes("…"), `the key on the first line masked nothing: ${JSON.stringify(pa)}`)
+  // a short word past a chained key is prose: the chain up to it still has to
+  // be read — returning it whole left "AbCd1234+/EfGh" in the clear (found by
+  // the round-2 review, measured 2026-12-07)
+  const chained = arg("AbCd1234+/EfGh5678 IjKl9012== the")
+  assert.ok(chained.includes("the"), `the sentence's word went into the mask: ${JSON.stringify(chained)}`)
+  assert.equal(leakOfKey(chained, "AbCd1234+/EfGh5678IjKl9012=="), "", `a chained key printed beside its prose tail: ${JSON.stringify(chained)}`)
+  // a pad piece after a blank is the key's own tail, not a word: the join
+  // carries it into the mask (the padPiece exemption; without it the walk
+  // stops before the piece and prints it whole beside the mask)
+  const padded = arg("token=AbCd1234EfGh5678IjKl9012= =aaaa")
+  assert.equal(padded, "toke…aaaa", `a pad piece printed beside the mask: ${JSON.stringify(padded)}`)
 })
 
 test("a long vendor front inside a path is masked with its body", () => {

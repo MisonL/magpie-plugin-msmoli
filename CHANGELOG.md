@@ -31,6 +31,14 @@ All notable changes to this project are documented here. The format follows
   pattern is anchored at the `&`, not at a line end.
 - README install, accounts, check-in, privacy, scope, and troubleshooting
   details now live in `docs/`.
+- The card's run walk keeps its per-piece verdicts as pieces are read
+  (`wordyRun`): the question re-scanned every piece of the growing run at
+  every step, and once the walk's cap moved to a key's length an 8 KB page
+  of id-like lines (`abcdef12` a line) cost 3.4 s of cpu, 2.1 s of it in
+  those scans. The page reads in about 1.4 s now (it is the failure-page
+  shape the join readings cannot mask and must read through), and the same
+  verdicts are answered identically — a run of capitalised-word pieces is
+  still the text's own.
 
 ### Fixed
 
@@ -53,6 +61,20 @@ All notable changes to this project are documented here. The format follows
   under eight characters (a 40-column wrap printed six). The card's bounds
   are the CLI's own (a key's length, 4 096), and a width sweep of six key
   shapes is clean on all four doors.
+- A wrapped key is one mask whatever the broken line carries at its end, and
+  the sentence's own word behind the key stays as written. The line's
+  trailing comma or spacing (`eyJ…hLW,` and indents before the break) hid
+  the continuation from every reading that joins a cut — eight characters of
+  the signature at the seam on both doors; a plain word on the continuation
+  line (`unauthorized`, `value of the field`) was joined into the mask's own
+  last four by the dotted deferral; and a chained key followed by a short
+  word (`AbCd1234+/EfGh5678 IjKl9012== the`) printed its first thirteen
+  characters because the chain was handed back whole instead of being read
+  up to the word. The line joins accept the line's punctuation and indent on
+  both doors, a multi-line cluster is masked as one, and both deferrals ask
+  the continuation for a digit or a capital, as every key fragment has one.
+  A digit-bearing continuation (`…\n2026`) still joins, as it does for a key
+  written bare.
 - A query string glued to a cut key's cell (`… · e4d3c2b1a0&page=2`) is the
   page's, not the key's: the grid, chain and split readers on both doors now
   take the material in front of the `&` and print the tail behind the mask.

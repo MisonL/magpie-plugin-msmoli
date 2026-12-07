@@ -1617,12 +1617,50 @@ function maskSpaced(s, letters, frameValues = true) {
   const out = []
   let from = 0
   for (let i = 0; i < words.length; i += 1) {
-    if (i > 0 && /^\r?\n$/.test(gap(i)) && end(i) - at(i - 1) >= 20) {
-      const pair = words[i - 1][0] + words[i][0]
-      if (!pair.includes(MASKED) && MAYKEY(pair) && isKeyWord(pair, letters)) {
-        out.push(s.slice(from, at(i - 1)), maskToken(pair))
-        from = end(i)
-        i += 1
+    // the gap is the line's own: a wrapped key carries its punctuation and
+    // spacing before the break ("eyJ…hLW,\nNyZW…", "eyJ…hLW  \n  NyZW…") or
+    // starts its tail behind an indent, and refusing either left eight
+    // characters of the signature in plain sight (measured 2026-12-07). A
+    // mark the tokenizer kept as a word of its own (",") stands between the
+    // halves and is read past.
+    const lineGapRe = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}$/
+    const markOnly = (k) => /^[,.;:!?"'’”)\]}>]+$/.test(words[k][0])
+    const prev = i > 1 && markOnly(i - 1) ? i - 2 : i - 1
+    if (i > 0 && lineGapRe.test(gap(i)) && end(i) - at(prev) >= 20) {
+      // the line's punctuation at the joint is not key material: the cluster
+      // is read from the words' own key characters ("eyJ…hLW," ends a line
+      // and the comma used to fail the shape question)
+      const first = words[prev][0].replace(/[^A-Za-z0-9+/=_.-]+$/, "")
+      let joint = first
+      let last = prev
+      // a wrapped key reads past two lines too: the cluster takes every
+      // continuation whose word keeps the joined value a key. Masking the
+      // pieces two at a time left two masks meeting across the line's own
+      // mark — four characters of either mask in the clear ("…hwI," +
+      // "joxN…" folded to eight, measured 2026-12-07) — so the whole cluster
+      // is masked once. A word that stops the joined value from reading as
+      // one ends the cluster where the key ends (the key's own prefix keeps
+      // reading as a key at every step, and prose does not: "value" after a
+      // whole JWT stays the sentence's).
+      for (let k = i; k < words.length; k += 1) {
+        if (k > i && !lineGapRe.test(gap(k))) break
+        const word = words[k][0]
+        // a capitalised word after the line break is the sentence's, not the
+        // key's continuation ("Failed" after a long key-shaped word was
+        // joined into the mask's own last four; the same word ends the run
+        // walk below and the framed join on the other door)
+        if (/^[A-Z][a-z]{2,}$/.test(word)) break
+        const piece = word.replace(/^[^A-Za-z0-9+/=_.-]+/g, "").replace(/[^A-Za-z0-9+/=_.-]+$/, "")
+        if (!piece || piece.includes(MASKED)) break
+        const next = joint + piece
+        if (!MAYKEY(next) || !isKeyWord(next, letters)) break
+        joint = next
+        last = k
+      }
+      if (last > prev) {
+        out.push(s.slice(from, at(prev)), maskToken(joint))
+        from = end(last)
+        i = last
         continue
       }
     }
@@ -1703,6 +1741,19 @@ function maskSpaced(s, letters, frameValues = true) {
     let mixedCase = words[i][0].length >= 3 && /[a-z]/.test(words[i][0]) && /[A-Z]/.test(words[i][0])
     let body = words[i][0]
     let pieces = [body]
+    // the wordyRun question ("every piece is a capitalised word") is kept
+    // as pieces are read, not asked of the whole list at every step: with
+    // the run cap at a key's length the per-step scan read a page of
+    // id-like lines to its square (measured: an 8 KB "abcdef12" page took
+    // 3.4 s of cpu, 2.1 s of it in these two scans, found by the round-2
+    // review, measured 2026-12-07)
+    const pieceKeyy = (w) => front(w) || vendorW(keyFrontOfW(w)) || STEM.test(w) || FRONT_PART.test(w)
+    const pieceWordy = (w) => {
+      const runs = w.match(/[A-Za-z]+/g) ?? []
+      return runs.some((r) => /^[A-Z][a-z]{2,}/.test(r)) && runs.every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2)
+    }
+    let pieceKeyyAny = pieceKeyy(body)
+    let pieceWordyAll = pieceWordy(body)
     // a cut found with the head's own frame carrying key material behind it
     // ("token:AbCd1234 EfGh5678IjKl" reads as one key once the frame name is
     // taken off) is the run's from the head word: the scan below looks for a
@@ -1846,6 +1897,8 @@ function maskSpaced(s, letters, frameValues = true) {
           if (k + 1 < words.length && sp(k + 1)) {
             body += "/"
             pieces.push("/")
+            pieceKeyyAny = pieceKeyyAny || pieceKeyy("/")
+            pieceWordyAll = pieceWordyAll && pieceWordy("/")
             last = k
           }
           continue
@@ -1855,6 +1908,8 @@ function maskSpaced(s, letters, frameValues = true) {
         // slashes are the key's own
         body += x
         pieces.push(x)
+        pieceKeyyAny = pieceKeyyAny || pieceKeyy(x)
+        pieceWordyAll = pieceWordyAll && pieceWordy(x)
         last = k
         readTo = k
         // the run this piece completes is the key's to its end: the cut check
@@ -1955,6 +2010,16 @@ function maskSpaced(s, letters, frameValues = true) {
       // (a middot's pieces are the key's: "9f8e·7d6c·…" is one key whatever
       // case its pieces are written in, and the run goes on to its end)
       if (j === i && body.length >= 4 * RUNCUT) break
+      // a capitalised word ("Failed") is the sentence's, not a piece of the
+      // run: the lower-case prose rule below never saw it, and once the cap
+      // let a run read past ninety-six characters the word was joined into
+      // the mask's own last four (found by the round-2 review, measured
+      // 2026-12-07; the framed join on the other door has always ended at
+      // such a word). The exceptions are the ones the run already knows: a
+      // front-led head, a piece carrying its own front, and a key-shaped
+      // word behind it ("Authorization: Bearer xoxb-…" — "Bearer" is the
+      // frame's word, and the key behind it is the run's).
+      if (!mid && x.length >= 3 && /^[A-Z][a-z]{2,}$/.test(x) && !(headFront || fronty || moreKey)) break
       // a word of four or more lower-case letters inside the run is prose
       // ("sk-User joined the team"), not a piece of a key. A run of exactly
       // four is a piece as readily as a word ("ms-v qmjh 75qa …" is a key cut
@@ -1963,6 +2028,8 @@ function maskSpaced(s, letters, frameValues = true) {
       if (x.length >= 4 && /^[a-z]{4,}$/.test(x) && !/\d/.test(body) && !mid && (x.length > 4 || !frontHead) && !(readOn && headFront)) break
       body += x
       pieces.push(x)
+      pieceKeyyAny = pieceKeyyAny || pieceKeyy(x)
+      pieceWordyAll = pieceWordyAll && pieceWordy(x)
       readTo = k
       if (!(x.length <= 16 || front(x) || (x.length <= 64 && /\d/.test(x) && /[A-Za-z]/.test(x)) || tailOfW(x) !== x)) okPieces = false
       // (a run of capitals and digits alone can be a key at any length, and is
@@ -2043,6 +2110,9 @@ function maskSpaced(s, letters, frameValues = true) {
       // (a token, a numeral, a fragment) keeps the run readable: "Authorization:
       // Bearer xoxb-1234567890" is two words and a token, and the token is the
       // key's
+      // (asked per piece as it is read — pieceKeyyAny/pieceWordyAll above —
+      // not of the whole list at every step: the list is the run's and the
+      // scan was its square)
       const wordyRun =
         pieces.length >= 2 &&
         // a piece that fronts a key ("sk-ant-api03-…", "ghp_…") is key
@@ -2051,18 +2121,13 @@ function maskSpaced(s, letters, frameValues = true) {
         // evidence when no piece carries a front — without this exemption a
         // vendor key cut in two whose both halves hold a word
         // ("sk-ant-api03-Eyai1pkJr F_KbwtX9") printed whole on every door
-        !pieces.some((w) => front(w) || vendorW(keyFrontOfW(w)) || STEM.test(w) || FRONT_PART.test(w)) &&
-        pieces.every(
-          (w) =>
-            (w.match(/[A-Za-z]+/g) ?? []).some((r) => /^[A-Z][a-z]{2,}/.test(r)) &&
-            // ...and no piece is spelled like key material: a random base62
-            // group ("UxLjOMw", "GdtWRW") is full of capitals inside its
-            // alpha runs, where a word ("GitHub") keeps at most a proper
-            // noun's one or two. The first version asked only whether a
-            // capitalised word starts somewhere in the piece, and every
-            // random key that held "Gdt"-like run was read as prose
-            (w.match(/[A-Za-z]+/g) ?? []).every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2),
-        )
+        !pieceKeyyAny &&
+        // ...and every piece is spelled like a word: a capitalised word
+        // somewhere in it, and no alpha run carrying more than two capitals.
+        // A random base62 group ("UxLjOMw", "GdtWRW") is full of capitals
+        // inside its runs, where a word ("GitHub") keeps at most a proper
+        // noun's one or two
+        pieceWordyAll
       const cut =
         (body.length >= 20 || shapedBody || digest16(body)) &&
         !body.includes(MASKED) &&
@@ -3749,7 +3814,20 @@ const maskCutJoin = (s, letters) => {
     // eaten on a guess ("documentation 2026" stays prose to both).
     const parts = chain.split(/[ \t\r\n]{1,2}/)
     const tailPiece = parts.length >= 2 && parts[parts.length - 1].length < 8 ? parts[parts.length - 1] : ""
-    if (tailPiece && !/[0-9A-Z=+]/.test(tailPiece)) return chain
+    // a word after the chain is prose: a short one with no digit or capital
+    // ("…== the"), or a capitalised word ("Failed") whose capital passed the
+    // evidence test above. Returning the whole chain as written left the key
+    // in the clear ("AbCd1234+/EfGh5678 IjKl9012== the" printed
+    // "AbCd1234+/EfGh…12==" — thirteen characters of the body, found by the
+    // round-2 review, measured 2026-12-07): the chain before the word is read
+    // again without it, and the word prints as written behind the mask. The
+    // joined value still has to be masked by one of the two readers below,
+    // so a short word after a long one is never eaten on a guess
+    // ("documentation 2026" stays prose to both).
+    if (tailPiece && (!/[0-9A-Z=+]/.test(tailPiece) || /^[A-Z][a-z]{2,}$/.test(tailPiece))) {
+      const head = chain.slice(0, chain.length - tailPiece.length).replace(/[ \t\r\n]+$/, "")
+      return maskCutJoin(head, letters) + chain.slice(head.length)
+    }
     // a lone word is no cut: a chain needs a piece on each side of a gap
     if (!/[ \t\r\n]/.test(chain)) return chain
     const joined = chain.replace(/[ \t\r\n]+/g, "")
@@ -4343,15 +4421,16 @@ const pathKey = (s, letters = true) => {
       // profile chain ("C:\Users\mison\AppData\Local\Temp\…") is a path, and
       // a window of folder words is no key whatever its seam flips say
       // (measured 2026-12-07: with the word-only test the profile folder was
-      // masked as a cut on every card line naming it)
+      // masked as a cut on every card line naming it). One material segment
+      // is enough, as this reading's old gate had it: a key cut so that
+      // three of its segments read as word-shaped was masked then.
       const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
-      // one segment carrying a base64 pad or a "+" is material on its own: a
-      // folder name has no base64 padding, and a key written
-      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
-      // (rejecting it here took the mask off every door's card)
+      // (the gate's material is any segment a folder is not; a segment
+      // carrying base64 padding or a "+" is never folder-shaped, so no
+      // separate pad arm is needed)
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
       const material = segs.slice(t, e)
-      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) { t = e - 1; continue }
+      if (!material.some((g) => !folderseg(g))) { t = e - 1; continue }
       // a base64 body cut by slashes keeps its own pads instead of the case
       // flips a generated key shows ("AbCd1234/+/EfGh56/…"); the pad can be
       // a single "=" ("…/IjKl9012=aaaa"), so the pad alone is the evidence —
@@ -4713,6 +4792,14 @@ const maskSepStretch = (s, letters = true) => {
       const bare =
         (core.length >= 20 && (isKeyWord(core, letters) || (core.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters)))) ||
         (digest16(core) && !afterMask && isKeyWord(core, letters))
+      // a stretch that ends a line is not the whole key when its
+      // continuation starts the next one ("eyJ…hLW,\nNyZW…" at a wrapped
+      // line's end): masked here alone, the tail printed beside the mask —
+      // eight characters of the signature at the seam (measured 2026-12-07).
+      // The cross-line readings join the pair; the continuation has to carry
+      // a digit or a capital, as every key fragment does.
+      const nextLine = chars.slice(Math.max(k, stop)).join("").match(/^[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]{0,3}[ \t]{0,8}\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/)
+      if (nextLine && /[0-9A-Z]/.test(nextLine[1]) && isKeyWord(core + nextLine[1], letters)) return null
       return led || bare ? { core, tail } : null
     }
     // A chain of key-material cells on either side of the marks, joined by a
@@ -6011,8 +6098,12 @@ const maskStructured = (s) => {
     // the first line became a mask the line join could not see past, and the
     // tail line printed whole at some widths (a JWT at 130 and 139 columns,
     // measured 2026-12-07). Left as written, the run reading joins the pair.
-    const cont = /^\r?\n([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
-    if (cont && /[0-9]/.test(word) && isKeyWord(word + cont[1])) return word
+    // The continuation has to carry a digit or a capital, as every key
+    // fragment does: a plain word on the next line ("unauthorized") was
+    // joined into the mask's own last four by the run reading, found by the
+    // round-2 review. Trailing punctuation and an indent are the line's own.
+    const cont = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+    if (cont && /[0-9]/.test(word) && /[0-9A-Z]/.test(cont[1]) && isKeyWord(word + cont[1])) return word
     // the bodies sit at the even indexes, the written separators between them
     // at the odd ones, so a rebuild keeps the text's own spelling around a
     // value the reading does not take

@@ -551,12 +551,12 @@ const maskPathCut = (s) => {
       // material segments and a real profile folder was masked on every line
       // naming it (measured 2026-12-07; the CI runner's "RUNNER~1" only
       // escaped through its one-character segment).
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
-      // one segment carrying a base64 pad or a "+" is material on its own: a
-      // folder name has no base64 padding, and a key written
-      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
+      // (the gate's material is any segment a folder is not; a segment
+      // carrying base64 padding or a "+" is never folder-shaped, so no
+      // separate pad arm is needed)
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
       const material = segs.slice(a, b)
-      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) return ""
+      if (!material.some((g) => !folderseg(g))) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
@@ -1718,9 +1718,15 @@ const maskStructured = (s) => {
       // masked its first line here, the framed join behind this reading could
       // not reach past that mask, and the tail line printed thirteen
       // characters whole — measured 2026-12-07). Left as written, the framed
-      // join reads the pair and masks it as the one key it is.
-      const cont = /^\r?\n([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
-      if (cont && /[0-9]/.test(word) && isKey(word + cont[1], false)) return word
+      // join reads the pair and masks it as the one key it is. The
+      // continuation has to carry a digit or a capital, as every key
+      // fragment does: a plain word on the next line ("unauthorized",
+      // "configuration") was joined into the mask by the framed join's own
+      // twelve-character rule, and the mask's last four then showed the
+      // word's ("…ized"), found by the round-2 review. Trailing punctuation
+      // and an indent are the line's own ("<key>,", "  <tail>").
+      const cont = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+      if (cont && /[0-9]/.test(word) && /[0-9A-Z]/.test(cont[1]) && isKey(word + cont[1], false)) return word
       // the bodies sit at the even indexes and the written separators between
       // them at the odd ones, so a value the reading does not take rebuilds
       // with the text's own spelling
@@ -2200,7 +2206,13 @@ const maskCut = (s) => {
     // a query string glued to the head is the page's: every question the head
     // is asked is asked of the material in front of the '&', and the tail
     // falls inside the span the mask covers
-    const wq0 = splitQuery(w0)[0]
+    // the broken line's own punctuation is not part of the word: a wrapped
+    // key's first line ends "…ef56," and the glued comma failed every
+    // anchored head test (a bare hex or lower-case head is judged whole),
+    // so the run never started and the tail line printed beside the first
+    // line's mask — eight characters of the key at the seam (measured
+    // 2026-12-07 on 16ac80c too)
+    const wq0 = splitQuery(w0)[0].replace(/[,.;:!?"'’”)\]}>]+$/, "")
     // a key cut once by a space whose halves flip case every character
     // ("AbCdEfGh IjKlMnOpQrSt"): neither half is a word — a word keeps three
     // of its letters in one case in a row — and the join reads as a key. The
@@ -2325,7 +2337,16 @@ const maskCut = (s) => {
     // (a front-led run is read past the 128-character prose bound: a
     // fine-grained GitHub PAT runs past ninety characters on its own, and a
     // bound there masked the front and left the rest beside the mask)
-    for (let k = i + 1; !pairOfKeys && k < words.length && k - i <= 48 && (body.length < 128 || VENDOR.test(t0)) && (/^[ \t\u00a0\u3000\r\n]+$/.test(gap(k)) || middotGap(k, wq0, i)); k += 1) {
+    // the gap a run is read across is blanks or a line break — carrying the
+    // broken line's own punctuation and indent ("…ab78,\n5f3a…",
+    // "…ab78  \n  5f3a…"): refusing those left the second line beside the
+    // first line's mask, and the mask's own last four plus the printed head
+    // made eight contiguous characters of the key (measured 2026-12-07 on
+    // 16ac80c too)
+    const runGap = (k) =>
+      /^[ \t\u00a0\u3000\r\n]+$/.test(gap(k)) ||
+      (/^[,.;:!?"'\u2019\u201d)\]}]{0,3}[ \t\u00a0\u3000]{0,8}\r?\n[ \t\u00a0\u3000]{0,8}$/.test(gap(k)) && words[k][0].length >= 4)
+    for (let k = i + 1; !pairOfKeys && k < words.length && k - i <= 48 && (body.length < 128 || VENDOR.test(t0)) && (runGap(k) || middotGap(k, wq0, i)); k += 1) {
       const x = words[k][0]
       // a query string glued to a piece is the page's: the piece is asked as
       // the material in front of the '&', the walk stops here, and the tail
@@ -4472,6 +4493,12 @@ function joinFramed(s) {
     const t0 = words[i].text
     let cut = -1
     for (let j = 0; j < t0.length; j += 1) if (FRAME_AT.test(t0[j])) cut = j
+    // a mark with no key material behind it is not a frame: a word's own
+    // closing punctuation ("eyJ…hLW," at a line's end) named a frame, the
+    // empty head behind it skipped the walk, and the wrapped tail printed
+    // whole — eight characters of the signature in the clear (measured
+    // 2026-12-07)
+    if (cut >= 0 && !/[A-Za-z0-9]/.test(t0.slice(cut + 1))) cut = -1
     // a vendor front behind a plain mark is where the key starts ("_AKIA
     // IOSFODNN 7EXA MPLE"): the word's own leading mark is not a frame, and a
     // walk that began at the first word key material on its own began one word
@@ -4507,6 +4534,13 @@ function joinFramed(s) {
       const trimmed = head.replace(/[ \t]?[·•∙‧・⋅]{1,3}$/, "")
       if (trimmed !== head && trimmed) head = trimmed
     }
+    // a word's own closing punctuation is the line's, not the key's
+    // ("eyJ…hLW," at a wrapped line's end): the whole-word shape question
+    // below rejected the head and the walk skipped the word, so the wrapped
+    // tail on the next line printed whole — eight characters of the
+    // signature at the seam (measured 2026-12-07). The mask still spans to
+    // the word's end, so the mark goes behind it with the gap.
+    if (cut < 0) head = head.replace(/[^A-Za-z0-9+/=_.-]+$/, "")
     if (!head || !KEYCH.test(head)) continue
     // a value a frame names is read from after the frame. With no frame the
     // head has to look like the start of a key and not like a folder or a word:
@@ -4526,7 +4560,17 @@ function joinFramed(s) {
       // twenty-plus characters printed whole; a word that begins a sentence
       // carries no capital after its first letter, and the join still has to
       // read as a key)
-      if (head.length < 6 || !/[A-Z]/.test(head.slice(1))) continue
+      // ...and a head that already reads as a key on its own is a key's
+      // beginning whatever its case, when the piece behind it starts a new
+      // line: a lowercase hex body wraps like any other, and its head
+      // carries no capital — the gate turned the whole wrapped key away and
+      // the tail line printed beside the first line's mask (eight characters
+      // at the seam, measured 2026-12-07 on 16ac80c too). A page of keys
+      // side by side on one line stays each its own: two uuid-shaped words
+      // after a space are two values, and the line-break test tells the wrap
+      // from the list. The join's own shape question still decides.
+      const nextBreak = words[i + 1] !== undefined && /[\r\n]/.test(s.slice(words[i].at + headAt + head.length, words[i + 1].at))
+      if (head.length < 6 || (!/[A-Z]/.test(head.slice(1)) && !(nextBreak && isKey(head, false)))) continue
       // a segment inside a path is a folder's name, not a key's start: joining
       // it took /var/folders/…/msmoli-two-line-XXXX/ghs_… into one mask
       const before = words[i].at > 0 ? s[words[i].at - 1] : ""
@@ -4616,7 +4660,12 @@ function joinFramed(s) {
         continue
       }
     }
-    let joined = head
+    // the line's own punctuation at a word's tail is not key material: the
+    // join is read from the head's key characters ("eyJ…hLW," ends a wrapped
+    // line, and the comma failed the joined shape question — measured
+    // 2026-12-07). The mask still spans to the word's end, so the mark goes
+    // behind it with the gap.
+    let joined = head.replace(/[^A-Za-z0-9+/=_.-]+$/, "")
     let best = ""
     let bestEnd = 0
     // the cells a key is cut into can be ten ("5f3a 9c1e … 5a91"), and a head
@@ -4635,6 +4684,12 @@ function joinFramed(s) {
     // measured 2026-12-06). A front-led head was always read past the bound:
     // a fine-grained GitHub PAT runs past ninety characters on its own)
     for (let k = i + 1; k < words.length && (k - i <= 96 || fronted(head)) && (joined.length <= 4096 || fronted(head)); k += 1) {
+      // a mark standing as its own word — a wrapped line cut right after the
+      // key's own "/", leaving "/," as the break ("…EfGh5678/,\nIjKl…") — is
+      // the gap's, not a piece's: breaking here masked the first line alone
+      // and the tail printed beside it (eight characters at the seam,
+      // measured 2026-12-07)
+      if (/^[,.;:!?"'’”)\]}>]+$/.test(words[k].text) && k + 1 < words.length) continue
       const gap = s.slice(words[k - 1].at + words[k - 1].text.length, words[k].at)
       // a middot is a cut's spelling here as it is for the other readings —
       // but only behind a front-led or escaped head, which is the shape the
@@ -4645,7 +4700,11 @@ function joinFramed(s) {
       // is a cut in a plain quote's frame, and requiring the escape left the
       // piece before the middot as written)
       const gapOk =
-        /^[ \t\r\n\u00a0\u3000/]{1,3}$/.test(gap) ||
+        // a wrapped key carries the line's own punctuation and spacing before
+        // the break ("eyJ\u2026hLW,\nNyZW\u2026", "eyJ\u2026hLW  \n  NyZW\u2026" in a log or a
+        // pretty-printed value): refusing the gap left eight characters of
+        // the signature in plain sight (measured 2026-12-07)
+        /^[,.;:!?"'\u2019\u201d)\]}]{0,3}[ \t\r\n\u00a0\u3000/]{1,8}$/.test(gap) ||
         // ...and a head that already reads as a key's own body joins across
         // it too: a secret cut by a middot ("wJalrXUtnFEMI/K7MDEN · G/bPxRfi…")
         // has no front and no frame, and stopping here masked its first half
@@ -4844,13 +4903,18 @@ const pathKeyWord = (w) => {
       // key whatever its seam flips say. This gate is the whole reason the
       // joined flip count below can be trusted (measured 2026-12-07: with
       // the word-only test, "mison"'s profile folder was masked as a cut).
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g) || /^[A-Za-z]:$/.test(g)
+      // One material segment is enough here: this reading's old gate was
+      // "some segment is no word", and a key cut so that three of its
+      // segments read as word-shaped ("/keys/AbCd1234/EfGh5678/IjKl9012/
+      // xYz3456") was masked then and printed whole when the gate asked for
+      // two (found by the round-2 review, 2026-12-07).
+      // (the gate's material is any segment a folder is not; a segment
+      // carrying base64 padding or a "+" is never folder-shaped, so no
+      // separate pad arm is needed)
+      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
       const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
-      // one segment carrying a base64 pad or a "+" is material on its own: a
-      // folder name has no base64 padding, and a key written
-      // "AbCd1234/EfGh5678/IjKl9012=aaaa" has no other evidence segment
       const material = segs.slice(t, e)
-      if (!(material.filter((g) => !folderseg(g)).length >= 2 || material.some((g) => /[A-Za-z0-9][+=]|[+=][A-Za-z0-9]/.test(g)))) { t = e - 1; continue }
+      if (!material.some((g) => !folderseg(g))) { t = e - 1; continue }
       best = t
       last = e
       break
