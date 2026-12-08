@@ -7756,6 +7756,17 @@ test("a message naming two tokens has both of them masked", async () => {
   }
 })
 
+test("the card folds a kept seam against the next mask too", () => {
+  // the same pair walk as the terminal's (see the terminal's test for the
+  // shape): the card's fold pass matched a whole mask pair, so a kept bridge
+  // carried its right mask away and the seam to a third mask stayed in the
+  // clear
+  const f = testables.seamMerge
+  assert.equal(f("AbCd…1111 Wxyz…2222\nQqqq…3333"), "AbCd…1111 Wxyz…3333")
+  assert.equal(f("AbCd…1111\nWxyz…2222\nQqqq…3333"), "AbCd…3333")
+  assert.equal(f("ms-a…5555 ms-z…5555"), "ms-a…5555 ms-z…5555")
+})
+
 test("a nickname that is a middle slice of the token, or that carries it, is refused", async () => {
   // unusableName's piece test is `token.includes(name)` and its whole-token
   // test is `name.includes(token)`: both are contains, not prefixes. Read as
@@ -9503,6 +9514,19 @@ test("a walk under the system temp folder is not read as a cut key on the card",
     "magpie 读：C:\\Users\\mison\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
   ])
     assert.equal(testables.maskAll(v, true), v, `a package folder was masked: ${JSON.stringify(testables.maskAll(v, true))}`)
+  // the card's path window yields on the same terms as the CLI's: only to a
+  // vendor front it would read in a path and never with key material before
+  // the front (see the terminal's test for the shapes)
+  for (const v of [
+    "/keys/aB3dE9fG/hI2jK8lM/sk-/nO4pQ6rS",
+    "/keys/aB3dE9fG/hI2jK8lM/ghp_abcdefghijklmnopqrstuvwx",
+    "/keys/aB3dE9fG/hI2jK8lM/ms-aBcD1234eFgH5678",
+  ]) {
+    const out = testables.maskAll(v, true)
+    assert.ok(!out.includes("nO4pQ6rS"), `exposed the short front's body: ${JSON.stringify(out)}`)
+    assert.ok(!out.includes("abcdefghijklmnopqrstuvwx"), `exposed the ghp_ body: ${JSON.stringify(out)}`)
+    assert.ok(!out.includes("aBcD1234eFgH5678"), `exposed the ms- body: ${JSON.stringify(out)}`)
+  }
   // the display-cut keys the reading exists for keep their masks
   assert.ok(!testables.maskAll("/keys/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", true).includes("wJalrXUtnFEMI/K7MDENG"), "the cut key went out")
   // ...including one whose only evidence is the seam flips of the cut
@@ -9527,6 +9551,23 @@ test("a walk under the system temp folder is not read as a cut key on the card",
         assert.ok(!out.includes(tok), `the key printed whole on the card (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
       }
     }
+  }
+})
+
+test("a framed key wrapped past its prefix is folded across its wraps on the card", () => {
+  // F1, round-47: the cluster walk skipped a covered cluster whole — the
+  // frame's prefix ("token: ") had been masked by the cluster in front, and
+  // the wrapped key's last short line ("JV_adQssw5c") printed whole (at
+  // b980080 every width left an eight-character run in the clear).
+  const JWT = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+  for (const w of [19, 24, 30, 48]) {
+    const v = "token: " + JWT.match(new RegExp(`.{1,${w}}`, "g")).join(" !\n")
+    const out = testables.maskAll(v, true)
+    assert.equal(leakOfKey(out, JWT), "", `card width ${w}: ${JSON.stringify(out)}`)
+    // the continuation is masked, not dropped: the mask keeps the value's
+    // last four characters (a covered cluster that emitted only its slice
+    // deleted the wrapped tail from the card instead of masking it)
+    assert.ok(out.endsWith("sw5c"), `card width ${w} lost the key's tail: ${JSON.stringify(out)}`)
   }
 })
 

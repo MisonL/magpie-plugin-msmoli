@@ -1175,23 +1175,49 @@ const maskToken = (token) =>
 // ends, and merging them printed one mask over both (found by the round-3
 // review, measured 2026-12-08). Only a line break in the blanks still merges
 // — that is a wrapped value's own spelling.
-const SEAM_MASK = /([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})([\s\S]{0,8}?)([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})/g
+const seamKept = (bridge) => {
+  const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
+  return (
+    /…/.test(bridge) ||
+    (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
+    alnum > 4 ||
+    (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
+  )
+}
+const MASK_PAIR = /([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})/g
 const seamMerge = (s) => {
   if (typeof s !== "string" || !s.includes("…")) return s
   let prev = ""
   while (s !== prev) {
     prev = s
-    s = s.replace(SEAM_MASK, (m, h1, _t1, bridge, _h2, t2) => {
-      const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
-      return (
-        /…/.test(bridge) ||
-        (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
-        alnum > 4 ||
-        (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
-      )
-        ? m
-        : h1 + "…" + t2
-    })
+    // pairs are asked one after the other, and a kept pair does not swallow
+    // its right mask: the replace pass matched two whole masks at once, so a
+    // kept first pair carried the second mask away with it and that mask's
+    // own bridge to a third was never asked
+    // ("AbCd…1111 Wxyz…2222\nQqqq…3333" printed "1111 Wxyz" and "2222 Qqqq"
+    // across the wrap — found by the round-4 review, measured 2026-12-08).
+    // A kept pair advances by one mask, so the next pair starts at its tail.
+    MASK_PAIR.lastIndex = 0
+    const masks = []
+    let m
+    while ((m = MASK_PAIR.exec(s))) masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+    let out = ""
+    let pos = 0
+    let i = 0
+    let changed = false
+    while (i + 1 < masks.length) {
+      const a = masks[i]
+      const b = masks[i + 1]
+      if (b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
+        out += s.slice(pos, a.at) + a.h + "…" + b.t
+        pos = b.end
+        changed = true
+        i += 2
+      } else {
+        i += 1
+      }
+    }
+    s = changed ? out + s.slice(pos) : s
   }
   return s
 }
@@ -1695,13 +1721,21 @@ function maskSpaced(s, letters, frameValues = true) {
     const spanEnd = markOnly(i) && i + 1 < words.length ? end(i + 1) : end(i)
     // a cluster never re-reads a line an earlier mask already covers: its
     // slice would be empty and the mask would print the covered line's own
-    // first four characters (see lineGapAt)
-    if (i > 0 && at(prev) >= from && lineGapAt(i) && spanEnd - at(prev) >= 20) {
+    // first four characters (see lineGapAt). It still reads the line the
+    // earlier mask did not cover: with the covered head skipped the wrapped
+    // value's short last line printed whole ("…Ok6y !\nJV_adQssw5c" behind a
+    // framed head — found by the round-4 review, measured 2026-12-08), so a
+    // covered start masks its continuation from the first line the mask
+    // leaves as written
+    if (i > 0 && lineGapAt(i) && spanEnd - at(prev) >= 20) {
       // the line's punctuation at the joint is not key material: the cluster
       // is read from the words' own key characters ("eyJ…hLW," ends a line
       // and the comma used to fail the shape question)
       const first = words[prev][0].replace(/[^A-Za-z0-9+/=_.-]+$/, "")
+      const covered = at(prev) < from
       let joint = first
+      let tail = ""
+      let firstTail = -1
       let last = prev
       // a wrapped key reads past two lines too: the cluster takes every
       // continuation whose word keeps the joined value a key. Masking the
@@ -1732,10 +1766,19 @@ function maskSpaced(s, letters, frameValues = true) {
         const next = joint + piece
         if (!MAYKEY(next) || !isKeyWord(next, letters)) break
         joint = next
+        tail += piece
+        if (firstTail < 0) firstTail = k
         last = k
       }
       if (last > prev) {
-        out.push(s.slice(from, at(prev)), maskToken(joint))
+        // (when the head's own line is behind an earlier mask the continuation
+        // is masked on its own: printing the joint would print the covered
+        // line's first four again — see lineGapAt — and leaving it unmasked
+        // printed the wrapped value's short last line whole; the gap text in
+        // front of the first continuation word stays, so the masks meet
+        // across the line break the wrap wrote and fold as one)
+        if (covered) out.push(s.slice(from, at(firstTail)), maskToken(tail))
+        else out.push(s.slice(from, at(prev)), maskToken(joint))
         from = end(last)
         i = last
         continue
@@ -4545,7 +4588,24 @@ const pathKey = (s, letters = true) => {
       // profile, measured 2026-12-08). The front table is the vendor
       // reading's own (VFRONT): the token is masked with its front kept, and
       // the folders around it stay as written.
-      if (segs.slice(t + 1, e).some((g) => VFRONT.test(g))) { t = e - 1; continue }
+      // (the yield also has to be one the vendor reading will really take:
+      // it is only when everything before the front is a folder — a window
+      // carrying key material first is masked with it, or the short front's
+      // body printed beside a masked half ("…/hI2jK8lM/sk-/nO4pQ6rS") — and
+      // when the front's own fragment reaches the vendor reading's
+      // twelve-character floor (found by the round-4 review, measured
+      // 2026-12-08))
+      const vspanAt = (from, to) => {
+        for (let j = from + 1; j < to; j += 1) {
+          if (!VFRONT.test(segs[j])) continue
+          const folderish = (g) => folderseg(g) || !/[a-z][A-Z]/.test(g)
+          if (!segs.slice(from, j).every(folderish)) return false
+          const frag = segs.slice(j, to).join("/").replace(/[^A-Za-z0-9]/g, "")
+          return frag.length >= 12
+        }
+        return false
+      }
+      if (vspanAt(t, e)) { t = e - 1; continue }
       // a base64 body cut by slashes keeps its own pads instead of the case
       // flips a generated key shows ("AbCd1234/+/EfGh56/…"); the pad can be
       // a single "=" ("…/IjKl9012=aaaa"), so the pad alone is the evidence —
@@ -8727,6 +8787,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge }
 
 export default MsmoliPlugin

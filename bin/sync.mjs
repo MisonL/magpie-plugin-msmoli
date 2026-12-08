@@ -467,19 +467,52 @@ const maskDotCut = (s) => {
 // written. Join a run of key-material segments and ask the word pass of the
 // joined body; the folders before and after the key stay, and a path of words
 // is not a run at all.
-const PATH_CUT_SPAN = /[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/g
+const PATH_CUT_SPAN = /(?:[A-Za-z0-9+=_.-]+[ \t]+)?[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+(?:[ \t]+[A-Za-z0-9][A-Za-z0-9+/=_.-]*)?/g
+// A path whose front an earlier reader already cut into a mask of ours
+// ("/keys/wJalrXUtnFEMI/K7MDENG/bPx" read as "wJal…GbPx"): the span regex
+// stops at the mask's "…", so the blank-carried tail cell after the mask
+// ("RfiCYEXAMPLEKEY") printed whole beside it (pre-existing at b980080, found
+// by the round-47 review, measured 2026-12-08). The cell is the same key's
+// own — the one-pass reading masks it with the front — so fold it into the
+// mask's tail the way cutAt does, and both doors print the same mask.
+const MASK_CONT_CELL = /([\\/][A-Za-z0-9+=_.-]+)…([A-Za-z0-9_+\/=.-]{1,4})([ \t]+)([A-Za-z0-9][A-Za-z0-9+\/=_.-]*)/g
 const maskPathCut = (s) => {
-  if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s) || !/\d/.test(s)) return s
-  return s.replace(PATH_CUT_SPAN, (span, offset, whole) => {
-    // a span whose tail a blank-carried word continues into one key is the
-    // space readers' ("…/K7MDENG/bPx RfiCYEXAMPLEKEY" is an AWS secret cut
-    // by a blank, not a display's path): masking the span here preempted the
-    // framed join (a mask of ours is opaque to it) and the secret's second
-    // half printed whole — found by the round-3 review, measured 2026-12-08
-    if (!span.includes("…")) {
-      const next = /^[ \t]+([A-Za-z0-9][A-Za-z0-9+/=_.-]*)/.exec(whole.slice(offset + span.length))
-      if (next && isKey(span.replace(/[\\/]/g, "") + next[1])) return span
-    }
+  // a masked front has no digits left ("K7MDENG" went into the "…"), and the
+  // continuation fold below needs no digit of its own: only skip a string
+  // that has neither
+  if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s) || (!/\d/.test(s) && !s.includes("…"))) return s
+  const folded = s.replace(MASK_CONT_CELL, (m, seg, maskTail, _blank, word) => {
+    const punct = /[.-]+$/.exec(word)?.[0] ?? ""
+    const cell = word.slice(0, word.length - punct.length)
+    if (/^[A-Z]?[a-z]+$/.test(cell) || !/[0-9A-Z]/.test(cell)) return m
+    if (!isKey(maskTail + cell)) return m
+    return seg + "…" + cell.slice(-4) + punct
+  })
+  return folded.replace(PATH_CUT_SPAN, (match, offset, whole) => {
+    // the blank-carried words at either end of a path span are the same key's
+    // own cells when they join with it into one: a cut key touches a path
+    // from either side ("wJalrXUt nFEMI/K7MDENG/…" on the scrub pass,
+    // "…/bPx RfiCYEXAMPLEKEY" on both). Masking the span alone printed the
+    // other cell whole (the round-3 review, measured 2026-12-08); yielding
+    // the span to the space readers printed the whole path once folders rode
+    // in front of the key, because their flattened question failed on the
+    // folders and no reader took the value (the round-4 review's F2,
+    // measured the same day). The cut reading takes the joined value itself:
+    // no yield, no preemption, and a written word at either end is no cell
+    // of a key.
+    const leadM = /^([A-Za-z0-9+=_.-]+[ \t]+)/.exec(match)
+    const rest0 = leadM ? match.slice(leadM[0].length) : match
+    const trailM = /([ \t]+)([A-Za-z0-9][A-Za-z0-9+/=_.-]*)$/.exec(rest0)
+    const span = trailM ? rest0.slice(0, trailM.index) : rest0
+    const leadText = leadM ? leadM[0] : ""
+    const trailText = trailM ? trailM[0] : ""
+    const flat = span.replace(/[\\/]/g, "")
+    const proseOf = (w) => /^[A-Z]?[a-z]+$/.test(w)
+    const leadWord = leadText.trim()
+    const trailWord = trailM ? trailM[2] : ""
+    const leadJoin = leadWord !== "" && !proseOf(leadWord) && /[0-9A-Z]/.test(leadWord) && isKey(leadWord + flat)
+    const trailJoin = trailWord !== "" && !proseOf(trailWord) && /[0-9A-Z]/.test(trailWord) && isKey(flat + trailWord)
+    const matchEndOfSpan = offset + match.length - trailText.length
     // a span carrying masks of ours is read in pieces: the mask stands as
     // written and the text between two masks is read on its own — joining
     // across a mask would rebuild key material out of it, and refusing the
@@ -488,7 +521,7 @@ const maskPathCut = (s) => {
     // ("xxxx…xxxx" key ends) keeps the old reading: the span stands as written.
     if (span.includes("…")) {
       const MASK_RUN = /[A-Za-z0-9_+\/=.-]{4}…[A-Za-z0-9_+\/=.-]{1,4}/
-      if (!MASK_RUN.test(span)) return span
+      if (!MASK_RUN.test(span)) return match
       const parts = span.split(new RegExp("(" + MASK_RUN.source + ")", "g"))
       let changed = false
       const out = parts.map((p) => {
@@ -497,7 +530,7 @@ const maskPathCut = (s) => {
         if (q !== p) changed = true
         return q
       }).join("")
-      return changed ? out : span
+      return changed ? leadText + out + trailText : match
     }
     const segs = span.split(/[\\/]/)
     // a word carrying a frame is the frame readings' own, and a "name=value"'s
@@ -522,7 +555,7 @@ const maskPathCut = (s) => {
       if (run >= 2 || at + run === g.length) return true
       return spanPlus && !g.includes("+")
     }
-    if (/[:\[\](){}()"'`]/.test(span) || segs[0].includes("=") || !segs.every(padded)) return span
+    if (/[:\[\](){}()"'`]/.test(span) || segs[0].includes("=") || !segs.every(padded)) return match
     const keyish = (g) => /[0-9+=]/.test(g) || /[A-Z]/.test(g) || VENDOR.test(g) || /^ms-/i.test(g)
     const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
     // the segments' offsets in the span and the length of any window's joined
@@ -599,7 +632,34 @@ const maskPathCut = (s) => {
       // came out as a mask with eighteen contiguous characters behind it
       // (found by the round-3 review, measured 2026-12-08). A front the span
       // cannot read stays in the window and is masked with it.
-      if (segs.slice(a + 1, b).some((g) => VSPAN_FRONT.test(g))) return ""
+      // (the yield also has to be one the vendor reading will really take:
+      // it is only when the segments in front of the are folder material — a
+      // segment carrying a lower-to-upper flip the folders do not write
+      // ("aB3dE9fG") is the window's own key and is masked with it, or the
+      // short front's body printed beside a masked half
+      // ("…/hI2jK8lM/sk-/nO4pQ6rS") — and when the front's own fragment
+      // reaches the vendor reading's twelve-character floor (found by the
+      // round-4 review, measured 2026-12-08))
+      const vspanAt = (from, to) => {
+        for (let j = from + 1; j < to; j += 1) {
+          if (!VSPAN_FRONT.test(segs[j])) continue
+          // everything in front must be folder material: a segment with a
+          // lower-to-upper flip the folders do not write ("aB3dE9fG") is the
+          // window's own key, and a window carrying it is masked with it
+          const folderish = (g) => folderseg(g) || !/[a-z][A-Z]/.test(g)
+          if (!segs.slice(from, j).every(folderish)) return -1
+          const frag = segs.slice(j, to).join("/").replace(/[^\p{L}\p{N}]/gu, "")
+          // the vendor reading took the token already when this pass runs on
+          // its own output ("…\Temp\msmoli-two-line-Al59bN\ghs_abcd" with the
+          // mask's "…" behind the span): the short fragment is then the
+          // mask's kept head, not a token the span reading refused, and
+          // re-reading the window folded the folders into a second mask
+          const taken = j === to - 1 && to === segs.length && whole[matchEndOfSpan] === "…"
+          return frag.length >= 12 || taken ? j : -1
+        }
+        return -1
+      }
+      if (vspanAt(a, b) >= 0) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
@@ -615,8 +675,17 @@ const maskPathCut = (s) => {
       return isKey(body) ? body : ""
     }
     const cutAt = (a, b, body) => {
-      const tail = segs.slice(b).join("/")
-      return span.slice(0, spOf(a)) + mask(body) + (tail ? "/" + tail : "")
+      // the blank-carried cells join the mask when they make the window's own
+      // body a key (the trail cell is read with the span: "…/bPx
+      // RfiCYEXAMPLEKEY" is one AWS secret; the lead cell likewise:
+      // "wJalrXUt nFEMI/…" is one). A window the cells do not join keeps
+      // them as written.
+      const fromLead = a === 0 && leadJoin && isKey(leadWord + body)
+      const toTrail = b === segs.length && trailJoin && isKey(body + trailWord)
+      const joined = (fromLead ? leadWord : "") + body + (toTrail ? trailWord : "")
+      const head = fromLead ? "" : leadText + span.slice(0, spOf(a))
+      const tail = (b < segs.length ? "/" + segs.slice(b).join("/") : "") + (toTrail ? "" : trailText)
+      return head + mask(joined) + tail
     }
     for (let t = 0; t + 1 < segs.length; t += 1) {
       if (!segs[t] || !keyish(segs[t])) continue
@@ -677,7 +746,7 @@ const maskPathCut = (s) => {
       t = e - 1
       continue
     }
-    return span
+    return match
   })
 }
 
@@ -3123,8 +3192,17 @@ const keyJoin = (body) => body.replace(/[\s\u00a0\u3000|\u00b7\u2022\u2219\u2027
 // Two masks whose visible ends meet across a short bridge are one key cut by
 // the display: the four characters each keeps plus the bridge spell eight of
 // the key. Merge them so the seam prints as one mask.
-const SEAM_MASK = /([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})([\s\S]{0,8}?)([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})/g
-const seamMerge = (s) => {
+const seamKept = (bridge) => {
+  const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
+  return (
+    /…/.test(bridge) ||
+    (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
+    alnum > 4 ||
+    (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
+  )
+}
+const MASK_PAIR = /([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})/g
+export const seamMerge = (s) => {
   if (typeof s !== "string" || !s.includes("…")) return s
   let prev = ""
   while (s !== prev) {
@@ -3142,17 +3220,34 @@ const seamMerge = (s) => {
     // them printed one mask over both ends (found by the round-3 review,
     // measured 2026-12-08). Only a line break in the blanks still merges —
     // that is a wrapped value's own spelling.
-    s = s.replace(SEAM_MASK, (m, h1, _t1, bridge, _h2, t2) => {
-      const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
-      return (
-        /…/.test(bridge) ||
-        (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
-        alnum > 4 ||
-        (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
-      )
-        ? m
-        : h1 + "…" + t2
-    })
+    // pairs are asked one after the other, and a kept pair does not swallow
+    // its right mask: the replace pass matched two whole masks at once, so a
+    // kept first pair carried the second mask away with it and that mask's
+    // own bridge to a third was never asked ("AbCd…1111 Wxyz…2222 line-break
+    // Qqqq…3333" printed both seams in the clear — found by the round-4
+    // review, measured 2026-12-08). A kept pair advances by one mask, so the
+    // next pair starts at its tail.
+    MASK_PAIR.lastIndex = 0
+    const masks = []
+    let m
+    while ((m = MASK_PAIR.exec(s))) masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+    let out = ""
+    let pos = 0
+    let i = 0
+    let changed = false
+    while (i + 1 < masks.length) {
+      const a = masks[i]
+      const b = masks[i + 1]
+      if (b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
+        out += s.slice(pos, a.at) + a.h + "…" + b.t
+        pos = b.end
+        changed = true
+        i += 2
+      } else {
+        i += 1
+      }
+    }
+    s = changed ? out + s.slice(pos) : s
   }
   return s
 }
@@ -5020,7 +5115,17 @@ const pathKeyWord = (w) => {
       // front the vendor span reading can see is yielded to it — see the cut
       // reading's guard for why (a gsk_/aliyun/ssh-rsa front would leave the
       // key printed whole by every reading).
-      if (segs.slice(t + 1, e).some((g) => VSPAN_FRONT.test(g))) { t = e - 1; continue }
+      const vspanYield = (from, to) => {
+        for (let j = from + 1; j < to; j += 1) {
+          if (!VSPAN_FRONT.test(segs[j])) continue
+          const folderish = (g) => folderseg(g) || !/[a-z][A-Z]/.test(g)
+          if (!segs.slice(from, j).every(folderish)) return false
+          const frag = segs.slice(j, to).join("/").replace(/[^\p{L}\p{N}]/gu, "")
+          return frag.length >= 12
+        }
+        return false
+      }
+      if (vspanYield(t, e)) { t = e - 1; continue }
       best = t
       last = e
       break

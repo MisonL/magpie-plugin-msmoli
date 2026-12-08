@@ -51,6 +51,23 @@ All notable changes to this project are documented here. The format follows
   (`ms-a…5555 ms-z…5555` printed `ms-a…5555`). A blank-only bridge merges
   only when it carries a line break — a wrapped value's own spelling — and
   a mark between blanks without one (` | `) is a separator between values.
+- Every seam is asked, not just the first: the seam merge matched a whole
+  mask pair at once, and a pair it kept carried its right mask away with
+  the match, so that mask's own bridge to a third was never read —
+  `AbCd…1111 Wxyz…2222\nQqqq…3333` folded eight characters of the wrapped
+  value in the clear on both doors.
+- The blank-carried cells of a cut key are masked with its path on both
+  doors: the cut reading takes the joined value itself, where the earlier
+  yield handed the span to the space readers and they refused it once
+  folders rode in front (`/var/folders/…/bPx RfiCYEXAMPLEKEY` printed its
+  tail, and the scrub printed the lead cell `wJalrXUt nFEMI/…`).
+- A key whose front an earlier reading already masked
+  (`/keys/wJal…GbPx RfiCYEXAMPLEKEY`) folds the blank-carried tail cell
+  into the mask on the CLI instead of printing it whole.
+- A wrapped value on the card that starts behind an earlier mask's line is
+  read from the first line that mask left as written: the cluster skipped
+  any line an earlier mask touched, and a framed key's last short line
+  (`token: eyJ… !\nJV_adQssw5c`) printed whole at every wrap width.
 - A wrapped key whose last line is base64 of a payload word
   (`…LWNyZWRlbnRpYWw` is base64 of `-credential`) masks with its head on
   both doors: the pure-letters piece read as a word and ended the join one
@@ -67,9 +84,9 @@ All notable changes to this project are documented here. The format follows
   in a row) continues a wrapped or space-cut key instead of ending the run
   as prose — ten contiguous characters folded at the seam.
 - An AWS secret's first half (`…/K7MDENG/bPx RfiCYEXAMPLEKEY`) no longer
-  reads as a display path cut: a path window yields to a blank-carried word
-  whose join still reads as one key, and the space readings mask the secret
-  whole (it printed as a half mask beside fifteen characters).
+  reads as a display path cut: a blank-carried word whose join still reads
+  as one key is masked with the path (it printed as a half mask beside
+  fifteen characters).
 - A Windows app's package folder
   (`…\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\…`) is
   a path again on both doors: the family name's thirteen-character

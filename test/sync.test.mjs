@@ -20,6 +20,7 @@ import {
   readJson,
   sameFolder,
   scrub,
+  seamMerge,
 } from "../bin/sync.mjs"
 
 // Fake token: the shape is right, but it is obviously not real (the sample in the README has the same shape)
@@ -5295,6 +5296,32 @@ test("a Windows temp folder is a path, not a key cut across its seams", () => {
     assert.equal(arg(v), v, `a package folder was masked: ${JSON.stringify(arg(v))}`)
     assert.equal(scrub(v), v, `a package folder was masked on the scrub: ${JSON.stringify(scrub(v))}`)
   }
+  // a vendor front the path readings yield to must be one the vendor reading
+  // itself accepts in a path: short fronts (ghp_, sk-, ms- carry under four
+  // letters) are the path window's own there, and yielding them printed the
+  // token whole; and a window that carries key material before the front is
+  // masked with it — yielded, the short front's token printed beside a masked
+  // body (found by the round-4 review, measured 2026-12-08)
+  for (const v of [
+    "/keys/aB3dE9fG/hI2jK8lM/sk-/nO4pQ6rS",
+    "/keys/aB3dE9fG/hI2jK8lM/ghp_abcdefghijklmnopqrstuvwx",
+    "/keys/aB3dE9fG/hI2jK8lM/ms-aBcD1234eFgH5678",
+  ]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.ok(!out.includes("nO4pQ6rS"), `${tag} exposed the short front's body: ${JSON.stringify(out)}`)
+      assert.ok(!out.includes("abcdefghijklmnopqrstuvwx"), `${tag} exposed the ghp_ body: ${JSON.stringify(out)}`)
+      assert.ok(!out.includes("aBcD1234eFgH5678"), `${tag} exposed the ms- body: ${JSON.stringify(out)}`)
+    }
+  }
+  // a path window the space readings actually continue is theirs (see the
+  // maskPathCut yield), but a written word after it is no continuation: the
+  // flattened span plus "Failed" passed the join question and the path went
+  // unmasked whole (found by the round-4 review, measured 2026-12-08)
+  for (const v of ["/keys/aB3dE9fG/hI2jK8lM Failed", "/keys/aB3dE9fG/hI2jK8lM done"]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.ok(!out.includes("aB3dE9fG"), `${tag} printed the path's body beside a word: ${JSON.stringify(out)}`)
+    }
+  }
   // a key inside a folder name is still masked with its vendor front, and
   // the folders around it stay as written. The mkdtemp suffix is random, so
   // the shapes below pin the ones that broke: a suffix carrying a case flip
@@ -5326,6 +5353,21 @@ test("a Windows temp folder is a path, not a key cut across its seams", () => {
       }
     }
   }
+})
+
+test("a seam kept between two masks is still asked against the third", () => {
+  // the fold pass matched a whole mask pair at once: a bridge kept on the
+  // first pair carried its right mask away with the match, so that mask's own
+  // bridge to a third was never asked, and both seams' four kept ends folded
+  // to eight contiguous characters of the wrapped value in the clear
+  // ("AbCd…1111 Wxyz…2222\nQqqq…3333" — found by the round-4 review, measured
+  // 2026-12-08). Pairs are now asked one after the other and a kept pair
+  // advances by one mask.
+  assert.equal(seamMerge("AbCd…1111 Wxyz…2222\nQqqq…3333"), "AbCd…1111 Wxyz…3333")
+  // a chain of wrapped lines folds to one mask, and two values side by side
+  // on one line stay two
+  assert.equal(seamMerge("AbCd…1111\nWxyz…2222\nQqqq…3333"), "AbCd…3333")
+  assert.equal(seamMerge("ms-a…5555 ms-z…5555"), "ms-a…5555 ms-z…5555")
 })
 
 test("a value of nothing but spaces is a missing value, not a folder named ' '", async () => {
@@ -7640,6 +7682,46 @@ test("a token cut by a space or a line break is still masked whole", () => {
       assertKept(scrub(input), flat, `scrub ${JSON.stringify(input)}`)
     }
   }
+})
+
+test("a path in front of a masked front does not strand the key's tail", () => {
+  // F9, round-47: with "/keys/" in front, argInner masked the key's front
+  // ("wJalrXUtnFEMI/K7MDENG/bPx") into "wJal…GbPx" before maskPathCut saw the
+  // line; its span regex stops at the mask's "…", so the blank-carried tail
+  // cell "RfiCYEXAMPLEKEY" printed whole beside the mask (the same output the
+  // round-46 tree gave at b980080 — pre-existing, found by the round-47
+  // review, measured 2026-12-08).
+  const secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+  for (const v of [
+    "/keys/wJalrXUtnFEMI/K7MDENG/bPx RfiCYEXAMPLEKEY",
+    "keys/wJalrXUtnFEMI/K7MDENG/bPx RfiCYEXAMPLEKEY",
+    "C:\\keys\\wJalrXUtnFEMI\\K7MDENG\\bPx RfiCYEXAMPLEKEY",
+  ]) {
+    assertKept(arg(v), secret, `arg ${JSON.stringify(v)}`)
+  }
+})
+
+test("the blank-carried cells of a cut key are masked with its path", () => {
+  // F2/F3, round-47: maskPathCut masked the path span alone, so the cells a
+  // blank carried at either end printed whole — "/var/folders/…/wJalrXUtnFEMI/
+  // K7MDENG/bPx RfiCYEXAMPLEKEY" kept its tail on both doors, and the scrub
+  // left the lead cell ("wJalrXUt nFEMI/…") to the space readers, which
+  // refused the whole value once the folders rode in front (measured
+  // 2026-12-08; both shapes red at b980080).
+  const secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+  for (const v of [
+    "/var/folders/q3/k2j4r8/T/wJalrXUtnFEMI/K7MDENG/bPx RfiCYEXAMPLEKEY",
+    "/tmp/wJalrXUtnFEMI/K7MDENG/bPx RfiCYEXAMPLEKEY",
+  ]) {
+    assertKept(arg(v), secret, `arg ${JSON.stringify(v)}`)
+    assertKept(scrub(v), secret, `scrub ${JSON.stringify(v)}`)
+  }
+  for (const v of [
+    "child: wJalrXUt nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "child: wJalrXUt\tnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+  ]) assertKept(scrub(v), secret, `scrub ${JSON.stringify(v)}`)
+  // an ordinary path with a written word at its end stays as written
+  assert.equal(arg("see /usr/local/bin/python3 for details"), "see /usr/local/bin/python3 for details")
 })
 
 test("a token cut by a space is still masked whole on a 32 KiB line", () => {
