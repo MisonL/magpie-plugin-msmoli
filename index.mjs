@@ -1200,7 +1200,18 @@ const seamMerge = (s) => {
     MASK_PAIR.lastIndex = 0
     const masks = []
     let m
-    while ((m = MASK_PAIR.exec(s))) masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+    let guard = 0
+    // every position is a start: a mask's head may begin inside the tail of
+    // the one before it ("RIc4…VEeJ…qwZX"), and the pass that consumed each
+    // match whole never saw the overlapping reading — "VEeJ…qwZX" was never
+    // asked against the next mask, and the seam's kept ends folded eight
+    // characters in the clear (found by the round-6 review, measured
+    // 2026-12-08)
+    while ((m = MASK_PAIR.exec(s)) && guard < 8192) {
+      masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+      MASK_PAIR.lastIndex = m.index + 1
+      guard += 1
+    }
     let out = ""
     let pos = 0
     let i = 0
@@ -1208,7 +1219,7 @@ const seamMerge = (s) => {
     while (i + 1 < masks.length) {
       const a = masks[i]
       const b = masks[i + 1]
-      if (b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
+      if (a.at >= pos && b.at >= a.end && b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
         out += s.slice(pos, a.at) + a.h + "…" + b.t
         pos = b.end
         changed = true
@@ -1772,13 +1783,26 @@ function maskSpaced(s, letters, frameValues = true) {
       }
       if (last > prev) {
         // (when the head's own line is behind an earlier mask the continuation
-        // is masked on its own: printing the joint would print the covered
-        // line's first four again — see lineGapAt — and leaving it unmasked
-        // printed the wrapped value's short last line whole; the gap text in
-        // front of the first continuation word stays, so the masks meet
-        // across the line break the wrap wrote and fold as one)
-        if (covered) out.push(s.slice(from, at(firstTail)), maskToken(tail))
-        else out.push(s.slice(from, at(prev)), maskToken(joint))
+        // is the covered value's own tail: the mask in front is extended with
+        // its last four characters instead of a second mask being started —
+        // two masks' kept ends sat four and four across the wrap's indent and
+        // folded eight characters of the value in the clear, the seam merge's
+        // bridge bound being eight while an eight-space indent is nine (the
+        // round-5 review, measured 2026-12-08); the gap text in front of the
+        // first continuation word stays as written)
+        if (covered) {
+          let extended = false
+          if (tail.length >= 12) {
+            for (let q = out.length - 1; q >= 0 && !extended; q -= 1) {
+              const cut = out[q].lastIndexOf("…")
+              if (cut < 0) continue
+              out[q] = out[q].slice(0, cut + 1) + tail.slice(-4)
+              extended = true
+            }
+          }
+          out.push(s.slice(from, at(firstTail)))
+          if (!extended) out.push(maskToken(tail))
+        } else out.push(s.slice(from, at(prev)), maskToken(joint))
         from = end(last)
         i = last
         continue
@@ -4508,7 +4532,7 @@ const pathKey = (s, letters = true) => {
   // own: their digits are frame punctuation, and a span read from them began
   // the mask one character off
   const ENT = /&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9a-fA-F]{1,6});|%2[27]/i
-  return s.replace(/[^\s]+/g, (w) => (ENT.test(w) ? w : w.replace(/[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/g, (span) => {
+  return s.replace(/[^\s]+/g, (w) => (ENT.test(w) ? w : w.replace(/[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/g, (span, offset, whole) => {
     if (span.includes("…")) return span
     // a word carrying a frame is the frame readings' own, not a path — the
     // "=" of a base64 tail's padding is the key's own, not a frame's
@@ -4601,7 +4625,15 @@ const pathKey = (s, letters = true) => {
           const folderish = (g) => folderseg(g) || !/[a-z][A-Z]/.test(g)
           if (!segs.slice(from, j).every(folderish)) return false
           const frag = segs.slice(j, to).join("/").replace(/[^A-Za-z0-9]/g, "")
-          return frag.length >= 12
+          // the vendor reading took the token already when this pass runs on
+          // its own output (the token was replaced by its mask, "ghs_AbCd1234"
+          // with the mask's "…" behind the span): the short fragment is the
+          // mask's kept head, not a token the span reading refused, and
+          // re-reading the window folded the folders into a second mask (the
+          // CLI's cut reading has the same arm; found by the round-6 review,
+          // measured 2026-12-08)
+          const taken = j === to - 1 && to === segs.length && whole[offset + span.length] === "…"
+          return frag.length >= 12 || taken
         }
         return false
       }

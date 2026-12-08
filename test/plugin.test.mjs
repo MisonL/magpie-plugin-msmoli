@@ -7765,6 +7765,10 @@ test("the card folds a kept seam against the next mask too", () => {
   assert.equal(f("AbCd…1111 Wxyz…2222\nQqqq…3333"), "AbCd…1111 Wxyz…3333")
   assert.equal(f("AbCd…1111\nWxyz…2222\nQqqq…3333"), "AbCd…3333")
   assert.equal(f("ms-a…5555 ms-z…5555"), "ms-a…5555 ms-z…5555")
+  // a mask whose head starts inside the previous mask's tail is still a
+  // pair (see the terminal's test for the shape)
+  assert.equal(f("RIc4…VEeJ…qwZX !\n GKVm…6b9z"), "RIc4…VEeJ…6b9z")
+  assert.equal(f("AbCd…EfGh…IjKl !\n MnOp…QrSt"), "AbCd…EfGh…QrSt")
 })
 
 test("a nickname that is a middle slice of the token, or that carries it, is refused", async () => {
@@ -9527,6 +9531,16 @@ test("a walk under the system temp folder is not read as a cut key on the card",
     assert.ok(!out.includes("abcdefghijklmnopqrstuvwx"), `exposed the ghp_ body: ${JSON.stringify(out)}`)
     assert.ok(!out.includes("aBcD1234eFgH5678"), `exposed the ms- body: ${JSON.stringify(out)}`)
   }
+  // a token an earlier reading already masked keeps its folders out of the
+  // window, as on the CLI: the kept head is short, and re-reading the window
+  // folded the path into a second mask (found by the round-6 review,
+  // measured 2026-12-08)
+  const kept = "C:\\Users\\mison\\AppData\\Local\\Temp\\msmoli-two-line-Al59bN\\ghs_abcd…wxyz"
+  assert.equal(testables.maskAll(kept, true), kept, `the folders went into the mask: ${JSON.stringify(testables.maskAll(kept, true))}`)
+  const tok = "ms-AbCd1234EfGh5678IjKl9012"
+  const said = testables.cardText("无法写入 C:\\Users\\mison\\AppData\\Local\\Temp\\msmoli-two-line-Al59bN\\" + tok, tok)
+  assert.ok(said.includes("\\AppData\\Local\\Temp\\msmoli-two-line-Al59bN\\"), `cardText folded the folders in: ${JSON.stringify(said)}`)
+  assert.ok(!said.includes(tok), `cardText exposed the token: ${JSON.stringify(said)}`)
   // the display-cut keys the reading exists for keep their masks
   assert.ok(!testables.maskAll("/keys/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", true).includes("wJalrXUtnFEMI/K7MDENG"), "the cut key went out")
   // ...including one whose only evidence is the seam flips of the cut
@@ -9567,7 +9581,27 @@ test("a framed key wrapped past its prefix is folded across its wraps on the car
     // the continuation is masked, not dropped: the mask keeps the value's
     // last four characters (a covered cluster that emitted only its slice
     // deleted the wrapped tail from the card instead of masking it)
-    assert.ok(out.endsWith("sw5c"), `card width ${w} lost the key's tail: ${JSON.stringify(out)}`)
+    assert.ok(out.includes("…sw5c"), `card width ${w} lost the key's tail: ${JSON.stringify(out)}`)
+  }
+})
+
+test("a covered continuation extends the mask in front instead of starting its own", () => {
+  // round-48: the covered cluster masked its continuation as a second mask,
+  // and the two masks' kept ends sat four and four across the wrap's indent
+  // (seamMerge's bridge bound is eight, the indent is nine) — eight
+  // contiguous characters of the value in the clear. The continuation now
+  // extends the mask in front (its head and tail are the value's own).
+  const cases = [
+    // the continuation walk swallowed "next" on the old tree too: the mask's
+    // tail is that word, the prose behind it stays as written
+    ["token: 9f8e7d6c5b4a39281706\n        f5e4d3c2b1a0\nnext line", "9f8e7d6c5b4a39281706f5e4d3c2b1a0", "…next"],
+    ["token: release/v1.2/9f8e7d6c5b4a3928170\n        6f5e4d3c2b1a0 end", "9f8e7d6c5b4a39281706f5e4d3c2b1a0", "…b1a0"],
+    ["token: 9f8e7d6c5b4a39281  \n        706f5e4d3c2b1a0 end", "9f8e7d6c5b4a39281706f5e4d3c2b1a0", "…b1a0"],
+  ]
+  for (const [v, secret, tail] of cases) {
+    const out = testables.maskAll(v, true)
+    assert.equal(leakOfKey(out, secret), "", `${JSON.stringify(v)}: ${JSON.stringify(out)}`)
+    assert.ok(out.includes(tail), `the value's tail is not kept: ${JSON.stringify(out)}`)
   }
 })
 

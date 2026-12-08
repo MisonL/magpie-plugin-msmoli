@@ -5368,6 +5368,13 @@ test("a seam kept between two masks is still asked against the third", () => {
   // on one line stay two
   assert.equal(seamMerge("AbCd…1111\nWxyz…2222\nQqqq…3333"), "AbCd…3333")
   assert.equal(seamMerge("ms-a…5555 ms-z…5555"), "ms-a…5555 ms-z…5555")
+  // a mask whose head starts inside the previous mask's tail is still a
+  // pair: the pass that rewrote the fold scanned masks without overlap, so
+  // ("RIc4…VEeJ…qwZX !\n GKVm…6b9z") never asked "VEeJ…qwZX" against the
+  // third mask, and "qwZX !\n GKVm" folded eight characters in the clear
+  // (found by the round-6 review, measured 2026-12-08)
+  assert.equal(seamMerge("RIc4…VEeJ…qwZX !\n GKVm…6b9z"), "RIc4…VEeJ…6b9z")
+  assert.equal(seamMerge("AbCd…EfGh…IjKl !\n MnOp…QrSt"), "AbCd…EfGh…QrSt")
 })
 
 test("a value of nothing but spaces is a missing value, not a folder named ' '", async () => {
@@ -7699,6 +7706,17 @@ test("a path in front of a masked front does not strand the key's tail", () => {
   ]) {
     assertKept(arg(v), secret, `arg ${JSON.stringify(v)}`)
   }
+  // the cell may stand on the next line, the terminal's own wrap: the fold's
+  // gap was a same-line blank, and the scrub door printed the cell whole
+  // (pre-existing at b980080; found by the round-6 review, measured
+  // 2026-12-08)
+  for (const v of [
+    "/keys/wJal…GbPx\nRfiCYEXAMPLEKEY",
+    "/keys/wJal…GbPx\n        RfiCYEXAMPLEKEY",
+  ]) {
+    assertKept(scrub(v), secret, `scrub ${JSON.stringify(v)}`)
+    assertKept(arg(v), secret, `arg ${JSON.stringify(v)}`)
+  }
 })
 
 test("the blank-carried cells of a cut key are masked with its path", () => {
@@ -7720,8 +7738,115 @@ test("the blank-carried cells of a cut key are masked with its path", () => {
     "child: wJalrXUt nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
     "child: wJalrXUt\tnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
   ]) assertKept(scrub(v), secret, `scrub ${JSON.stringify(v)}`)
+  // the same cells across a line gap are the key's too: the span arm stopped
+  // at a same-line blank, so the word on the line above (behind the wrap's
+  // indent, a mark, or both) printed whole beside the mask — the word
+  // readers had masked the run as one before the span reading stopped
+  // yielding (round-48, measured 2026-12-08). assertKept's raw-substring
+  // bound is twelve; the documented criterion is eight folded characters,
+  // which is what these shapes kept.
+  const leakOfKeyText = (out) => {
+    const k = secret.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "")
+    for (const seg of String(out).split("…")) {
+      const o = seg.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "")
+      for (let i = 0; i + 8 <= k.length; i += 1) if (o.includes(k.slice(i, i + 8))) return k.slice(i, i + 8)
+    }
+    return ""
+  }
+  for (const v of [
+    "see release/v1.2/wJalrXUt  \n  nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "FailedwJal ,\nrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+    "child: wJalrXUt\n        nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY end",
+  ]) {
+    const out = scrub(v)
+    assert.equal(leakOfKeyText(out), "", `scrub ${JSON.stringify(v)}: ${JSON.stringify(out)}`)
+  }
+  const crossLead = arg("KEY= wJalrXUt\n        nFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY")
+  assert.equal(leakOfKeyText(crossLead), "", `arg cross-line lead: ${JSON.stringify(crossLead)}`)
+  // a key cut twice ("…/bP xRfi CYEXAMPLEKEY") joins cell by cell on both
+  // doors: joining only the first cell printed the rest whole once the mask
+  // stood between them (found by the round-6 review, measured 2026-12-08)
+  for (const v of [
+    "wJalrXUtnFEMI/K7MDENG/bP RfiCY EXAMPLEKEY",
+    "wJalrXUtnFEMI/K7MDENG/bP xRfi CYEXAMPLEKEY",
+    "wJalrXUtnFEMI/K7MDENG/bP xR\nfiCYEXAMPLEKEY",
+  ]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.ok(!out.includes("EXAMPLEKEY"), `${tag} stranded the key's tail: ${JSON.stringify(out)}`)
+    }
+  }
+  // a written year after the mask is the sentence's, not a cell: the join
+  // question is a key's, and a four-digit word satisfied it too easily
+  const year = arg("the file /tmp/AbCd1234+/EfGh56==/xYz9876 2026 arrived")
+  assert.ok(year.includes("2026 arrived"), `a year went into the mask: ${JSON.stringify(year)}`)
+  assert.ok(!year.includes("xYz9876"), `the key stayed in the clear: ${JSON.stringify(year)}`)
+  // the guard is asked of every cell, not just the first: a trail cell that
+  // does join ("S") must not carry the sentence's year in behind it — the
+  // year stays outside the mask's tail
+  const cellYear = arg("the key ms-MiGHd7q6OfaZoNINt/RPeA/AVZ4zs S 2026 arrived")
+  assert.equal(cellYear, "the key ms-M…4zsS 2026 arrived", `the year's seat moved: ${JSON.stringify(cellYear)}`)
+  // a windows path keeps its own separators in the display
+  const win = scrub("C:\\keys\\wJalrXUtnFEMI\\K7MDENG\\bPxRfiCYEXAMPLEKEY\\note.txt")
+  assert.ok(win.includes("\\note.txt"), `the path's separator changed: ${JSON.stringify(win)}`)
+  // an assignment frame is the field's: the mask stands for the value alone
+  assert.equal(scrub("TOKEN= aB3dE9fG/hI2jK8lM"), "TOKEN= aB3d…K8lM")
   // an ordinary path with a written word at its end stays as written
   assert.equal(arg("see /usr/local/bin/python3 for details"), "see /usr/local/bin/python3 for details")
+  // a prose word on the line above is no key cell: the path stays as written
+  const prosePath = arg("see the details\n/usr/local/bin/python3")
+  assert.ok(prosePath.includes("/usr/local/bin/python3") && prosePath.includes("details"), `a prose lead took the path into a mask: ${JSON.stringify(prosePath)}`)
+})
+
+test("a value the whole-run readers join is not masked in pieces on the echo door", () => {
+  // the scrub door's first cut pass runs before its whole-run readers, and a
+  // mask it writes is opaque to them: a span masked there printed the value's
+  // other piece beside it — worse than the old tree, whose yield guard left
+  // these spans to the readers below (found by the round-6 differential
+  // fuzz, measured 2026-12-08). The pass yields a span its own reading
+  // cannot carry; the readers below (or the per-line arg at the end) read
+  // the whole value.
+  const leaks = (key) => {
+    const k = key.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "")
+    return (out) => {
+      for (const seg of String(out).split("…")) {
+        const o = seg.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "")
+        for (let i = 0; i + 8 <= k.length; i += 1) if (o.includes(k.slice(i, i + 8))) return true
+      }
+      return false
+    }
+  }
+  for (const [v, key] of [
+    [
+      "key: wJalrXUtnFEMI/P,/oVd7troTaZs4wEERuLh7FrXwwlr212kbRaBWus7FfHpFz/n+BF== is invalid, please retry",
+      "wJalrXUtnFEMI/P/oVd7troTaZs4wEERuLh7FrXwwlr212kbRaBWus7FfHpFz/n+BF==",
+    ],
+    ["KEY= ms-+T/Cd7/P/5aZr72dH/bSwymBxCttd4nR3K7  EmQ/1NTz5V5=", "ms-+T/Cd7/P/5aZr72dH/bSwymBxCttd4nR3K7EmQ/1NTz5V5="],
+    ["password: ms-CKE1·d708\\yNaZO35iS+== is invalid, please retry", "ms-CKE1d708yNaZO35iS+=="],
+  ]) {
+    const out = scrub(v)
+    assert.equal(leaks(key)(out), false, `scrub left key material: ${JSON.stringify(out)}`)
+    assert.ok(out.includes("…"), `scrub masked nothing: ${JSON.stringify(out)}`)
+  }
+  // the other direction of the same seam: a span the readers below do not
+  // take is still masked, by the per-line arg at the end — the old yield
+  // left the whole value as written
+  const year = scrub("the file /tmp/AbCd1234+/EfGh56==/xYz9876 2026 arrived")
+  assert.ok(year.includes("2026 arrived"), `a year went into the mask: ${JSON.stringify(year)}`)
+  assert.ok(!year.includes("xYz9876"), `the key stayed in the clear: ${JSON.stringify(year)}`)
+})
+
+test("a long line carrying a mask and a slash is read in linear time", () => {
+  // the continuation fold let a digitless line into the span scan, whose
+  // backtracking was quadratic on a long key-alphabet run with one "…"
+  // behind a "/": 100 KB took 28 s, the whole line under one reader (found
+  // by the round-6 review, measured 2026-12-08). The span scan needs a cut's
+  // digit; a digitless line only runs the fold, which is linear.
+  const v = "a".repeat(100000) + "!" + "/x…y"
+  const started = Date.now()
+  const out = arg(v)
+  const took = Date.now() - started
+  assert.equal(typeof out, "string")
+  assert.ok(took < 5000, `a 100 KB masked line took ${took} ms`)
 })
 
 test("a token cut by a space is still masked whole on a 32 KiB line", () => {

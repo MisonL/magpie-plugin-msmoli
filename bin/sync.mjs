@@ -467,27 +467,46 @@ const maskDotCut = (s) => {
 // written. Join a run of key-material segments and ask the word pass of the
 // joined body; the folders before and after the key stay, and a path of words
 // is not a run at all.
-const PATH_CUT_SPAN = /(?:[A-Za-z0-9+=_.-]+[ \t]+)?[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+(?:[ \t]+[A-Za-z0-9][A-Za-z0-9+/=_.-]*)?/g
+// A cut's cells meet across one line gap as readily as across a blank
+// ("wJalrXUt  \n  nFEMI/K7MDENG/…"): the arm reads a same-line blank or one
+// line's gap — the wrap's indent, and the line's own mark before the break
+// ("wJal ,\n rXUt…") — the card's lineGapRe shape.
+const CUT_GAP = "(?:[ \\t]{0,8}[,.;:!?]{0,3}[ \\t]{0,8}\\r?\\n[ \\t]{0,8}|[ \\t]+)"
+const PATH_CUT_SPAN = new RegExp(`(?:[A-Za-z0-9+=_.-]+${CUT_GAP})?[A-Za-z0-9+=_.-]+(?:[\\\\/][A-Za-z0-9+=_.-]+)+(?:${CUT_GAP}[A-Za-z0-9][A-Za-z0-9+/=_.-]*)*`, "g")
 // A path whose front an earlier reader already cut into a mask of ours
 // ("/keys/wJalrXUtnFEMI/K7MDENG/bPx" read as "wJal…GbPx"): the span regex
 // stops at the mask's "…", so the blank-carried tail cell after the mask
 // ("RfiCYEXAMPLEKEY") printed whole beside it (pre-existing at b980080, found
 // by the round-47 review, measured 2026-12-08). The cell is the same key's
 // own — the one-pass reading masks it with the front — so fold it into the
-// mask's tail the way cutAt does, and both doors print the same mask.
-const MASK_CONT_CELL = /([\\/][A-Za-z0-9+=_.-]+)…([A-Za-z0-9_+\/=.-]{1,4})([ \t]+)([A-Za-z0-9][A-Za-z0-9+\/=_.-]*)/g
-const maskPathCut = (s) => {
-  // a masked front has no digits left ("K7MDENG" went into the "…"), and the
-  // continuation fold below needs no digit of its own: only skip a string
-  // that has neither
-  if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s) || (!/\d/.test(s) && !s.includes("…"))) return s
-  const folded = s.replace(MASK_CONT_CELL, (m, seg, maskTail, _blank, word) => {
-    const punct = /[.-]+$/.exec(word)?.[0] ?? ""
-    const cell = word.slice(0, word.length - punct.length)
-    if (/^[A-Z]?[a-z]+$/.test(cell) || !/[0-9A-Z]/.test(cell)) return m
-    if (!isKey(maskTail + cell)) return m
-    return seg + "…" + cell.slice(-4) + punct
-  })
+// mask's tail the way cutAt does, and both doors print the same mask. The
+// cell may stand on the next line ("…GbPx\nRfiCYEXAMPLEKEY", the terminal's
+// own wrap — found by the round-6 review, measured 2026-12-08): the gap is
+// the cut's shape.
+const MASK_CONT_CELL = new RegExp(`([\\\\/][A-Za-z0-9+=_.-]+)…([A-Za-z0-9_+\\/=.-]{1,4})(${CUT_GAP})([A-Za-z0-9][A-Za-z0-9+\\/=_.-]*)`, "g")
+const foldMaskCell = (m, seg, maskTail, _gap, word) => {
+  const punct = /[.-]+$/.exec(word)?.[0] ?? ""
+  const cell = word.slice(0, word.length - punct.length)
+  if (/^[A-Z]?[a-z]+$/.test(cell) || !/[0-9A-Z]/.test(cell)) return m
+  if (!isKey(maskTail + cell)) return m
+  return seg + "…" + cell.slice(-4) + punct
+}
+// The third parameter picks what a span leaves to the readings around it:
+// "full" masks every span it reads (arg's outer pass, after the whole-run
+// readers); "carried" masks only spans that consume a blank-carried cell
+// (arg's source-first pass, before a word reader masks the half); "yield"
+// declines a span whose blank-carried word joins it into a key (the scrub
+// door's first pass, whose later readers and the final per-line arg take
+// those spans whole — the old yield guard, kept for that door).
+const maskPathCut = (s, mode = "full") => {
+  if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s)) return s
+  // a masked front has no digits left ("K7MDENG" went into the "…"), so a
+  // digitless string only gets the continuation fold: the span scan needs a
+  // cut's evidence digit, and running it on such a string was quadratic on
+  // a long key-alphabet run with one "…" behind a "/" — 100 KB took 28 s
+  // (found by the round-6 review, measured 2026-12-08)
+  const folded = s.replace(MASK_CONT_CELL, foldMaskCell)
+  if (!/\d/.test(s)) return folded
   return folded.replace(PATH_CUT_SPAN, (match, offset, whole) => {
     // the blank-carried words at either end of a path span are the same key's
     // own cells when they join with it into one: a cut key touches a path
@@ -497,22 +516,58 @@ const maskPathCut = (s) => {
     // the span to the space readers printed the whole path once folders rode
     // in front of the key, because their flattened question failed on the
     // folders and no reader took the value (the round-4 review's F2,
-    // measured the same day). The cut reading takes the joined value itself:
-    // no yield, no preemption, and a written word at either end is no cell
-    // of a key.
-    const leadM = /^([A-Za-z0-9+=_.-]+[ \t]+)/.exec(match)
+    // measured the same day). The cut reading takes the cells it can join
+    // itself; a span it cannot carry is yielded only on the scrub door, to
+    // the readers placed behind it (see the mode note above). A written word
+    // at either end is no cell of a key.
+    const leadM = new RegExp(`^([A-Za-z0-9+=_.-]+${CUT_GAP})`).exec(match)
     const rest0 = leadM ? match.slice(leadM[0].length) : match
-    const trailM = /([ \t]+)([A-Za-z0-9][A-Za-z0-9+/=_.-]*)$/.exec(rest0)
-    const span = trailM ? rest0.slice(0, trailM.index) : rest0
+    const spanM = /^[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/.exec(rest0)
+    const span = spanM ? spanM[0] : rest0
+    const after = rest0.slice(span.length)
     const leadText = leadM ? leadM[0] : ""
-    const trailText = trailM ? trailM[0] : ""
+    // every blank-carried cell after the span, each with its own gap: a key
+    // cut twice ("…/bPx RfiCY EXAMPLEKEY") joins cell by cell — joining only
+    // the first printed the rest whole once the mask stood between them
+    // (found by the round-6 review, measured 2026-12-08)
+    const cells = []
+    {
+      const CELL_RE = new RegExp(`^(${CUT_GAP})([A-Za-z0-9][A-Za-z0-9+/=_.-]*)`)
+      let restA = after
+      while (restA) {
+        const cm = CELL_RE.exec(restA)
+        if (!cm) break
+        cells.push({ gap: cm[1], word: cm[2], at: after.length - restA.length })
+        restA = restA.slice(cm[0].length)
+      }
+    }
+    const trailText = after
     const flat = span.replace(/[\\/]/g, "")
     const proseOf = (w) => /^[A-Z]?[a-z]+$/.test(w)
     const leadWord = leadText.trim()
-    const trailWord = trailM ? trailM[2] : ""
-    const leadJoin = leadWord !== "" && !proseOf(leadWord) && /[0-9A-Z]/.test(leadWord) && isKey(leadWord + flat)
-    const trailJoin = trailWord !== "" && !proseOf(trailWord) && /[0-9A-Z]/.test(trailWord) && isKey(flat + trailWord)
-    const matchEndOfSpan = offset + match.length - trailText.length
+    // an assignment frame ("TOKEN=") is the field's, not the key's: joining
+    // it masked the field's name into the mask's head ("TOKE…K8lM", found by
+    // the round-6 review's CodeRabbit pass, measured 2026-12-08)
+    const frameLead = /^[A-Z][A-Z0-9_]*=+$/.test(leadWord)
+    const leadJoin = leadWord !== "" && !frameLead && !proseOf(leadWord) && /[0-9A-Z]/.test(leadWord) && isKey(leadWord + flat)
+    const cellOk = (w) => w !== "" && !proseOf(w) && /[0-9A-Z]/.test(w) && !/^[0-9]{1,7}$/.test(w)
+    const trailWord = cells.length ? cells[0].word : ""
+    const trailOk = cellOk(trailWord)
+    const matchEndOfSpan = offset + leadText.length + span.length
+    // the scrub door's first pass hands a span whose blank-carried word
+    // joins it into one key to the readers behind it — when the span reading
+    // itself cannot carry that word ("wJalrXUtnFEM/code·>I/XuBy…" was masked
+    // alone here while those readers read the whole value; the round-6 fuzz
+    // found the regression, measured 2026-12-08). The arg door runs this
+    // pass after those readers, so it does not yield: a yielded span there
+    // was joined by nobody and printed whole ("AbCd1234+/EfGh56==/xYz9876
+    // 2026 arrived"). The decision sits in settle, where the carried join is
+    // known.
+    const nextWord = (() => {
+      const nx = /^[ \t]+([A-Za-z0-9][A-Za-z0-9+/=_.-]*)/.exec(whole.slice(matchEndOfSpan))
+      return nx ? nx[1] : ""
+    })()
+    const yields = () => mode === "yield" && !carried && nextWord !== "" && isKey(flat + nextWord)
     // a span carrying masks of ours is read in pieces: the mask stands as
     // written and the text between two masks is read on its own — joining
     // across a mask would rebuild key material out of it, and refusing the
@@ -526,7 +581,7 @@ const maskPathCut = (s) => {
       let changed = false
       const out = parts.map((p) => {
         if (p.includes("…") && MASK_RUN.test(p)) return p
-        const q = maskPathCut(p)
+        const q = maskPathCut(p, mode)
         if (q !== p) changed = true
         return q
       }).join("")
@@ -572,7 +627,7 @@ const maskPathCut = (s) => {
     const lenOf = (a, b) => spOf(b) - spOf(a) - (b - a)
     // whether the segments a..b (their separators dropped) read as one key
     const keyBody = (a, b) => {
-      const len = lenOf(a, b)
+      const len = lenOf(a, b) + (b === segs.length && trailOk ? trailWord.length : 0)
       if (len < 16 || len > 256) return ""
       // a one-character folder inside the window is a path's own (the macOS
       // /var/folders/…/T/ stands there), not a display's cut: a cut inserts
@@ -660,9 +715,7 @@ const maskPathCut = (s) => {
         return -1
       }
       if (vspanAt(a, b) >= 0) return ""
-      // base64 keeps its own "+" and pads instead of the case flips a
-      // generated key shows
-      const b64 = body.includes("+") && body.includes("=")
+      const b64 = (t) => t.includes("+") && t.includes("=")
       // the flip count is taken on the joined body: a display cut inserts its
       // separator between two of the key's characters, so a flip at the seam
       // is a flip the key wrote ("…Sy/JWn" is a real "yJ"). Counting inside
@@ -670,28 +723,70 @@ const maskPathCut = (s) => {
       // flips printed whole (measured 2026-12-07). The folder gate above is
       // what keeps a Windows temp path out — its seam flips ("aL", "lT")
       // never pass the two-material-segment test.
-      const flips = (body.match(/[a-z][A-Z]/g) ?? []).length
-      if (!b64 && flips < 4) return ""
-      return isKey(body) ? body : ""
+      const flips = (t) => (t.match(/[a-z][A-Z]/g) ?? []).length
+      // the window's own body, and — when the window reaches the span's end —
+      // the blank-carried trail cell with it: the cut's other half rode
+      // outside the span ("release/v1.2/wJalrXUt  \n  nFEMI/K7MDENG/…"), and
+      // asking the span's flattened body alone failed on the path in front
+      for (const t of b === segs.length && trailOk ? [body, body + trailWord] : [body]) {
+        if (!b64(t) && flips(t) < 4) continue
+        if (isKey(t)) return t
+      }
+      return ""
     }
+    // a front-read span that consumed no blank-carried cell is the ordinary
+    // path cut the readings below have always made, and the inner pass
+    // (arg's source-first call) leaves it to them: masking it here ran before
+    // the readers that step over glue or tags, and the key's other piece
+    // stranded ("AbCd1234+​/EfGh…" / "<b>AbCd1234+/Ef</b>" printed its
+    // head whole — regressions of the round-6 source-first move, found by the
+    // round-6 suite run, measured 2026-12-08). The carried cells are what
+    // only this reading sees before a word reader masks the half.
+    let carried = false
     const cutAt = (a, b, body) => {
       // the blank-carried cells join the mask when they make the window's own
-      // body a key (the trail cell is read with the span: "…/bPx
-      // RfiCYEXAMPLEKEY" is one AWS secret; the lead cell likewise:
-      // "wJalrXUt nFEMI/…" is one). A window the cells do not join keeps
-      // them as written.
+      // body a key — every cell in turn ("…/bPx RfiCY EXAMPLEKEY" is one AWS
+      // secret cut twice; the lead cell likewise: "wJalrXUt nFEMI/…" is
+      // one). A cell that does not keep the joined value a key ends the
+      // join and stays as written. The window's own body may already carry
+      // the first cell (keyBody's joined reading) — it is not appended twice.
       const fromLead = a === 0 && leadJoin && isKey(leadWord + body)
-      const toTrail = b === segs.length && trailJoin && isKey(body + trailWord)
-      const joined = (fromLead ? leadWord : "") + body + (toTrail ? trailWord : "")
+      if (fromLead) carried = true
+      let taken = b === segs.length && cells.length > 0 && body.length > trailWord.length && body.endsWith(trailWord) ? 1 : 0
+      let joinedTrail = taken ? trailWord : ""
+      if (b === segs.length) {
+        for (let c = taken; c < cells.length; c += 1) {
+          if (!cellOk(cells[c].word)) break
+          if (!isKey(body + joinedTrail + cells[c].word)) break
+          joinedTrail += cells[c].word
+          taken = c + 1
+        }
+      }
+      const joined = (fromLead ? leadWord : "") + body + joinedTrail
+      if (joinedTrail !== "") carried = true
       const head = fromLead ? "" : leadText + span.slice(0, spOf(a))
-      const tail = (b < segs.length ? "/" + segs.slice(b).join("/") : "") + (toTrail ? "" : trailText)
+      // the span's own separators are the display's ("…\K7MDENG\note.txt"
+      // keeps its backslash — the word reading fixed its own join the same
+      // way); the unjoined cells keep their gaps as written
+      const consumed = taken === 0 ? 0 : cells[taken - 1].at + cells[taken - 1].gap.length + cells[taken - 1].word.length
+      const tail = (b < segs.length ? span.slice(spOf(b) - 1) : "") + after.slice(consumed)
       return head + mask(joined) + tail
     }
+    const settle = (out) => (mode === "carried" && !carried) || yields() ? match : out
     for (let t = 0; t + 1 < segs.length; t += 1) {
       if (!segs[t] || !keyish(segs[t])) continue
       let e = t
       while (e < segs.length && segs[e] && keyish(segs[e])) e += 1
       if (e - t < 2) {
+        // a single key-material cell joins the blank-carried trail cell into
+        // one key ("release/v1.2/wJalrXUt  \n  nFEMI/K7MDENG/…"): the run
+        // gate counts span segments, and the cut's other half rode outside
+        // the span — keyBody asks the two as one body when the window
+        // reaches the span's end
+        if (e - t === 1 && e === segs.length && trailOk) {
+          const body = keyBody(t, e)
+          if (body) return settle(cutAt(t, e, body))
+        }
         t = e - 1
         continue
       }
@@ -709,7 +804,7 @@ const maskPathCut = (s) => {
       // cut (a page of "1/" has none, and is skipped after one scan).
       if (lenOf(t, e) <= 256) {
         const body = keyBody(t, e)
-        if (body) return cutAt(t, e, body)
+        if (body) return settle(cutAt(t, e, body))
       }
       const strong = (g) => /[a-z][A-Z]|[A-Z][a-z]/.test(g) || g.includes("=") || g.includes("+")
       const evidence = []
@@ -742,7 +837,7 @@ const maskPathCut = (s) => {
           }
         }
       }
-      if (best) return cutAt(ba, bb, best)
+      if (best) return settle(cutAt(ba, bb, best))
       t = e - 1
       continue
     }
@@ -3230,7 +3325,18 @@ export const seamMerge = (s) => {
     MASK_PAIR.lastIndex = 0
     const masks = []
     let m
-    while ((m = MASK_PAIR.exec(s))) masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+    let guard = 0
+    // every position is a start: a mask's head may begin inside the tail of
+    // the one before it ("RIc4…VEeJ…qwZX"), and the pass that consumed each
+    // match whole never saw the overlapping reading — "VEeJ…qwZX" was never
+    // asked against the next mask, and the seam's kept ends folded eight
+    // characters in the clear (found by the round-6 review, measured
+    // 2026-12-08)
+    while ((m = MASK_PAIR.exec(s)) && guard < 8192) {
+      masks.push({ at: m.index, end: m.index + m[0].length, h: m[1], t: m[2] })
+      MASK_PAIR.lastIndex = m.index + 1
+      guard += 1
+    }
     let out = ""
     let pos = 0
     let i = 0
@@ -3238,7 +3344,7 @@ export const seamMerge = (s) => {
     while (i + 1 < masks.length) {
       const a = masks[i]
       const b = masks[i + 1]
-      if (b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
+      if (a.at >= pos && b.at >= a.end && b.at - a.end <= 8 && !seamKept(s.slice(a.end, b.at))) {
         out += s.slice(pos, a.at) + a.h + "…" + b.t
         pos = b.end
         changed = true
@@ -3258,7 +3364,16 @@ export function arg(v) {
   // the fold reading runs on the finished text: a stretch a reader already
   // masked carries "…", which ends the b64 run, so it reads only what the
   // other readers left whole
-  return maskB64Fold(seamMerge(restoreCredFields(maskPathCut(argInner(maskLongB64(maskDotCut(maskTagCuts(maskTagJoin(text)))), true)), names)))
+  // the cut reading's carried-cell half runs on the source text first: a word
+  // reader masks each half on its own once a blank cuts the value, and a half
+  // already masked is no piece to join — "KEY= wJalrXUt\n        nFEMI/…"
+  // left its lead cell raw behind the half an inner pass masked (found by the
+  // round-6 review, measured 2026-12-08; the scrub door has always read its
+  // source first). The ordinary path cut stays with the readings below: the
+  // inner pass takes only spans that consume a blank-carried cell, so the
+  // glue- and tag-stepping readers keep their own joins.
+  const inner = argInner(maskLongB64(maskDotCut(maskTagCuts(maskTagJoin(maskPathCut(text, "carried"))))), true)
+  return maskB64Fold(seamMerge(restoreCredFields(maskPathCut(inner), names)))
 }
 
 // A key the display cut with its own ellipsis inside a tag pair
@@ -5891,7 +6006,13 @@ export function scrub(out, ...secrets) {
   // (measured 2026-12-05, "AbCd…678+/IjKl9012==")
   const labeled = maskCredLabels(maskUrlCreds(maskTagJoin(String(out ?? "").replace(GLUE, ""))))
   const { text: protectedText, names: credNames } = protectCredFields(labeled)
-  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(maskPathCut(protectedText)))))))
+  // the early cut pass keeps the old yield guard: a span whose blank-carried
+  // word joins it into a key is the whole-run readers' below, and masking it
+  // here preempted them — the value's other piece printed beside the mask
+  // ("wJalrXUtnFEMI/P,/oVd7…BF==" — a regression the round-6 fuzz found,
+  // measured 2026-12-08). A span no blank word follows is still masked here,
+  // as it always was
+  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(maskPathCut(protectedText, "yield")))))))
   for (const secret of secrets) {
     if (secret) s = maskEchoes(s.split(secret).join(mask(secret)), secret)
   }

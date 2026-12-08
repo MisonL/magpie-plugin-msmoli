@@ -324,6 +324,42 @@ All notable changes to this project are documented here. The format follows
   current allowance unknown" from that minute (measured 2026-12-07 on
   magpie 0.1.5861). There is no window reset to name — credits arrive daily
   and expire 24 h after they land — so no `resetsAt` is sent any more.
+- The terminal's cut reading now runs on the source text first, before the
+  word readers can mask one half of a value a blank, a line break or a wide
+  blank cut: the half already masked was no piece to join, and the other half
+  printed beside it ("KEY= wJalrXUt", "…/bPx RfiCYEXAMPLEKEY" on the arg
+  door, measured 2026-12-08). The reading takes only spans that consume a
+  blank-carried cell; the ordinary path cut stays with the word readers.
+- The echo door's first cut pass keeps its old yield: a span whose
+  blank-carried word joins it into one key is left to the whole-run readers
+  below (masking it there printed the value's other piece beside the mask —
+  found by an old-vs-new differential fuzz, measured 2026-12-08). A span no
+  blank word follows is still masked there, and a span nothing else reads is
+  still masked by the per-line pass at the end.
+- A key cut more than once by blanks joins cell by cell
+  ("…/bP xRfi CYEXAMPLEKEY" — joining only the first cell printed the rest
+  whole once the mask stood between them), and the continuation fold reads a
+  cell on the next line ("…GbPx\nRfiCYEXAMPLEKEY", the terminal's own wrap).
+- A written year after the mask stays the sentence's: the cell join asked
+  its question of a four-digit word too easily, and "… 2026 arrived" lost
+  its year into the mask's tail.
+- An assignment frame ("TOKEN=") stays outside the mask: joining it printed
+  the field's name into the mask's head ("TOKE…K8lM").
+- The overlap scan in the seam fold reads every mask, overlapping ones
+  included: a pair of masks one or two characters apart could seam with the
+  second pair's mate and rebuild key material ("RIc4…VEeJ…qwZX" beside
+  another mask), on both the card and the terminal.
+- A covered continuation on the card extends the mask in front of it instead
+  of starting its own: the second pass re-read a 4+4 split value with the
+  first half already masked, and the tail printed whole behind a second mask.
+- The card's vendor-span search does not re-read a mask's own kept head as a
+  vendor token: on Windows a temp-folder path with the token already masked
+  printed a second mask over the folders.
+- A display path in front of a masked front does not strand the key's tail
+  ("/keys/wJal…GbPx" + "RfiCYEXAMPLEKEY" on the next line prints one mask).
+- A long line carrying a mask and a slash is read in linear time: the span
+  scan's backtracking was quadratic on a digitless key-alphabet run with one
+  "…" behind a "/", and a 100 KB line took 28 s.
 
 ## [0.3.0] - 2026-11-12
 
