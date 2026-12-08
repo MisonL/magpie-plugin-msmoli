@@ -29,6 +29,9 @@ All notable changes to this project are documented here. The format follows
   re-sliced the rest of the line each time, and 94 KB took 5.4 s of cpu. The
   tail test reads a bounded prefix now, and the answer is the same — its
   pattern is anchored at the `&`, not at a line end.
+- A child that closes its stdin early (EPIPE) no longer reads as "跑不动"
+  on the CLI: the exit status it still answered is the answer, and the
+  read-back after the run says whether the write landed.
 - README install, accounts, check-in, privacy, scope, and troubleshooting
   details now live in `docs/`.
 - The card's run walk keeps its per-piece verdicts as pieces are read

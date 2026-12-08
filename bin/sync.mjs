@@ -5975,7 +5975,15 @@ async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_00
     // own message instead of the interruption it really was
     await yieldToSignal()
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim()
-    if (r.error) {
+    // a child that closes its stdin closes the write of the token with it,
+    // and the runtime reports the broken pipe as an error although the child
+    // ran to its own end — the status below is the real answer, and the
+    // read-back after the run is what says whether the write landed. Only a
+    // pipe with no exit behind it is "the binary would not run" (found by
+    // the round-3 review, measured 2026-12-08; the same race reddened one CI
+    // launcher fixture on a clock run)
+    const pipeBroken = r.error && r.error.code === "EPIPE" && typeof r.status === "number"
+    if (r.error && !pipeBroken) {
       const code = r.error.code ?? ""
       // A .cmd/.bat/.ps1 is a shell wrapper, not something spawnSync can hand
       // a stdin to (Windows answers EINVAL). Saying "use --magpie" to someone

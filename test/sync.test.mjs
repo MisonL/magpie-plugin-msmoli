@@ -611,6 +611,39 @@ test("a --magpie path with no file there says the path is wrong, not to use the 
   }
 })
 
+test("a child that closes its stdin early is not a binary that would not run", async () => {
+  // A launcher that closes stdin before the token write fails that write as
+  // EPIPE, and spawnSync reports it as an error although the child ran to
+  // its own exit code. The run used to say "跑不动 … EPIPE" and skip the
+  // read-back that names what really happened (found by the round-3 review,
+  // measured 2026-12-08; the same race reddened one launcher fixture on a
+  // clock (18) CI run around three green ones). The status is the answer.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-epipe-"))
+  try {
+    mkdirSync(join(dir, "data"), { recursive: true })
+    writeFileSync(join(dir, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "data", "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const out = []
+    const e = new Error("spawnSync " + join(dir, "magpie") + " EPIPE")
+    e.code = "EPIPE"
+    const code = await main({
+      argv: ["--dir", join(dir, "data"), "--to-plugin", "--force", "--magpie", join(dir, "magpie")],
+      env: {},
+      home: dir,
+      log: (s) => out.push(s),
+      spawn: () => ({ status: 0, signal: null, stdout: "", stderr: "", error: e }),
+    })
+    const text = out.join("\n")
+    assert.ok(!text.includes("\u8dd1\u4e0d\u52a8"), text)
+    assert.equal(code, 1, text)
+    // the read-back is what answers: the fake child wrote nothing, and the
+    // file still holds the old token
+    assert.match(text, /\u56de\u8bfb\u6ca1\u627e\u5230\u76ee\u6807\u4ee4\u724c/, text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("--help exits 0 and every other exit is a number", () => {
   assert.equal(run(["--help"]).status, 0)
   const bad = run(["--nope"])
