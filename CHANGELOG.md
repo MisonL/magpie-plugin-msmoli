@@ -360,6 +360,20 @@ All notable changes to this project are documented here. The format follows
 - A long line carrying a mask and a slash is read in linear time: the span
   scan's backtracking was quadratic on a digitless key-alphabet run with one
   "…" behind a "/", and a 100 KB line took 28 s.
+- The terminal's cut reading bounds the two chunks a start inside one
+  unbroken run has to give back (the lead word and the span's first
+  segment): a 50 KB digit-carrying line took 10 s of cpu and is linear now
+  (0.25 s at 50 KB, 0.12 s at 100 KB). A masked window is under 256
+  characters, so a first segment past the bound never reached a mask anyway.
+- The card's path scan bounds its first segment the same way (a 50 KB word
+  took 2.4 s of cpu; about 0.1 s now), and its word-tail scan walks from the
+  end instead of matching an unanchored `/[A-Za-z0-9]+$/`, which re-read a
+  long word from every position (1.3-2.3 s of cpu on a 32 KB word inside the
+  32 KiB guard; about 55 ms now).
+- A never-reachable branch in the terminal's cut reading (it read
+  "…"-carrying spans in pieces, but the span pattern's alphabet has no "…")
+  is removed; a panic probe over the suite and 4000 fuzz cases never entered
+  it.
 
 ## [0.3.0] - 2026-11-12
 

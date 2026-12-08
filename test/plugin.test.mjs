@@ -9717,6 +9717,36 @@ test("a long run of punctuation behind a key front is read in linear time", { ti
   assert.ok(!testables.maskAll("ms-aaaaaaaaaaaaaaaaaaaaaaa", true).includes("…"), "a body with no digit was masked")
 })
 
+test("a word with a key cut in it is read in linear time", { timeout: 30_000 }, () => {
+  // two walks inside the 32 KiB guard re-read a long word from every
+  // position: the span scan's first segment (now bounded like the CLI's) and
+  // tailOf's unanchored /[A-Za-z0-9]+$/, which on a word ending in
+  // punctuation scanned to the punctuation and back at every start. Measured
+  // before the fix on a 32 KB "a1…a1!/x…y" word: 1.3-2.3 s of cpu; after,
+  // ~55 ms (measured 2026-12-08). 1000, not 500: a slow engine runs the
+  // fixed walk a few times longer, and the pre-fix shape was 20x over.
+  const page = "a1".repeat(16000) + "!" + "/x…y"
+  const started = process.cpuUsage()
+  testables.maskAll(page)
+  const spent = process.cpuUsage(started)
+  const ms = (spent.user + spent.system) / 1000
+  assert.ok(ms < 1000, `a 32 KB word with a cut in it took ${Math.round(ms)} ms of CPU`)
+  // above the 32 KiB guards the space walk is skipped and the span scan is
+  // what is left of the same word: 50 KB took 2.4 s before its first
+  // segment was bounded (measured 2026-12-08), so this arm is the bound's
+  // own
+  const big = "a1".repeat(25000) + "!" + "/x…y"
+  const bigStarted = process.cpuUsage()
+  testables.maskAll(big)
+  const bigSpent = process.cpuUsage(bigStarted)
+  const bigMs = (bigSpent.user + bigSpent.system) / 1000
+  assert.ok(bigMs < 1000, `a 50 KB word with a cut in it took ${Math.round(bigMs)} ms of CPU`)
+  // the readings behind both still answer: a framed tail is still read, and
+  // the sentence around a cut word stays as written
+  assert.equal(testables.maskAll("key=AKIAIOSFODNN7EXAMPLE", true), "key=AKIA…MPLE")
+  assert.equal(testables.maskAll("see /usr/local/bin/python3 for details", true), "see /usr/local/bin/python3 for details")
+})
+
 test("a page of capitals is read in linear time, not cubic", { timeout: 60_000 }, () => {
   // maskCaps joined a run of capitals-and-digits by re-testing the whole grown
   // body with ^[A-Z0-9]+$ at every step and rebuilding it with +=: a page of

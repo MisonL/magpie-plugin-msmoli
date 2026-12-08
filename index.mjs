@@ -1566,7 +1566,20 @@ const wordLike = (w) => /^[A-Za-z]+$/.test(w) && /[a-z]/.test(w) && /[aeiouy]/i.
 const wordShaped = (w) => wordLike(w) && !/[^aeiouy]{4,}/i.test(w)
 // the letters and digits a word ends with: a key can follow a frame
 // ("NickName=[AKIAIOSFODNN")
-const tailOf = (w) => w.match(/[A-Za-z0-9]+$/)?.[0] ?? ""
+// (scanned from the end, not matched: `/[A-Za-z0-9]+$/` is unanchored, and on
+// a long word ending in punctuation it re-read the run from every position —
+// a 32 KB word took 1.3 s of cpu inside the 32 KiB guard; the walk calls
+// this once per distinct spelling, so the scan is the whole cost, measured
+// 2026-12-08)
+const tailOf = (w) => {
+  let i = w.length
+  while (i > 0) {
+    const c = w.charCodeAt(i - 1)
+    if ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) i -= 1
+    else break
+  }
+  return w.slice(i)
+}
 // the same for a key-shaped head: "ms-" begins the key and a key may begin
 // with its front
 // the word's own key material: from a vendor front anywhere in it ("(ghp_1234",
@@ -4532,7 +4545,11 @@ const pathKey = (s, letters = true) => {
   // own: their digits are frame punctuation, and a span read from them began
   // the mask one character off
   const ENT = /&(?:[A-Za-z]{2,10}|#\d{1,7}|#x[0-9a-fA-F]{1,6});|%2[27]/i
-  return s.replace(/[^\s]+/g, (w) => (ENT.test(w) ? w : w.replace(/[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/g, (span, offset, whole) => {
+  // the first segment is bounded so a start inside one unbroken run reads at
+  // most the bound before giving up: with `+` the engine re-read the run to
+  // its end at every position, and a 50 KB digit-carrying word took 2.4 s
+  // (the CLI's span scan carries the same bound, measured 2026-12-08)
+  return s.replace(/[^\s]+/g, (w) => (ENT.test(w) ? w : w.replace(/[A-Za-z0-9+=_.-]{1,256}(?:[\\/][A-Za-z0-9+=_.-]+)+/g, (span, offset, whole) => {
     if (span.includes("…")) return span
     // a word carrying a frame is the frame readings' own, not a path — the
     // "=" of a base64 tail's padding is the key's own, not a frame's

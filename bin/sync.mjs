@@ -472,7 +472,13 @@ const maskDotCut = (s) => {
 // line's gap — the wrap's indent, and the line's own mark before the break
 // ("wJal ,\n rXUt…") — the card's lineGapRe shape.
 const CUT_GAP = "(?:[ \\t]{0,8}[,.;:!?]{0,3}[ \\t]{0,8}\\r?\\n[ \\t]{0,8}|[ \\t]+)"
-const PATH_CUT_SPAN = new RegExp(`(?:[A-Za-z0-9+=_.-]+${CUT_GAP})?[A-Za-z0-9+=_.-]+(?:[\\\\/][A-Za-z0-9+=_.-]+)+(?:${CUT_GAP}[A-Za-z0-9][A-Za-z0-9+/=_.-]*)*`, "g")
+// the two chunks a start inside one unbroken run has to give back (the lead
+// word and the span's first segment) are bounded: with `+` the engine re-read
+// the run to its end at every start position, and a 50 KB digit-carrying
+// line took 10 s. A masked window is under 256 characters, so a first
+// segment past the bound never reached a mask anyway; within it the readings
+// are unchanged (found in the round-6 residual audit, measured 2026-12-08)
+const PATH_CUT_SPAN = new RegExp(`(?:[A-Za-z0-9+=_.-]{1,256}${CUT_GAP})?[A-Za-z0-9+=_.-]{1,256}(?:[\\\\/][A-Za-z0-9+=_.-]+)+(?:${CUT_GAP}[A-Za-z0-9][A-Za-z0-9+/=_.-]*)*`, "g")
 // A path whose front an earlier reader already cut into a mask of ours
 // ("/keys/wJalrXUtnFEMI/K7MDENG/bPx" read as "wJal…GbPx"): the span regex
 // stops at the mask's "…", so the blank-carried tail cell after the mask
@@ -541,7 +547,6 @@ const maskPathCut = (s, mode = "full") => {
         restA = restA.slice(cm[0].length)
       }
     }
-    const trailText = after
     const flat = span.replace(/[\\/]/g, "")
     const proseOf = (w) => /^[A-Z]?[a-z]+$/.test(w)
     const leadWord = leadText.trim()
@@ -568,25 +573,11 @@ const maskPathCut = (s, mode = "full") => {
       return nx ? nx[1] : ""
     })()
     const yields = () => mode === "yield" && !carried && nextWord !== "" && isKey(flat + nextWord)
-    // a span carrying masks of ours is read in pieces: the mask stands as
-    // written and the text between two masks is read on its own — joining
-    // across a mask would rebuild key material out of it, and refusing the
-    // whole span printed a key beside two masked stretches of the same page
-    // whole ("a/1/…1/a/AbCd1234+/EfGh56…"). A "…" that is no mask of ours
-    // ("xxxx…xxxx" key ends) keeps the old reading: the span stands as written.
-    if (span.includes("…")) {
-      const MASK_RUN = /[A-Za-z0-9_+\/=.-]{4}…[A-Za-z0-9_+\/=.-]{1,4}/
-      if (!MASK_RUN.test(span)) return match
-      const parts = span.split(new RegExp("(" + MASK_RUN.source + ")", "g"))
-      let changed = false
-      const out = parts.map((p) => {
-        if (p.includes("…") && MASK_RUN.test(p)) return p
-        const q = maskPathCut(p, mode)
-        if (q !== p) changed = true
-        return q
-      }).join("")
-      return changed ? leadText + out + trailText : match
-    }
+    // a span cannot carry a mask of ours even when this runs on a folded
+    // string: PATH_CUT_SPAN's alphabet has no "…", so a mask ends the match
+    // before the callback runs (a branch that read "…"-carrying spans in
+    // pieces stood here and was never reachable; a panic probe over the suite
+    // and 4000 fuzz cases never entered it, measured 2026-12-08)
     const segs = span.split(/[\\/]/)
     // a word carrying a frame is the frame readings' own, and a "name=value"'s
     // "=" is one — but a base64 tail's "=" padding is the key's wherever the

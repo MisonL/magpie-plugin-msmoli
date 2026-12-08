@@ -7849,6 +7849,22 @@ test("a long line carrying a mask and a slash is read in linear time", () => {
   assert.ok(took < 5000, `a 100 KB masked line took ${took} ms`)
 })
 
+test("a long line carrying a digit, a mask and a slash is read in linear time", () => {
+  // the digitless early exit does not cover a line with a digit in it, and a
+  // start position the engine tries inside one unbroken run re-read that run
+  // to its end when the separator it needs was not there: 50 KB took 10 s
+  // (found in the round-6 residual audit, measured 2026-12-08). A failed
+  // start now reads at most a fixed chunk; every masked window is under 256
+  // characters, so a first segment past the chunk never reached a mask
+  // anyway.
+  const v = "a1".repeat(25000) + "!" + "/x…y"
+  const started = Date.now()
+  const out = arg(v)
+  const took = Date.now() - started
+  assert.equal(typeof out, "string")
+  assert.ok(took < 5000, `a 50 KB digit-carrying masked line took ${took} ms`)
+})
+
 test("a token cut by a space is still masked whole on a 32 KiB line", () => {
   // joinFramed stopped at 8 KiB, so on a long line (a wrapped child's output, a
   // pretty-printed error) neither half of a cut key cleared a floor on its own
