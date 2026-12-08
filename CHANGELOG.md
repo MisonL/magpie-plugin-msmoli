@@ -374,6 +374,10 @@ All notable changes to this project are documented here. The format follows
   "…"-carrying spans in pieces, but the span pattern's alphabet has no "…")
   is removed; a panic probe over the suite and 4000 fuzz cases never entered
   it.
+- The card path span's twin guard (same alphabet argument) is removed too: a
+  throw probe ran the whole plugin suite (674/674) and 6000 fuzzed cards
+  without a hit, and 20000 differential cases over the three doors are
+  byte-identical to 8dba004.
 
 ## [0.3.0] - 2026-11-12
 
