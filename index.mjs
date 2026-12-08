@@ -4550,7 +4550,8 @@ const pathKey = (s, letters = true) => {
   // its end at every position, and a 50 KB digit-carrying word took 2.4 s
   // (the CLI's span scan carries the same bound, measured 2026-12-08)
   return s.replace(/[^\s]+/g, (w) => (ENT.test(w) ? w : w.replace(/[A-Za-z0-9+=_.-]{1,256}(?:[\\/][A-Za-z0-9+=_.-]+)+/g, (span, offset, whole) => {
-    if (span.includes("…")) return span
+    // (the span's alphabet carries no "…": every character of the match comes
+    // from the pattern's own classes, so a masked span never arrives here)
     // a word carrying a frame is the frame readings' own, not a path — the
     // "=" of a base64 tail's padding is the key's own, not a frame's
     const bare = span.replace(/=+$/, "")
