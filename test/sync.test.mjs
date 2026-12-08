@@ -9628,7 +9628,7 @@ test("a piece of a known secret eight characters long is masked, not echoed", ()
   }
 })
 
-test("a SIGTERM during the magpie commands stops with the recovery note", { timeout: 20_000 }, async (t) => {
+test("a SIGTERM during the magpie commands stops with the recovery note", { timeout: 40_000 }, async (t) => {
   // the fake magpie is a /bin/sh script, and Windows kills the child
   // outright on SIGTERM (no handler runs, exit code is not 143): the
   // signal-and-recovery path this test pins is POSIX-only
@@ -9668,7 +9668,14 @@ test("a SIGTERM during the magpie commands stops with the recovery note", { time
     // (a guard refusing before the fake magpie runs) would otherwise miss it
     const done = new Promise((r) => child.once("exit", (code, sig) => r({ code, sig })))
     child.kill("SIGTERM")
-    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 6000))])
+    // the ceiling covers both spawnSync calls (2 x sleep 3) plus a loaded
+    // runner's slack: at two sleeps exactly, a slow macOS runner exited at
+    // 6092 ms and the 6000-ms ceiling read it as "never exited" (measured on
+    // the c1bcc01 run, 2026-12-09). The bug this test pins does not rely on
+    // this arm — the old code exited (code 1) after both sleeps, which the
+    // code and stderr assertions below catch — so a working child that
+    // merely runs slow must not fail here
+    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 12000))])
     if (race === "PENDING") {
       child.kill("SIGKILL")
       assert.fail("the CLI ignored SIGTERM and never exited (the handler never ran between spawnSync calls)")
