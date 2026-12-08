@@ -470,7 +470,16 @@ const maskDotCut = (s) => {
 const PATH_CUT_SPAN = /[A-Za-z0-9+=_.-]+(?:[\\/][A-Za-z0-9+=_.-]+)+/g
 const maskPathCut = (s) => {
   if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s) || !/\d/.test(s)) return s
-  return s.replace(PATH_CUT_SPAN, (span) => {
+  return s.replace(PATH_CUT_SPAN, (span, offset, whole) => {
+    // a span whose tail a blank-carried word continues into one key is the
+    // space readers' ("…/K7MDENG/bPx RfiCYEXAMPLEKEY" is an AWS secret cut
+    // by a blank, not a display's path): masking the span here preempted the
+    // framed join (a mask of ours is opaque to it) and the secret's second
+    // half printed whole — found by the round-3 review, measured 2026-12-08
+    if (!span.includes("…")) {
+      const next = /^[ \t]+([A-Za-z0-9][A-Za-z0-9+/=_.-]*)/.exec(whole.slice(offset + span.length))
+      if (next && isKey(span.replace(/[\\/]/g, "") + next[1])) return span
+    }
     // a span carrying masks of ours is read in pieces: the mask stands as
     // written and the text between two masks is read on its own — joining
     // across a mask would rebuild key material out of it, and refusing the
@@ -539,32 +548,58 @@ const maskPathCut = (s) => {
       if (segs.slice(a, b - 1).some((g) => /^[A-Za-z0-9]$/.test(g))) return ""
       const body = segs.slice(a, b).join("")
       if (!/\d/.test(body) || !/[A-Za-z]/.test(body)) return ""
+      // a PEM marker makes the window a key's span whatever the shape says:
+      // a display wrote a private key block as path segments
+      // ("…/-----begin/ZK9g9bSjYY"), the full window failed the key question
+      // on the dashes, and a sub-window masked the front while the rest
+      // printed whole (twenty folded characters at the seam — pre-existing,
+      // found by the round-3 review, measured 2026-12-08)
+      if (segs.slice(a, b).some((g) => /^-----(?:begin|end)\b/i.test(g))) return body
       // a run of capitalised words is a filesystem's folders, not a key cut —
       // and neither is a mkdtemp name ("msmoli-two-line-iEEXlu": lower-case
       // words joined by hyphens with a short tail) or a profile folder chain
       // ("C:\Users\mison\AppData\Local\Temp\…": title-case words, one plain
       // lower-case name, a drive letter). A window made of those is a path
       // however its case flips line up across the seams, so the window must
-      // carry at least two segments that are material a folder name does not
-      // write. The gate has to hold with the joined flip count below: without
-      // the lower-case and drive spellings, "mison" and "C:" were the two
-      // material segments and a real profile folder was masked on every line
-      // naming it (measured 2026-12-07; the CI runner's "RUNNER~1" only
-      // escaped through its one-character segment).
+      // carry a segment that is material a folder name does not write (one
+      // is enough: a key cut into word-shaped pieces kept one such segment,
+      // and asking for two printed the key whole — the round-2 review's
+      // "/keys/AbCd1234/…/xYz3456", measured on 2026-12-07; a vendor front
+      // riding behind the first segment is the exception below). The gate
+      // has to hold with the joined flip count below: without the
+      // lower-case spelling, "mison" was a material segment and a real
+      // profile folder was masked on every line naming it (measured
+      // 2026-12-07; the CI runner's "RUNNER~1" only escaped through its
+      // one-character segment).
       // (the gate's material is any segment a folder is not; a segment
       // carrying base64 padding or a "+" is never folder-shaped, so no
       // separate pad arm is needed)
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
+      const folderseg = (g) =>
+        wordseg.test(g) ||
+        /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) ||
+        /^[a-z]+$/.test(g) ||
+        // a Windows app's package family name is a folder of the profile
+        // ("Microsoft.WindowsTerminal_8wekyb3d8bbwe"): a publisher name, a
+        // dot, and the thirteen-character publisher hash nothing else writes
+        // — the window's only material used to be it, and every line naming
+        // the settings file printed masked (found by the round-3 review,
+        // measured 2026-12-08)
+        /^[A-Za-z][A-Za-z0-9.]*_[a-z0-9]{13}$/.test(g)
       const material = segs.slice(a, b)
       if (!material.some((g) => !folderseg(g))) return ""
-      // a vendor front is never a display cut's seam: it starts the key, so a
-      // window carrying one anywhere behind its first segment is a path with
-      // a whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
+      // a vendor front starts its key, never a display cut's seam: a window
+      // carrying one anywhere behind its first segment is a path with a
+      // whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
       // read as one cut body from AppData on (the token was the window's only
       // material, and the mkdtemp suffix's own flips carried the count). The
-      // vendor reading masks the token with the folders around it as written,
-      // so the window is not this reading's to take.
-      if (segs.slice(a + 1, b).some((g) => VENDOR.test(g))) return ""
+      // window is yielded only to a front the vendor span reading can see:
+      // asking for a front it cannot read (gsk_, aliyun, ssh-rsa,
+      // "-----begin" are in VENDOR but not in the span table) left the key
+      // printed whole by every reading — "…JwyH/gsk_b7xI/scdzLGQ7/UAIltVGA"
+      // came out as a mask with eighteen contiguous characters behind it
+      // (found by the round-3 review, measured 2026-12-08). A front the span
+      // cannot read stays in the window and is masked with it.
+      if (segs.slice(a + 1, b).some((g) => VSPAN_FRONT.test(g))) return ""
       // base64 keeps its own "+" and pads instead of the case flips a
       // generated key shows
       const b64 = body.includes("+") && body.includes("=")
@@ -1733,7 +1768,7 @@ const maskStructured = (s) => {
       // twelve-character rule, and the mask's last four then showed the
       // word's ("…ized"), found by the round-2 review. Trailing punctuation
       // and an indent are the line's own ("<key>,", "  <tail>").
-      const cont = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+      const cont = /^(?:[ \t]{0,8}[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
       if (cont && /[0-9]/.test(word) && /[0-9A-Z]/.test(cont[1]) && isKey(word + cont[1], false)) return word
       // the bodies sit at the even indexes and the written separators between
       // them at the odd ones, so a value the reading does not take rebuilds
@@ -2353,7 +2388,7 @@ const maskCut = (s) => {
     // 16ac80c too)
     const runGap = (k) =>
       /^[ \t\u00a0\u3000\r\n]+$/.test(gap(k)) ||
-      (/^[,.;:!?"'\u2019\u201d)\]}]{0,3}[ \t\u00a0\u3000]{0,8}\r?\n[ \t\u00a0\u3000]{0,8}$/.test(gap(k)) && words[k][0].length >= 4)
+      (/^(?:[ \t\u00a0\u3000]{0,8}[,.;:!?"'\u2019\u201d)\]}]{0,3})?[ \t\u00a0\u3000]{0,8}\r?\n[ \t\u00a0\u3000]{0,8}$/.test(gap(k)) && words[k][0].length >= 4)
     for (let k = i + 1; !pairOfKeys && k < words.length && k - i <= 48 && (body.length < 128 || VENDOR.test(t0)) && (runGap(k) || middotGap(k, wq0, i)); k += 1) {
       const x = words[k][0]
       // a query string glued to a piece is the page's: the piece is asked as
@@ -3094,8 +3129,30 @@ const seamMerge = (s) => {
   let prev = ""
   while (s !== prev) {
     prev = s
-    s = s.replace(SEAM_MASK, (m, h1, _t1, bridge, _h2, t2) =>
-      /…/.test(bridge) || !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge) || bridge.replace(/[^A-Za-z0-9]/g, "").length > 4 ? m : h1 + "…" + t2)
+    // two masks with a short bridge are one value cut twice: the bridge was
+    // separator-adjacent key material ("xxx…yyy/zzz…www"), or it was no key
+    // material at all — marks and a line break ("eyJ…hLW ,\njoxN…"): the two
+    // masks' kept ends then fold to eight contiguous characters with only
+    // whitespace between them, whatever reader wrote the two masks (found by
+    // the round-3 review, measured 2026-12-08). Merging hides the bridge
+    // with them, which is the safe direction for both spellings, and a mark
+    // is a cut's evidence of one value.
+    // A bridge of nothing but blanks is no cut's separator: two keys printed
+    // side by side ("ms-aaaa…5555 ms-zzzz…5555") are two values, and merging
+    // them printed one mask over both ends (found by the round-3 review,
+    // measured 2026-12-08). Only a line break in the blanks still merges —
+    // that is a wrapped value's own spelling.
+    s = s.replace(SEAM_MASK, (m, h1, _t1, bridge, _h2, t2) => {
+      const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
+      return (
+        /…/.test(bridge) ||
+        (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
+        alnum > 4 ||
+        (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
+      )
+        ? m
+        : h1 + "…" + t2
+    })
   }
   return s
 }
@@ -4712,7 +4769,11 @@ function joinFramed(s) {
         // the break ("eyJ\u2026hLW,\nNyZW\u2026", "eyJ\u2026hLW  \n  NyZW\u2026" in a log or a
         // pretty-printed value): refusing the gap left eight characters of
         // the signature in plain sight (measured 2026-12-07)
-        /^[,.;:!?"'\u2019\u201d)\]}]{0,3}[ \t\r\n\u00a0\u3000/]{1,8}$/.test(gap) ||
+        // ...and the blanks come before the mark as readily ("eyJ\u2026hLW ,\n\u2026":
+        // the walk read the two lines as two masks with only a blank between
+        // their kept ends, and the fold made "\u2026hLW dGlj\u2026" eight contiguous
+        // characters \u2014 found by the round-3 review, measured 2026-12-08)
+        /^(?:[ \t\u00a0\u3000]{0,8}[,.;:!?"'\u2019\u201d)\]}]{0,3})?[ \t\r\n\u00a0\u3000/]{1,8}$/.test(gap) ||
         // ...and a head that already reads as a key's own body joins across
         // it too: a secret cut by a middot ("wJalrXUtnFEMI/K7MDEN · G/bPxRfi…")
         // has no front and no frame, and stopping here masked its first half
@@ -4768,7 +4829,14 @@ function joinFramed(s) {
       // line lost its first letters (measured 2026-12-07). A key's body
       // alternates case or runs in capitals; a word shaped like a written
       // word is the text's.
-      if (/^[A-Z][a-z]{2,}$/.test(stem)) break
+      // ...unless the fragment is no written word (a vowel and no run of
+      // consonants a syllable cannot carry) and the join still reads as one
+      // key: "Qrstuv" and "Failed" are the same written shape, and only the
+      // syllables tell them apart — "Qrstuv" continues the key (the seam
+      // folded ten contiguous characters without it, found by the round-3
+      // review, measured 2026-12-08), "Failed"/"Please" end it as prose
+      const stemWord = /[aeiouy]/i.test(stem) && !/[^aeiouy]{4,}/i.test(stem)
+      if (/^[A-Z][a-z]{2,}$/.test(stem) && !(!stemWord && isKey(joined + stem, false))) break
       // a word of prose ends the run: a value's body carries a digit or a
       // capital, a sentence's next word does not — unless the word is a piece
       // of a key cut into groups and the join so far already reads as one
@@ -4787,7 +4855,15 @@ function joinFramed(s) {
       // regex character class spells its alphabet the same letters
       // ("[A-Za-z0-9+/=_-]" ends on a bare "=_-" piece and is prose).
       const padPiece = /^(?:[=+][A-Za-z0-9][A-Za-z0-9+/=_.-]*|[A-Za-z0-9][A-Za-z0-9+/_.-]*=$)/.test(stem)
-      if (!/[0-9]/.test(stem) && !/[A-Z]/.test(stem) && stem.length < 12 && !padPiece && !(keyPiecey(stem) || nextPiecey(words[k + 1]?.text))) break
+      // ...and a lower-case fragment is the key's own on the same two terms
+      // ("qrstuv" past a wrapped body folded the same ten characters at the
+      // seam and carries no syllable; "the" and "value" are words; found by
+      // the round-3 review, measured 2026-12-08)
+      // (a fragment carries a syllable-less spelling only when it is long
+      // enough to be one: single letters and two-letter pieces of a regex
+      // class ("[A-Za-z0-9+/=_-]") joined on the same terms would be masked
+      // with it — found by the round-3 review, measured 2026-12-08)
+      if (!/[0-9]/.test(stem) && !/[A-Z]/.test(stem) && stem.length < 12 && !padPiece && !(keyPiecey(stem) || nextPiecey(words[k + 1]?.text)) && !(stem.length >= 4 && !stemWord && isKey(joined + stem, false))) break
       joined += stem
       if (joined.length >= 12 && /[0-9]/.test(joined) && isKey(joined, false)) {
         best = joined
@@ -4919,10 +4995,32 @@ const pathKeyWord = (w) => {
       // (the gate's material is any segment a folder is not; a segment
       // carrying base64 padding or a "+" is never folder-shaped, so no
       // separate pad arm is needed)
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
+      const folderseg = (g) =>
+        wordseg.test(g) ||
+        /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) ||
+        /^[a-z]+$/.test(g) ||
+        // a Windows app's package family name is a folder of the profile
+        // ("Microsoft.WindowsTerminal_8wekyb3d8bbwe"): a publisher name, a
+        // dot, and the thirteen-character publisher hash nothing else writes
+        // — the window's only material used to be it, and every line naming
+        // the settings file printed masked (found by the round-3 review,
+        // measured 2026-12-08)
+        /^[A-Za-z][A-Za-z0-9.]*_[a-z0-9]{13}$/.test(g)
       const wordseg = /^[A-Z][a-z]*(?:[A-Z][a-z]*)*[0-9]{0,4}$/
       const material = segs.slice(t, e)
       if (!material.some((g) => !folderseg(g))) { t = e - 1; continue }
+      // a vendor front starts its key, never a display cut's seam: a window
+      // carrying one anywhere behind its first segment is a path with a
+      // whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
+      // read as one cut body from AppData on, with the folders in the mask
+      // (the token was the window's only material and the suffix's own flips
+      // carried the count; found by the round-3 review on a plain "mison"
+      // profile, measured 2026-12-08 — the CI runner's "RUNNER~1" broke the
+      // span at "~" and hid it behind the cut reading's own guard). Only a
+      // front the vendor span reading can see is yielded to it — see the cut
+      // reading's guard for why (a gsk_/aliyun/ssh-rsa front would leave the
+      // key printed whole by every reading).
+      if (segs.slice(t + 1, e).some((g) => VSPAN_FRONT.test(g))) { t = e - 1; continue }
       best = t
       last = e
       break
@@ -5688,7 +5786,7 @@ export function scrub(out, ...secrets) {
   // (measured 2026-12-05, "AbCd…678+/IjKl9012==")
   const labeled = maskCredLabels(maskUrlCreds(maskTagJoin(String(out ?? "").replace(GLUE, ""))))
   const { text: protectedText, names: credNames } = protectCredFields(labeled)
-  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(protectedText))))))
+  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(maskPathCut(protectedText)))))))
   for (const secret of secrets) {
     if (secret) s = maskEchoes(s.split(secret).join(mask(secret)), secret)
   }

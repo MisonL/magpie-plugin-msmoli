@@ -1162,6 +1162,40 @@ function aliasOf(id, dir, label) {
 const maskToken = (token) =>
   typeof token === "string" && token.length >= 12 ? `${token.slice(0, 4)}…${token.slice(-4)}` : "…"
 
+// two masks with a short bridge are one value cut twice (the CLI's seamMerge,
+// word for word): the bridge was separator-adjacent key material
+// ("xxx…yyy/zzz…www"), or it was no key material at all — marks and a line
+// break ("eyJ…hLW ,\njoxN…"): the two masks' kept ends then fold to eight
+// contiguous characters with only whitespace between them, whatever reader
+// wrote the two masks (found by the round-3 review, measured 2026-12-08).
+// Merging hides the bridge with them, which is the safe direction for both
+// spellings, and a mark is a cut's evidence of one value.
+// A bridge of nothing but blanks is no cut's separator: two keys printed side
+// by side ("ms-aaaa…5555 ms-zzzz…5555") are two values, each masked by its own
+// ends, and merging them printed one mask over both (found by the round-3
+// review, measured 2026-12-08). Only a line break in the blanks still merges
+// — that is a wrapped value's own spelling.
+const SEAM_MASK = /([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})([\s\S]{0,8}?)([A-Za-z0-9_+\/=.-]{4})…([A-Za-z0-9_+\/=.-]{4})/g
+const seamMerge = (s) => {
+  if (typeof s !== "string" || !s.includes("…")) return s
+  let prev = ""
+  while (s !== prev) {
+    prev = s
+    s = s.replace(SEAM_MASK, (m, h1, _t1, bridge, _h2, t2) => {
+      const alnum = bridge.replace(/[^A-Za-z0-9]/g, "").length
+      return (
+        /…/.test(bridge) ||
+        (alnum > 0 && !/[.,:;][A-Za-z0-9]|[A-Za-z0-9][.,:;]/.test(bridge)) ||
+        alnum > 4 ||
+        (alnum === 0 && !/[\r\n]/.test(bridge) && (/\s/.test(bridge) || !/[^\s]/.test(bridge)))
+      )
+        ? m
+        : h1 + "…" + t2
+    })
+  }
+  return s
+}
+
 // A password between a scheme's user and its host is a secret the shape
 // readers do not reach: "postgres://app:pAssw0rd123@db" is one word to them,
 // and the value has no key's shape. Mask only the password, keeping the
@@ -1487,6 +1521,12 @@ const caption = (w) => /^[A-Z][a-z]{2,}/.test(w)
 // "qmjh", "ghp_", "NickName=[AKIA"), and a middot with a word on both sides
 // is the card's own separator
 const wordLike = (w) => /^[A-Za-z]+$/.test(w) && /[a-z]/.test(w) && /[aeiouy]/i.test(w)
+// a piece written like a word a person would write: wordLike and no run of
+// consonants a syllable cannot carry — "Failed" and "value" are words;
+// "Qrstuv"/"qrstuv" carry the same letters but open with a "qrst" no English
+// syllable carries, and they continue a wrapped or space-cut key (found by
+// the round-3 review, measured 2026-12-08)
+const wordShaped = (w) => wordLike(w) && !/[^aeiouy]{4,}/i.test(w)
 // the letters and digits a word ends with: a key can follow a frame
 // ("NickName=[AKIAIOSFODNN")
 const tailOf = (w) => w.match(/[A-Za-z0-9]+$/)?.[0] ?? ""
@@ -1622,11 +1662,41 @@ function maskSpaced(s, letters, frameValues = true) {
     // starts its tail behind an indent, and refusing either left eight
     // characters of the signature in plain sight (measured 2026-12-07). A
     // mark the tokenizer kept as a word of its own (",") stands between the
-    // halves and is read past.
-    const lineGapRe = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}$/
+    // halves and is read past. The blanks come before the mark as readily
+    // ("eyJ…hLW ,\n…": two masks with only a blank between their kept ends
+    // folded to eight — found by the round-3 review, measured 2026-12-08).
+    const lineGapRe = /^(?:[ \t]{0,8}[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}$/
+    // a capitalised piece is a sentence's word only when it is written like
+    // one: a vowel and no consonant run a syllable cannot carry. "Failed"
+    // and "Please" are prose; "Qrstuv" is the same written shape by its
+    // capital alone but no English word runs "Qrst", and it continues a
+    // wrapped key — breaking at every capitalised piece kept the fragment
+    // out of the mask and folded ten contiguous characters at the seam
+    // ("5678Qrstuv", found by the round-3 review, measured 2026-12-08).
+    // (the same syllable rule the constant-name reading above uses)
+    const proseWord = (w) => /^[A-Z][a-z]{2,}$/.test(w) && wordShaped(w)
     const markOnly = (k) => /^[,.;:!?"'’”)\]}>]+$/.test(words[k][0])
+    // the mark can stand as a word of its own with the blanks before it plain
+    // spaces ("eyJ…hLW ,\nNyZW…"): the line break is then the next word's gap,
+    // and the cluster has to take the pair the way it takes the glued comma —
+    // leaving the mark to the run walk started a mask at it, and the next
+    // line's cluster re-masked a line already masked, printing one mask's
+    // first four beside another's last four ("LWNypeHR" folded eight, found
+    // by the round-3 review, measured 2026-12-08)
+    const lineGapAt = (k) =>
+      lineGapRe.test(gap(k)) ||
+      (markOnly(k) && /^[ \t]{1,8}$/.test(gap(k)) && k + 1 < words.length && lineGapRe.test(gap(k + 1)))
     const prev = i > 1 && markOnly(i - 1) ? i - 2 : i - 1
-    if (i > 0 && lineGapRe.test(gap(i)) && end(i) - at(prev) >= 20) {
+    // the material a cluster needs counted to the first line it would read:
+    // with the mark standing as a word, the mark is no material, and a short
+    // head ("AbCd1234Ef ,\neyJ…") kept the cluster from its own first line —
+    // the head printed whole and ten folded characters stood at its edge
+    // (found by the round-3 review, measured 2026-12-08)
+    const spanEnd = markOnly(i) && i + 1 < words.length ? end(i + 1) : end(i)
+    // a cluster never re-reads a line an earlier mask already covers: its
+    // slice would be empty and the mask would print the covered line's own
+    // first four characters (see lineGapAt)
+    if (i > 0 && at(prev) >= from && lineGapAt(i) && spanEnd - at(prev) >= 20) {
       // the line's punctuation at the joint is not key material: the cluster
       // is read from the words' own key characters ("eyJ…hLW," ends a line
       // and the comma used to fail the shape question)
@@ -1643,13 +1713,20 @@ function maskSpaced(s, letters, frameValues = true) {
       // reading as a key at every step, and prose does not: "value" after a
       // whole JWT stays the sentence's).
       for (let k = i; k < words.length; k += 1) {
+        // a mark between the lines holds no key material and the join does
+        // not take it: the word behind it carries the line gap asked below.
+        // (a mark inside a line skips here too, and the word behind it is
+        // stopped by the same gap check it always was)
+        if (markOnly(k)) continue
         if (k > i && !lineGapRe.test(gap(k))) break
         const word = words[k][0]
-        // a capitalised word after the line break is the sentence's, not the
+        // a written word after the line break is the sentence's, not the
         // key's continuation ("Failed" after a long key-shaped word was
         // joined into the mask's own last four; the same word ends the run
-        // walk below and the framed join on the other door)
-        if (/^[A-Z][a-z]{2,}$/.test(word)) break
+        // walk below and the framed join on the other door). A capitalised
+        // piece that is no written word ("Qrstuv") falls through to the key
+        // question below, which decides by the join — see proseWord
+        if (proseWord(word)) break
         const piece = word.replace(/^[^A-Za-z0-9+/=_.-]+/g, "").replace(/[^A-Za-z0-9+/=_.-]+$/, "")
         if (!piece || piece.includes(MASKED)) break
         const next = joint + piece
@@ -1982,7 +2059,13 @@ function maskSpaced(s, letters, frameValues = true) {
       // (a run that began at a key's front reads on before it has read a key:
       // "ms-foreign-0123 4567" cut into groups hides a word inside the body,
       // and the front plus a key-shaped piece after it is the evidence)
-      const prose = !mid && /^[a-z]{4,}$/.test(x) && (x.length > 4 || !frontHead || !moreKey) && !(readOn && (headFront || (j > i && MAYKEY(body))))
+      // (a lower-case piece is a word only when it is spelled like one: no
+      // English word runs four consonants together, and "qrstuv" after a key
+      // is the key's tail with a consonant cluster in it — the prose break
+      // here kept it out of the mask and folded ten characters at the seam
+      // ("…5678 qrstuv", found by the round-3 review, measured 2026-12-08;
+      // the same syllable rule proseWord and the framed join use))
+      const prose = !mid && /^[a-z]{4,}$/.test(x) && (x.length > 4 || !frontHead || !moreKey) && !(readOn && (headFront || (j > i && MAYKEY(body)))) && !(!wordShaped(x) && isKeyWord(body + x, letters))
       const fronty = front(keyFrontOfW(x)) || STEM.test(x)
       // a word of the run's own text ends it once a cut has been read ("see
       // AKIA… here", "ms-foreign-… for provider"), and before that if the run
@@ -2019,7 +2102,10 @@ function maskSpaced(s, letters, frameValues = true) {
       // front-led head, a piece carrying its own front, and a key-shaped
       // word behind it ("Authorization: Bearer xoxb-…" — "Bearer" is the
       // frame's word, and the key behind it is the run's).
-      if (!mid && x.length >= 3 && /^[A-Z][a-z]{2,}$/.test(x) && !(headFront || fronty || moreKey)) break
+      // (a capitalised piece that is no written word — "Qrstuv" — is not
+      // prose by shape; it falls through to the run's own key questions,
+      // which decide by the join, as the cluster above does; see proseWord)
+      if (!mid && x.length >= 3 && proseWord(x) && !(headFront || fronty || moreKey)) break
       // a word of four or more lower-case letters inside the run is prose
       // ("sk-User joined the team"), not a piece of a key. A run of exactly
       // four is a piece as readily as a word ("ms-v qmjh 75qa …" is a key cut
@@ -2046,9 +2132,18 @@ function maskSpaced(s, letters, frameValues = true) {
         /^[A-Za-z]{7,}$/.test(x) &&
         /[a-z]{3,}/.test(x) &&
         !/^[A-Z]+$/.test(x) &&
-        !(letters && MAYKEY(body) && isKeyWord(body, letters) && (headFront || pieces.some((w) => front(w) || vendorW(keyFrontOfW(w)))))
-      )
+        !(letters && MAYKEY(body) && isKeyWord(body, letters) && (headFront || pieces.some((w) => front(w) || vendorW(keyFrontOfW(w))) ||
+          // a JWT's last line is base64 of the payload's own words and can be
+          // pure letters ("…LWNyZWRlbnRpYWw" is base64 of "-credential"): it
+          // read as a word piece and stopped the wrapped run one line short.
+          // The three dot-separated segments are a token's spelling; prose
+          // has none. The line's own marks are not the token's ("…XVC,\nJ9…"
+          // glued a comma to every line), so the shape is asked of the body
+          // with its marks taken off
+          /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(body.replace(/[^A-Za-z0-9_.-]/g, "")))
+      )) {
         wordPieces = true
+      }
       // (a word of three or more capitals and digits alone is the key's own
       // piece: "AKIAIOSFODNN" — a page of "A A A …" has none, and a key
       // written without spaces keeps them)
@@ -3851,7 +3946,7 @@ const maskAll = (s, letters) => {
   // each half on its own, and a half already masked is no piece to join —
   // "AbCd1234+/Ef\nGh56…aaaa" was maskKeys' doing before the join could see
   // the whole body)
-  const out = maskB64Run(maskUrlCreds(maskAllRaw(maskCutJoin(maskTagJoin(text, letters), letters), letters)), letters)
+  const out = seamMerge(maskB64Run(maskUrlCreds(maskAllRaw(maskCutJoin(maskTagJoin(text, letters), letters), letters)), letters))
   return restoreCredFields(out, names)
 }
 
@@ -4428,9 +4523,29 @@ const pathKey = (s, letters = true) => {
       // (the gate's material is any segment a folder is not; a segment
       // carrying base64 padding or a "+" is never folder-shaped, so no
       // separate pad arm is needed)
-      const folderseg = (g) => wordseg.test(g) || /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) || /^[a-z]+$/.test(g)
+      const folderseg = (g) =>
+        wordseg.test(g) ||
+        /^[a-z]+(?:-[a-z]+)+[-0-9A-Za-z]*$/.test(g) ||
+        /^[a-z]+$/.test(g) ||
+        // a Windows app's package family name is a folder of the profile
+        // ("Microsoft.WindowsTerminal_8wekyb3d8bbwe"): a publisher name, a
+        // dot, and the thirteen-character publisher hash nothing else writes
+        // — the window's only material used to be it, and every line naming
+        // the settings file printed masked (found by the round-3 review,
+        // measured 2026-12-08)
+        /^[A-Za-z][A-Za-z0-9.]*_[a-z0-9]{13}$/.test(g)
       const material = segs.slice(t, e)
       if (!material.some((g) => !folderseg(g))) { t = e - 1; continue }
+      // a vendor front starts its key, never a display cut's seam: a window
+      // carrying one anywhere behind its first segment is a path with a
+      // whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
+      // read as one cut body from AppData on, with the folders in the mask
+      // (the token was the window's only material and the suffix's own flips
+      // carried the count; found by the round-3 review on a plain "mison"
+      // profile, measured 2026-12-08). The front table is the vendor
+      // reading's own (VFRONT): the token is masked with its front kept, and
+      // the folders around it stay as written.
+      if (segs.slice(t + 1, e).some((g) => VFRONT.test(g))) { t = e - 1; continue }
       // a base64 body cut by slashes keeps its own pads instead of the case
       // flips a generated key shows ("AbCd1234/+/EfGh56/…"); the pad can be
       // a single "=" ("…/IjKl9012=aaaa"), so the pad alone is the evidence —
@@ -4798,7 +4913,7 @@ const maskSepStretch = (s, letters = true) => {
       // eight characters of the signature at the seam (measured 2026-12-07).
       // The cross-line readings join the pair; the continuation has to carry
       // a digit or a capital, as every key fragment does.
-      const nextLine = chars.slice(Math.max(k, stop)).join("").match(/^[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]{0,3}[ \t]{0,8}\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/)
+      const nextLine = chars.slice(Math.max(k, stop)).join("").match(/^(?:[ \t]{0,8})?[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]{0,3}[ \t]{0,8}\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/)
       if (nextLine && /[0-9A-Z]/.test(nextLine[1]) && isKeyWord(core + nextLine[1], letters)) return null
       return led || bare ? { core, tail } : null
     }
@@ -5365,7 +5480,12 @@ function maskCut(s, letters) {
       // ("see AKIAIOSFODNN7EXAMPLE here"): the run is the key, whole
       if (/^[a-z]{3,}$/.test(x) && /^[A-Z0-9]+$/.test(body)) break
       // and after a run that already reads as a key ("ms-foreign-… for provider")
-      if (/^[a-z]{4,}$/.test(x) && MAYKEY(body) && body.length >= 12 && isKeyWord(body, letters)) break
+      // ...unless the piece is no written word and the join still reads as
+      // one key: the lower-case "qrstuv" (a "qrst" run no syllable carries)
+      // continues the key, while "value" and "for" are words and end the
+      // run as they always have (found by the round-3 review, measured
+      // 2026-12-08; the syllable rule is wordShaped, shared with maskSpaced)
+      if (/^[a-z]{4,}$/.test(x) && MAYKEY(body) && body.length >= 12 && isKeyWord(body, letters) && !(!wordShaped(x) && isKeyWord(body + x, letters))) break
       // a short word of the text's ends the run once a cut has been read, or
       // when the body already reads as a key ("ghp_…Qrst for provider" keeps
       // its "for"; the "for" of "ms-0123 for provider" too)
@@ -6102,7 +6222,7 @@ const maskStructured = (s) => {
     // fragment does: a plain word on the next line ("unauthorized") was
     // joined into the mask's own last four by the run reading, found by the
     // round-2 review. Trailing punctuation and an indent are the line's own.
-    const cont = /^(?:[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
+    const cont = /^(?:[ \t]{0,8}[,.;:!?"'’”)\]}]{0,3}[ \t]{0,8})?\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/.exec(whole.slice(offset + word.length))
     if (cont && /[0-9]/.test(word) && /[0-9A-Z]/.test(cont[1]) && isKeyWord(word + cont[1])) return word
     // the bodies sit at the even indexes, the written separators between them
     // at the odd ones, so a rebuild keeps the text's own spelling around a

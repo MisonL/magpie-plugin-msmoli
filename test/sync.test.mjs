@@ -5250,6 +5250,18 @@ test("a Windows temp folder is a path, not a key cut across its seams", () => {
       }
     }
   }
+  // a Windows app's package folder is the profile walk's own: its family
+  // name ("Microsoft.WindowsTerminal_8wekyb3d8bbwe") is a publisher name
+  // and the thirteen-character hash, and it was the window's only material
+  // — every line naming the settings file printed a mask through the
+  // folders (found by the round-3 review, measured 2026-12-08)
+  for (const v of [
+    "C:\\Users\\mison\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
+    "magpie 读：C:\\Users\\mison\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
+  ]) {
+    assert.equal(arg(v), v, `a package folder was masked: ${JSON.stringify(arg(v))}`)
+    assert.equal(scrub(v), v, `a package folder was masked on the scrub: ${JSON.stringify(scrub(v))}`)
+  }
   // a key inside a folder name is still masked with its vendor front, and
   // the folders around it stay as written. The mkdtemp suffix is random, so
   // the shapes below pin the ones that broke: a suffix carrying a case flip
@@ -5257,17 +5269,29 @@ test("a Windows temp folder is a path, not a key cut across its seams", () => {
   // its own, and the window then read from AppData on — the token was its
   // only material segment, and the "one material is enough" gate let the
   // path in (measured 2026-12-07: 1586 of 4000 random suffixes masked the
-  // folders; the CI run failed on exactly this, 39% odds per run)
-  const temp = "C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\"
-  for (const suffix of ["iEEXlu", "Al59bN", "nD4Cbu", "EKvM68", "GvqrE8", "iR5Sfv"]) {
-    const keyed = `${temp}msmoli-two-line-${suffix}\\ghs_abcdefghijklmnopqrstuvwxyz012345`
-    const out = arg(keyed)
-    assert.ok(out.startsWith(`${temp}msmoli-two-line-${suffix}\\`), `the folders went into the mask (${suffix}): ${JSON.stringify(out)}`)
-    assert.ok(!out.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole (${suffix}): ${JSON.stringify(out)}`)
-    assert.match(out, /ghs_abcd…2345/, `the key kept its vendor front and the mask's ends (${suffix}): ${JSON.stringify(out)}`)
-    const onScrub = scrub("echo " + keyed)
-    assert.ok(onScrub.includes(`${temp}msmoli-two-line-${suffix}\\`), `the folders went into the scrub mask (${suffix}): ${JSON.stringify(onScrub)}`)
-    assert.ok(!onScrub.includes("ghs_abcdefghijklmnopqrstuvwxyz012345"), `the key printed whole on the scrub (${suffix}): ${JSON.stringify(onScrub)}`)
+  // folders; the CI run failed on exactly this, 39% odds per run).
+  // The run readers behind the cut reading take the same window: the CLI's
+  // pathKeyWord runs first in the pipeline and the card's pathKey before its
+  // vendor reader, so the profile spelling matters — the CI runner's
+  // "RUNNER~1" breaks the span at "~" and let the cut reading's own guard do
+  // the work, while a plain "mison" profile went through the run readers and
+  // masked the folders on both doors (found by the round-3 review, measured
+  // 2026-12-08), and the vendor family is wider than ghs_ (pypi-, xapp- and
+  // AKIA tokens went the same way)
+  for (const temp of ["C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\", "C:\\Users\\mison\\AppData\\Local\\Temp\\", "/var/folders/q3/k2j4r8/T/"]) {
+    const sep = temp.endsWith("\\") ? "\\" : "/"
+    for (const suffix of ["iEEXlu", "Al59bN", "nD4Cbu", "EKvM68", "GvqrE8", "iR5Sfv"]) {
+      for (const tok of ["ghs_abcdefghijklmnopqrstuvwxyz012345", "AKIAABCD1234ABCD1234", "pypi-AgEIcHlwaS5vcmcabc123456789"]) {
+        const keyed = `${temp}msmoli-two-line-${suffix}${sep}${tok}`
+        const out = arg(keyed)
+        assert.ok(out.includes(`msmoli-two-line-${suffix}`), `the folders went into the mask (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
+        assert.ok(!out.includes(tok), `the key printed whole (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
+        assert.ok(out.includes("…"), `the key masked nothing (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
+        const onScrub = scrub("echo " + keyed)
+        assert.ok(onScrub.includes(`msmoli-two-line-${suffix}`), `the folders went into the scrub mask (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(onScrub)}`)
+        assert.ok(!onScrub.includes(tok), `the key printed whole on the scrub (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(onScrub)}`)
+      }
+    }
   }
 })
 
@@ -9077,7 +9101,7 @@ test("a mark riding on a word's edge is the same cut as a mark standing alone", 
 })
 
 
-test("a read-back that finds a different token says login did not land", (t) => {
+test("a read-back that cannot see the write says so and names the old store", (t) => {
   // --to-plugin's read-back trusts the file, not the exit code: the host
   // answered 0 and left a different token, and the run must say the value it
   // asked for is not there. (The "single record that is not the token" line
@@ -10390,13 +10414,23 @@ test("a bare key wrapped past two lines is one mask on the terminal", () => {
   // characters of the signature at the seam (found by the round-2 review,
   // measured 2026-12-07)
   for (const gapKey of [jwt, "5f3a9c1e8b7d2460af12cd34ef56ab78".repeat(2), "AbCd1234+/EfGh5678/IjKl9012=="]) {
-    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "]]) {
+    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "], [" ,", ""], [" .", ""], [" ;", "  "], ["!", ""], [" !", ""]]) {
       for (const width of [19, 30, 33, 48, 60, 92, 100, 120, 130, 139]) {
         const v = gapKey.match(new RegExp(`.{1,${width}}`, "g")).join(`${gap1}\n${gap2}`)
-        const out = arg(v)
-        assert.equal(leakOfKey(out, gapKey), "", `arg left a seam across the line's own gap (${JSON.stringify(gap1 + "\n" + gap2)}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
+        for (const [tag, out] of [
+          ["arg", arg(v)],
+          ["scrub", scrub("child: " + v)],
+        ])
+          assert.equal(leakOfKey(out, gapKey), "", `${tag} left a seam across the line's own gap (${JSON.stringify(gap1 + "\n" + gap2)}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
       }
     }
+  }
+  // a front-led key in two pieces is one mask: the cluster reads past the
+  // break and the indent, and the seam carries no key character of either
+  // kept end (found by the round-3 review, measured 2026-12-08)
+  for (const v of ["ghp_Ab3dEf9gH\n  iJkLm2nOpQrS7tUv", "ghp_Ab3dEf9gH\niJkLm2nOpQrS7tUv"]) {
+    const tw = arg(v)
+    assert.equal(leakOfKey(tw, "ghp_Ab3dEf9gHiJkLm2nOpQrS7tUv"), "", `a two-piece front wrap printed: ${JSON.stringify(tw)}`)
   }
   // a plain word on the continuation line is the sentence's, not the key's:
   // "unauthorized" was joined into the mask's own last four until the round-2
@@ -10411,11 +10445,52 @@ test("a bare key wrapped past two lines is one mask on the terminal", () => {
   const chained = arg("AbCd1234+/EfGh5678 IjKl9012== the")
   assert.ok(chained.includes("the"), `the sentence's word went into the mask: ${JSON.stringify(chained)}`)
   assert.equal(leakOfKey(chained, "AbCd1234+/EfGh5678IjKl9012=="), "", `a chained key printed beside its prose tail: ${JSON.stringify(chained)}`)
+  // a short fragment past the break continues the key when the join still
+  // reads as one key: "Qrstuv" and "Failed" have the same written shape, and
+  // the prose gate broke at both — the first line was masked alone and the
+  // seam kept ten contiguous characters ("5678Qrstuv", found by the round-3
+  // review, measured 2026-12-08; the lower-case piece was the same leak)
+  for (const frag of ["Qrstuv", "qrstuv"]) {
+    for (const v of [`AbCd1234EfGh5678\n${frag}`, `AbCd1234EfGh5678 ${frag}`]) {
+      const key = `AbCd1234EfGh5678${frag}`
+      for (const [sink, out] of [
+        ["arg", arg(v)],
+        ["scrub", scrub("echo " + v)],
+      ])
+        assert.equal(leakOfKey(out, key), "", `${sink} kept a fragment at the seam (${JSON.stringify(v)}): ${JSON.stringify(out)}`)
+    }
+  }
   // a pad piece after a blank is the key's own tail, not a word: the join
   // carries it into the mask (the padPiece exemption; without it the walk
   // stops before the piece and prints it whole beside the mask)
   const padded = arg("token=AbCd1234EfGh5678IjKl9012= =aaaa")
   assert.equal(padded, "toke…aaaa", `a pad piece printed beside the mask: ${JSON.stringify(padded)}`)
+})
+
+test("a front only the span reading can see never leaves the window", () => {
+  // the run readings yield a path-cut window to the vendor span reading when
+  // a front rides behind the first segment — but the span table does not know
+  // every VENDOR front: gsk_, aliyun, ssh-rsa and "-----begin" are in the
+  // word readings' table only, and yielding to a reader that cannot see them
+  // left the key printed whole behind a stray mask ("…JwyH/gsk_b7xI/
+  // scdzLGQ7/UAIltVGA" — eighteen contiguous characters; found by the
+  // round-3 review, measured 2026-12-08). The window keeps fronts the span
+  // cannot read and masks them with itself.
+  for (const v of [
+    "Kl75eIbR/DuMOJwyH/gsk_b7xI/scdzLGQ7/UAIltVGA",
+    "3pJeXwQr/DuMOJwyH/-----begin/ZK9g9bSjYY",
+    "Cjd8XwQr/DuMOJwyH/aliyunGg/FV1PCtQr",
+    "Rk82LmNp/Qw3RtYv/ssh-rsa/Zx9CvBn4",
+  ]) {
+    const key = v.replace(/\//g, "")
+    for (const [sink, out] of [
+      ["arg", arg(v)],
+      ["scrub", scrub("echo " + v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${sink} printed the tail behind a mask: ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${sink} masked nothing: ${JSON.stringify(out)}`)
+    }
+  }
 })
 
 test("a long vendor front inside a path is masked with its body", () => {

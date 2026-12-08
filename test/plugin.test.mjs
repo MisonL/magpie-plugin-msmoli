@@ -9417,7 +9417,7 @@ test("a bare key wrapped past two lines is one mask on the card", () => {
   // characters of the signature at the seam (found by the round-2 review,
   // measured 2026-12-07)
   for (const gapKey of [jwt, "5f3a9c1e8b7d2460af12cd34ef56ab78".repeat(2), "AbCd1234+/EfGh5678/IjKl9012=="]) {
-    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "]]) {
+    for (const [gap1, gap2] of [[",", ""], ["  ", "  "], [",", "  "], [" ,", ""], [" .", ""], [" ;", "  "], ["!", ""], [" !", ""]]) {
       for (const width of [19, 30, 33, 48, 60, 92, 100, 120, 130, 139]) {
         const v = gapKey.match(new RegExp(`.{1,${width}}`, "g")).join(`${gap1}\n${gap2}`)
         for (const [door, out] of [
@@ -9426,6 +9426,21 @@ test("a bare key wrapped past two lines is one mask on the card", () => {
         ])
           assert.equal(leakOfKey(out, gapKey), "", `${door} left a seam across the line's own gap (${JSON.stringify(gap1 + "\n" + gap2)}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
       }
+    }
+  }
+  // a short head whose line's mark stands apart is still the key's first
+  // piece: the cluster's material count measured to the mark's own end and
+  // turned the whole wrap away, printing the head whole with ten folded
+  // characters at its edge (found by the round-3 review, measured 2026-12-08)
+  for (const head of ["AbCd1234Ef", "Xy9Zw8Vu7T"]) {
+    for (const width of [20, 24, 28, 33]) {
+      const v = head + " ,\n" + jwt.slice(0, 120).match(new RegExp(`.{1,${width}}`, "g")).join(" ,\n")
+      const key = head + jwt.slice(0, 120)
+      for (const [door, out] of [
+        ["maskAll", testables.maskAll(v, true)],
+        ["cardText", testables.cardText(v)],
+      ])
+        assert.equal(leakOfKey(out, key), "", `${door} left a short head at the seam (${head}, width ${width}): ${JSON.stringify(out).slice(0, 120)}`)
     }
   }
   // a plain word on the line behind a key is the sentence's: the dotted
@@ -9437,6 +9452,22 @@ test("a bare key wrapped past two lines is one mask on the card", () => {
   assert.ok(withText.includes("…"), `the key on the first line masked nothing: ${JSON.stringify(withText.slice(0, 20))}`)
   const wordFirst = testables.maskAll(`token: ${jwt.slice(0, 130)}\nunauthorized.`, true)
   assert.ok(wordFirst.includes("unauthorized."), `the sentence's word went into the mask: ${JSON.stringify(wordFirst.slice(-40))}`)
+  // a short fragment past the break continues the key when the join still
+  // reads as one key: "Qrstuv" and "Failed" have the same written shape, and
+  // the prose break caught both — the first line was masked alone and the
+  // seam kept ten contiguous characters ("5678Qrstuv", found by the round-3
+  // review, measured 2026-12-08; the card had masked this whole until the
+  // same round's cluster rewrite, and the lower-case piece was the same leak)
+  for (const frag of ["Qrstuv", "qrstuv"]) {
+    for (const v of [`AbCd1234EfGh5678\n${frag}`, `AbCd1234EfGh5678 ${frag}`]) {
+      const key = `AbCd1234EfGh5678${frag}`
+      for (const [door, out] of [
+        ["maskAll", testables.maskAll(v, true)],
+        ["cardText", testables.cardText(v)],
+      ])
+        assert.equal(leakOfKey(out, key), "", `${door} kept a fragment at the seam (${JSON.stringify(v)}): ${JSON.stringify(out)}`)
+    }
+  }
   // a short word past a chained key is prose: the chain up to it still has to
   // be read — leaving it whole printed thirteen characters of the key
   // (found by the round-2 review, measured 2026-12-07)
@@ -9465,6 +9496,13 @@ test("a walk under the system temp folder is not read as a cut key on the card",
     "magpie 配置目录：C:\\Users\\mison\\AppData\\Local\\Temp\\msmoli-hdr-M6xLcI",
   ])
     assert.equal(testables.maskAll(v, true), v, `masked a walk: ${JSON.stringify(testables.maskAll(v, true))}`)
+  // a Windows app's package folder is the profile walk's own (see the
+  // terminal's test for the family name's shape)
+  for (const v of [
+    "C:\\Users\\mison\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
+    "magpie 读：C:\\Users\\mison\\AppData\\Local\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json",
+  ])
+    assert.equal(testables.maskAll(v, true), v, `a package folder was masked: ${JSON.stringify(testables.maskAll(v, true))}`)
   // the display-cut keys the reading exists for keep their masks
   assert.ok(!testables.maskAll("/keys/wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", true).includes("wJalrXUtnFEMI/K7MDENG"), "the cut key went out")
   // ...including one whose only evidence is the seam flips of the cut
@@ -9472,6 +9510,23 @@ test("a walk under the system temp folder is not read as a cut key on the card",
     const out = testables.maskAll(v, true)
     assert.equal(leakOfKey(out, key), "", `a seam-flip cut key printed: ${JSON.stringify(out)}`)
     assert.ok(out.includes("…"), `a seam-flip cut key masked nothing: ${JSON.stringify(out)}`)
+  }
+  // ...and a vendor key at the end of the walk is the vendor reader's, not
+  // the run's: the one-material gate let the run reading start at AppData and
+  // take the folders into the mask with the token — the CI runner's
+  // "RUNNER~1" spelling hid it behind "~", and a plain "mison" profile went
+  // through on both doors (found by the round-3 review, measured 2026-12-08;
+  // the pypi- and AKIA- families went the same way)
+  for (const temp of ["C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\", "C:\\Users\\mison\\AppData\\Local\\Temp\\", "/var/folders/q3/k2j4r8/T/"]) {
+    const sep = temp.endsWith("\\") ? "\\" : "/"
+    for (const suffix of ["Al59bN", "iR5Sfv"]) {
+      for (const tok of ["ghs_abcdefghijklmnopqrstuvwxyz012345", "AKIAABCD1234ABCD1234", "pypi-AgEIcHlwaS5vcmcabc123456789"]) {
+        const keyed = `${temp}msmoli-two-line-${suffix}${sep}${tok}`
+        const out = testables.maskAll(keyed, true)
+        assert.ok(out.includes(`msmoli-two-line-${suffix}`), `the folders went into the card mask (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
+        assert.ok(!out.includes(tok), `the key printed whole on the card (${suffix}, ${tok.slice(0, 5)}): ${JSON.stringify(out)}`)
+      }
+    }
   }
 })
 

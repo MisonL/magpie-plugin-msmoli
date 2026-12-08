@@ -35,13 +35,48 @@ All notable changes to this project are documented here. The format follows
   (`wordyRun`): the question re-scanned every piece of the growing run at
   every step, and once the walk's cap moved to a key's length an 8 KB page
   of id-like lines (`abcdef12` a line) cost 3.4 s of cpu, 2.1 s of it in
-  those scans. The page reads in about 1.4 s now (it is the failure-page
+  those scans. The page reads in about a second now (it is the failure-page
   shape the join readings cannot mask and must read through), and the same
   verdicts are answered identically — a run of capitalised-word pieces is
   still the text's own.
 
 ### Fixed
 
+- Two keys printed side by side are two masks again on both doors: the seam
+  merge took any short bridge for one value cut twice, and a blank between
+  two masked keys merged them into one mask over both ends
+  (`ms-a…5555 ms-z…5555` printed `ms-a…5555`). A blank-only bridge merges
+  only when it carries a line break — a wrapped value's own spelling — and
+  a mark between blanks without one (` | `) is a separator between values.
+- A wrapped key whose last line is base64 of a payload word
+  (`…LWNyZWRlbnRpYWw` is base64 of `-credential`) masks with its head on
+  both doors: the pure-letters piece read as a word and ended the join one
+  line short (the mask's kept tail and the printed line folded ten
+  contiguous characters). The three dot-separated segments of a JWT are the
+  token's own spelling.
+- A line's own mark standing as a word (` ,` before the break, and `!` the
+  same way) is read past by the card's wrapped cluster, and the cluster no
+  longer re-masks a line an earlier mask already covers — it printed one
+  mask's first four characters beside another's last four (`LWNypeHR`
+  folded eight) when the free-standing comma let the run walk start a mask
+  at the mark itself.
+- A lower-case fragment with no syllable shape (`qrstuv`, four consonants
+  in a row) continues a wrapped or space-cut key instead of ending the run
+  as prose — ten contiguous characters folded at the seam.
+- An AWS secret's first half (`…/K7MDENG/bPx RfiCYEXAMPLEKEY`) no longer
+  reads as a display path cut: a path window yields to a blank-carried word
+  whose join still reads as one key, and the space readings mask the secret
+  whole (it printed as a half mask beside fifteen characters).
+- A Windows app's package folder
+  (`…\Packages\Microsoft.WindowsTerminal_8wekyb3d8bbwe\LocalState\…`) is
+  a path again on both doors: the family name's thirteen-character
+  publisher hash is folder material, not a key's cut.
+- A key whose path-cut window rides a vendor front the span reading cannot
+  see (`gsk_`, `aliyun`, `ssh-rsa`, a PEM marker) stays in the window and is
+  masked with it: the window was yielded to the span reading on the front's
+  own name, the span could not read that front, and the key printed whole by
+  every reading (a mask with eighteen contiguous characters behind it). A PEM
+  marker makes its window a key's span outright.
 - A key the display cut into path segments is masked when its only evidence
   is the case flips the cut's own separators wrote
   (`/keys/qHinlVuE/xd0AUVSy/JWn`): the flip count was taken inside each
