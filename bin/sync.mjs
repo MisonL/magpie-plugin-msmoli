@@ -22,7 +22,7 @@
 //   and only one account in the plugin.
 
 import { spawnSync } from "node:child_process"
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync } from "node:fs"
+import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -131,7 +131,14 @@ function parseArgs(argv) {
     else if (a === "--force") out.force = true
     else if (a === "--dry-run") out.dryRun = true
     else if (a === "--status") out.status = true
-    else throw new Error(`不认识的参数：${arg(a) || "（空参数）"}（--help 看用法）`)
+    else {
+      // the argument echo is gated here, once: arg() masks a token-shaped
+      // argument, and the message must not be read a second time by the
+      // top-level catch's scrub — scrub joins "ms-access" with the prose
+      // around it and masks a product name this path deliberately leaves as
+      // written (pinned by "a two-space gap ends the key run")
+      throw Object.assign(new Error(`不认识的参数：${arg(a) || "（空参数）"}（--help 看用法）`), { gated: true })
+    }
   }
   return out
 }
@@ -354,20 +361,43 @@ export function findConfigDir({
 // The two are not the same decision: a file that exists and doesn't parse may
 // be mid-write or briefly locked, and reading it as "nobody is signed in"
 // would let a run create a second account over one it could not see.
+// a config file is a few kilobytes. A multi-megabyte file where one should
+// be is not a shape this tool reads: whole-file read and parse of a 64 MB
+// file cost ~129 MB of RSS, and a hostile or damaged store could exhaust
+// the process before any diagnosis. Four MiB is wider than any real store.
+const MAX_CONFIG = 4 * 1024 * 1024
+
+// readConfigText is the one reader both question-arms share. The file is
+// opened first and asked what it is through the descriptor it will be read
+// from: a stat in front of the open left a window where a regular file was
+// swapped for a named pipe and the open then waited for a writer that may
+// never come (measured: `--status` hung until SIGKILL, rc=137). O_NONBLOCK
+// makes a swapped-in pipe answer at once — it is refused just below — and
+// nothing can be exchanged between the check and the read.
+const readConfigText = (file) => {
+  let fd
+  try {
+    fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
+    const st = fstatSync(fd)
+    if (!st.isFile() || st.size > MAX_CONFIG) return null
+    return readFileSync(fd, "utf8").replace(/^\uFEFF/, "")
+  } catch {
+    return null
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
+}
+
 export function readJson(file, exists = existsSync) {
   if (!exists(file)) return undefined
+  const text = readConfigText(file)
+  if (text === null) return null
   try {
-    // A named pipe where a config file should be is not a file to read:
-    // readFileSync would wait for a writer that may never come (measured:
-    // `--status` hung until SIGKILL, rc=137). Only a regular file can hold
-    // JSON here; everything else is "there but unreadable", same as bad JSON.
-    // a config file is a few kilobytes. A multi-megabyte file where one should
-    // be is not a shape this tool reads: whole-file read and parse of a 64 MB
-    // file cost ~129 MB of RSS, and a hostile or damaged store could exhaust
-    // the process before any diagnosis. Four MiB is wider than any real store.
-    const st = statSync(file)
-    if (!st.isFile() || st.size > 4 * 1024 * 1024) return null
-    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""))
+    return JSON.parse(text)
   } catch {
     return null
   }
@@ -380,10 +410,25 @@ export function readJson(file, exists = existsSync) {
 // that parses to null was not "正在被写或已损坏".
 export const nullLiteral = (file, exists = existsSync) => {
   if (!exists(file)) return false
+  const text = readConfigText(file)
+  if (text === null) return false
+  try {
+    return JSON.parse(text) === null
+  } catch {
+    return false
+  }
+}
+
+// oversizedConfig tells the "too big to be one of magpie's stores" refusal
+// apart from "would not parse": both reach the caller as null, and the torn
+// file's sentence sent the user to restart magpie for a file that was simply
+// not the one this tool reads. The refusal is the same; only the diagnosis
+// differs.
+export const oversizedConfig = (file, exists = existsSync) => {
+  if (!exists(file)) return false
   try {
     const st = statSync(file)
-    if (!st.isFile() || st.size > 4 * 1024 * 1024) return false
-    return JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")) === null
+    return st.isFile() && st.size > MAX_CONFIG
   } catch {
     return false
   }
@@ -6293,16 +6338,15 @@ const wrapperTarget = (bin) => {
   for (let hop = 0; hop < 8; hop++) {
     if (seen.has(path)) return ""
     seen.add(path)
-    // a pipe or a device is no launcher, and opening a FIFO waits for a
-    // writer that may never come — the same regular-file guard readJson uses
-    try {
-      if (!statSync(path).isFile()) return ""
-    } catch {
-      return ""
-    }
+    // a pipe or a device is no launcher: the open comes first and asks the
+    // descriptor what it is (the same guard readConfigText uses), so a file
+    // swapped for a named pipe between a stat and the open cannot wait for a
+    // writer that may never come — O_NONBLOCK answers at once and the fstat
+    // refuses it
     let fd
     try {
-      fd = openSync(path, "r")
+      fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
+      if (!fstatSync(fd).isFile()) return ""
       const head = Buffer.alloc(4096)
       const n = readSync(fd, head, 0, head.length, 0)
       // a file past the head was cut off mid-text: whatever it says after
@@ -6552,6 +6596,12 @@ export async function main({
       statusNote()
       return 1
     }
+    if (oversizedConfig(join(dir, "providers.json"), exists)) {
+      log(`✗ ${showPath(dir, "providers.json")} 超过 4 MiB，不像 magpie 写的配置（多半是被别的程序改写，或备份文件放错了位置），没有读取。`)
+      log(`  确认文件内容，或从备份恢复后再试。`)
+      statusNote()
+      return 1
+    }
     log(`✗ ${showPath(dir, "providers.json")} 存在但读不出来（可能正在被写或已损坏）。`)
     log(`  不猜它的内容：先确认 magpie 正常，或备份后重试。`)
     statusNote()
@@ -6566,6 +6616,12 @@ export async function main({
     if (authRaw === null && nullLiteral(join(dir, "plugin-auth.json"), exists)) {
       log(`✗ ${showPath(dir, "plugin-auth.json")} 存在但不是 magpie 写的形状。`)
       log(`  不猜它的内容：先确认 magpie 正常，或备份后重试。`)
+      statusNote()
+      return 1
+    }
+    if (authRaw === null && oversizedConfig(join(dir, "plugin-auth.json"), exists)) {
+      log(`✗ ${showPath(dir, "plugin-auth.json")} 超过 4 MiB，不像 magpie 写的配置（多半是被别的程序改写，或备份文件放错了位置），没有读取。`)
+      log(`  确认文件内容，或从备份恢复后再试。`)
       statusNote()
       return 1
     }
@@ -6721,7 +6777,18 @@ export async function main({
   // a folder is not a program: the mismatch guard below would otherwise infer
   // a config folder from the folder's parent and describe a write that can
   // never happen, hiding the real mistake
-  if (bin && exists(bin) && statSync(bin).isDirectory()) {
+  // exists() and statSync() are two looks at a path something else may be
+  // changing under us (a package upgrade swapping the symlink): the second
+  // look can fail where the first succeeded, and the raw ENOENT then reached
+  // the last-line catch. A vanished binary is "not a directory" here — the
+  // spawn later names the real problem.
+  let binIsDir = false
+  try {
+    binIsDir = Boolean(bin) && exists(bin) && statSync(bin).isDirectory()
+  } catch {
+    binIsDir = false
+  }
+  if (binIsDir) {
     log(`✗ --magpie 指向的是目录（${arg(bin)}），不是 magpie 程序。`)
     log(`  请指到那个可执行文件（macOS 在 magpie.app/Contents/MacOS/magpie，便携版在程序旁的 magpie.exe / magpie）。`)
     return 1
@@ -6866,6 +6933,28 @@ export async function main({
 // isMain would always be false and the whole file would be skipped — printing
 // nothing and exiting 0, so the user would think the sync succeeded.
 //
+// failureText is the last line a run gets. Every other error line goes through
+// scrub/arg; the top-level catch printed the raw message — the one printing
+// site that skipped the gate — and an unexpected error carrying a token-shaped
+// value in its text would have been shown whole. Reading the message itself
+// can throw (a hostile proxy object), so the read is guarded and the empty
+// answer is its own sentence.
+export const failureText = (e) => {
+  let said = ""
+  try {
+    const raw = e?.message
+    if (typeof raw === "string") said = raw
+    else if (e !== undefined && e !== null) said = String(raw ?? e)
+  } catch {
+    said = ""
+  }
+  // a `gated` message already went through arg() where it was written (an
+  // argument echo); scrub reads prose like "ms-access 2019" as key material
+  // and would mask a word that path deliberately leaves as written
+  if (e?.gated === true) return said || "未知错误"
+  return scrub(said) || "未知错误"
+}
+
 // `stat` and `real` are injectable: an ino=0 volume cannot be conjured up on
 // this machine, so the tests can only reach in here.
 export function isMain(entry = process.argv[1], self = import.meta.url, stat = statSync, real = realpathSync) {
@@ -6901,6 +6990,13 @@ if (isMain()) {
     // pending sync read as done to anything that piped --status.)
     process.stdout.write = () => true
   })
+  // the same closed-pipe rule for stderr: an unhandled EPIPE here is an
+  // uncaught exception, and the one-line diagnosis would be replaced by the
+  // runtime's stack (and the exit code wrenched from the run's own)
+  process.stderr.on("error", (e) => {
+    if (!e || e.code !== "EPIPE") throw e
+    process.stderr.write = () => true
+  })
   // A Ctrl-C or a TERM during a --force sequence can land between the logout
   // and the login: the logout has run and the account is signed out. The
   // child is left to finish on its own (spawnSync cannot be interrupted
@@ -6911,7 +7007,14 @@ if (isMain()) {
       const note = logoutRan
         ? `\nmagpie-plugin-msmoli: 被 ${sig} 中断。如果正在 --force 的登出→登录之间，现有登录可能已被登出；\n${RECOVER}\n`
         : `\nmagpie-plugin-msmoli: 被 ${sig} 中断。命令可能没有执行完；\n重新运行同一条命令即可，它会按现状重新检查。\n`
-      process.stderr.write(note)
+      // written synchronously, before the exit: a pipe's asynchronous write
+      // can be dropped by process.exit() (the stdout comment below tells the
+      // same story), and this is the one note the user must not lose. A
+      // stderr that is already closed raises EPIPE here and the note has
+      // nowhere to go; the exit code is still the run's answer.
+      try {
+        writeSync(2, note)
+      } catch {}
       process.exit(code)
     })
   }
@@ -6924,7 +7027,7 @@ if (isMain()) {
       process.exitCode = code
     })
     .catch((e) => {
-      process.stderr.write(`magpie-plugin-msmoli: ${e?.message ?? e}\n`)
+      process.stderr.write(`magpie-plugin-msmoli: ${failureText(e)}\n`)
       process.exitCode = 1
     })
 }

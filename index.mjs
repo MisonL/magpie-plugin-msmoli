@@ -7030,6 +7030,14 @@ const whyOf = (e) => {
   return m.includes("Maximum call stack size exceeded") ? "账单格式不认识：嵌套过深" : m
 }
 
+// expiredAsk is the ask an expired answer's message carries: checkinOf keeps
+// only outcome/credit/streak/message/until, so the message is the one place
+// the card learns the sign-in is dead — an expired answer without it reads as
+// a retry. The dead token's own line usually names the status already
+// ("…（HTTP 401）"), and appending it again read "…（HTTP 401）；登录已失效
+// （HTTP 401）…", so the status is added only when the message has none.
+const expiredAsk = (said) => (/HTTP 401/.test(said) ? "；登录已失效，请重新登录 msmoli" : "；登录已失效（HTTP 401），请重新登录 msmoli")
+
 // EXPIRED is what a 401 says, wherever it is met: the ledger read before the
 // touch, the touch itself, or either of usage's two reads. Three wordings
 // used to exist for one condition ("the token is invalid or not from the CN
@@ -7080,7 +7088,17 @@ const RISK = "被魔搭风控拒绝（HTTP 403）"
 const riskShaped = (body) => {
   const shaped = body !== null && typeof body === "object" && !Array.isArray(body)
   if (!shaped) return false
-  if (PATH_MARK.test(JSON.stringify(body))) return false
+  // a body nested past the identity pass's bound is no shape this reading can
+  // verify: the flatten overflowed the stack and the throw left the site walk
+  // before the other site was asked, so the card read "账单格式不认识：嵌套过深"
+  // for a 403. An unreadable body is no evidence of risk control either.
+  let flat
+  try {
+    flat = JSON.stringify(body)
+  } catch {
+    return false
+  }
+  if (PATH_MARK.test(flat)) return false
   return "success" in body || "Success" in body || "Code" in body || "code" in body || "data" in body || "Data" in body
 }
 
@@ -7945,7 +7963,18 @@ export async function MsmoliPlugin(input) {
           facts = signInFacts(auth)
           token = facts.token
         } catch (e) {
-          return { outcome: "failed", message: hostText(whyOf(e)) || "签到失败", ...(signedOut(e) ? { signIn: "expired" } : {}) }
+          // the host's own word that the session is gone: it carries no status
+          // code, so this exit appends the ask without inventing one (the read
+          // paths' exits above add the HTTP 401 spelling because theirs met
+          // one). The fixup at the hook's end covers `answer`, and this exit
+          // returns before `answer` exists — the ask has to be here.
+          const gone = signedOut(e)
+          const said = hostText(whyOf(e)) || "签到失败"
+          return {
+            outcome: "failed",
+            message: gone && !/重新登录/.test(said) ? said + "；登录已失效，请重新登录 msmoli" : said,
+            ...(gone ? { signIn: "expired" } : {}),
+          }
         }
         if (!token)
           return {
@@ -8486,11 +8515,8 @@ export async function MsmoliPlugin(input) {
         // host showing a retry for a dead token. Say it here, once, for every
         // exit that marks the account expired.
         if (answer?.signIn === "expired" && !/重新登录/.test(answer.message ?? "")) {
-          // the dead token's own line already names the status ("…（HTTP 401）");
-          // appending it again read "…（HTTP 401）；登录已失效（HTTP 401）…"
           const said = answer.message ?? ""
-          const tail = /HTTP 401/.test(said) ? "；登录已失效，请重新登录 msmoli" : "；登录已失效（HTTP 401），请重新登录 msmoli"
-          return { ...answer, message: (said + tail).replace(/^；/, "") }
+          return { ...answer, message: (said + expiredAsk(said)).replace(/^；/, "") }
         }
         return answer
       }),

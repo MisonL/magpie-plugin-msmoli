@@ -1202,6 +1202,30 @@ test("a 403 that names a proxy challenge is the path's, not the site's risk cont
   assert.match(risk.error ?? "", /风控/, `the site's own 403 stopped being read as risk control: ${JSON.stringify(risk.error)}`)
 })
 
+test("a 403 body too deep to stringify is no risk control, and the other site still answers", async () => {
+  // riskShaped reads the body's text through JSON.stringify; the loader's own
+  // parse is iterative, so a body nested ten thousand levels arrives fine and
+  // the stringify then overflowed the stack. The throw left the site walk
+  // before the second site was ever asked, and the card carried the ledger's
+  // "账单格式不认识：嵌套过深" for what was a path's 403. A body this reading
+  // cannot flatten is no evidence of risk control either: the other site's
+  // answer must stand.
+  const token = "ms-test-403deep-001"
+  const deep = `{"success":false,"pad":${"[".repeat(10000)}${"]".repeat(10000)}}`
+  testables.sites.set(token, testables.CN)
+  try {
+    const responses = {
+      [BALANCE_PATH]: bySite({ status: 403, raw: deep }, { body: { success: true, data: { available_balance: 5 } } }),
+      [TX_PATH]: bySite({ status: 403, raw: deep }, { body: { success: true, data: { records: [] } } }),
+    }
+    const u = await withUrlFetch(responses, async () => auth.usage(async () => ({ type: "api", key: token })))
+    assert.equal(u.error, undefined, `the other site's answer must stand: ${JSON.stringify(u)}`)
+    assert.match(String(u.balance), /5 魔粒可用/, `the balance from the answering site is the card's: ${JSON.stringify(u)}`)
+  } finally {
+    testables.sites.clear()
+  }
+})
+
 test("what the two sites say is ranked by what it says, not by which was asked first", async () => {
   // Both sites fail. The order they are asked in depends on which site the
   // token was remembered on, so a priority decided by arrival makes the card's
@@ -6829,6 +6853,11 @@ test("a getAuth that rejects as expired marks the sign-in expired, on both hooks
       const c = await p.auth.checkin(fail)
       assert.equal(u.signIn, "expired", `usage must say so: ${JSON.stringify(u)}`)
       assert.equal(c.signIn, "expired", `check-in must say so: ${JSON.stringify(c)}`)
+      // checkinOf drops signIn, so the check-in's message is the only place
+      // the expired state can reach the card — the ask has to be in its words
+      // (and the host's own word carries no HTTP status, so none is invented)
+      assert.match(c.message ?? "", /重新登录/, `the check-in must ask for the re-login: ${JSON.stringify(c.message)}`)
+      assert.ok(!/HTTP 401/.test(c.message ?? ""), `the host's word carries no status code: ${JSON.stringify(c.message)}`)
     }
     assert.equal(asked, 0, "a failed getAuth must not send a request")
   } finally {

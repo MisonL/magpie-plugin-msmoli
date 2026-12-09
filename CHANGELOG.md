@@ -378,6 +378,33 @@ All notable changes to this project are documented here. The format follows
   throw probe ran the whole plugin suite (674/674) and 6000 fuzzed cards
   without a hit, and 20000 differential cases over the three doors are
   byte-identical to 8dba004.
+- A 403 whose body nests deeper than `JSON.stringify` can flatten threw out
+  of the site walk (`JSON.parse` takes the same body fine — its parser is
+  iterative): the other site was never asked, and the card carried
+  "账单格式不认识：嵌套过深" for what was a path's 403. A body this reading
+  cannot flatten is no evidence of risk control; the other site's answer
+  stands.
+- The check-in's getAuth-throw exit marks the sign-in expired but skipped the
+  "请重新登录" ask the hook's end promises to every expired exit — and it
+  returns before that fixup's `answer` exists. checkinOf drops `signIn`, so
+  the message is the only place the card can learn the token is dead; it is
+  there now (without inventing an HTTP status the host's word never carried).
+- The terminal's last-line catch printed `e.message` raw — the one printing
+  site that skipped scrub/arg. It goes through the same masking now. The
+  unknown-argument echo is already `arg`-gated wherever it is written and is
+  carried through untouched (pinned as written: "Microsoft ms-access 2019
+  document"; a second scrub pass joined it into one mask).
+- stderr got the stdout side's closed-pipe rules: an EPIPE error event is
+  handled instead of surfacing as an uncaught exception, and the
+  interruption note is written synchronously so the `process.exit(143)` that
+  follows cannot drop it before the pipe drains.
+- A config file past 4 MiB no longer shares "可能正在被写或已损坏" with a torn
+  file — the size is its own diagnosis. Config reads (and the launcher-script
+  probe) now open first and fstat through the descriptor they read, with
+  `O_NONBLOCK`, closing the stat-then-open window where a file swapped for a
+  named pipe could wait on a writer that never comes; the `--magpie` directory
+  guard survives the binary vanishing between its two looks instead of
+  surfacing a raw ENOENT.
 
 ## [0.3.0] - 2026-11-12
 

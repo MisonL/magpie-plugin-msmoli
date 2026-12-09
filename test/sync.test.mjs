@@ -7,6 +7,7 @@ import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   arg,
+  failureText,
   findConfigDir,
   findMagpieBin,
   isMain,
@@ -1078,6 +1079,34 @@ test("a named pipe where a config file should be reads as unreadable, not as a h
     // there but unreadable is the torn-file answer: say so and stop, never guess
     assert.equal(r.status, 1, r.stderr)
     assert.match(r.stdout + r.stderr, /存在但读不出来/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a config file past 4 MiB is told apart from a torn one", () => {
+  // The 4 MiB bound is the reader's own (a whole-file read of a hostile 64 MB
+  // store cost ~129 MB of RSS), but the refusal shared one sentence with
+  // "可能正在被写或已损坏" — the user with a backup or a wrong file in place
+  // was sent to restart magpie instead of looking at the file. The size is
+  // its own diagnosis.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-huge-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [], pad: "a".repeat(4 * 1024 * 1024) }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    writeFileSync(join(dir, "plugins.json"), "{}")
+    const r = run(["--dir", dir, "--status"])
+    assert.equal(r.status, 1, r.stderr)
+    const text = `${r.stdout}${r.stderr}`
+    assert.match(text, /超过 4 MiB/, `the size is the diagnosis: ${text}`)
+    assert.ok(!/可能正在被写或已损坏/.test(text), `a big file is not a torn one: ${text}`)
+    // the same sentence serves the auth file
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ pad: "b".repeat(4 * 1024 * 1024) }))
+    const r2 = run(["--dir", dir, "--status"])
+    assert.equal(r2.status, 1, r2.stderr)
+    const text2 = `${r2.stdout}${r2.stderr}`
+    assert.match(text2, /超过 4 MiB/, `the auth file's size is its diagnosis too: ${text2}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -9628,6 +9657,32 @@ test("a piece of a known secret eight characters long is masked, not echoed", ()
   }
 })
 
+test("the last-line failure text goes through the same scrub as every other error line", () => {
+  // the top-level catch at the bottom of the CLI printed e?.message raw — the
+  // one printing site that skipped scrub. An unexpected error carrying a
+  // token-shaped value in its text would have been shown whole.
+  const key = "ms-AbCd1234EfGh5678IjKl9012MnOp"
+  const out = failureText(new Error(`unexpected state while writing ${key} to the store`))
+  assert.ok(!out.includes(key), `the top-level catch printed the token: ${JSON.stringify(out)}`)
+  assert.ok(out.includes("…"), `the token's mask should be there: ${JSON.stringify(out)}`)
+  // a throw that is not an error still says what it was
+  assert.equal(failureText("a bare string throw"), "a bare string throw")
+  assert.equal(failureText(42), "42")
+  // no words at all is its own sentence, not an empty line after the prefix
+  assert.equal(failureText(new Error("")), "未知错误")
+  assert.equal(failureText(null), "未知错误")
+  // reading the message itself can throw (a hostile proxy); the last line
+  // must still answer
+  const evil = new Error("x")
+  Object.defineProperty(evil, "message", { get() { throw new Error("getter") } })
+  assert.equal(failureText(evil), "未知错误")
+  // a message that already went through arg() where it was written (the
+  // unknown-argument echo) is not read a second time: scrub joins "ms-access"
+  // with the prose around it and masked this product name whole
+  const said = "不认识的参数：Microsoft ms-access 2019 document（--help 看用法）"
+  assert.equal(failureText(Object.assign(new Error(said), { gated: true })), said)
+})
+
 test("a SIGTERM during the magpie commands stops with the recovery note", { timeout: 40_000 }, async (t) => {
   // the fake magpie is a /bin/sh script, and Windows kills the child
   // outright on SIGTERM (no handler runs, exit code is not 143): the
@@ -9725,6 +9780,47 @@ test("a SIGTERM on a single login step does not claim the account was signed out
     assert.match(err, /被 SIGTERM 中断/, `the interruption note was missing: ${JSON.stringify(err)}`)
     assert.match(err, /重新运行同一条命令即可/, "the continue path must be named")
     assert.doesNotMatch(err, /已被登出|前面的步骤已经执行/, `a login-only run claimed a logout: ${JSON.stringify(err)}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a SIGTERM with stderr already closed still exits 143", { timeout: 40_000 }, async (t) => {
+  // The interruption note is written to stderr at signal time. With the pipe's
+  // read end gone (2>&-, an upstream reader that exited), the write raised an
+  // EPIPE error event nobody handled: it became an uncaught exception and the
+  // promised 143 turned into 1 — a shell script watching the exit code read an
+  // interrupted sync as a plain failure.
+  if (process.platform === "win32") return t.skip("a shell script and a delivered SIGTERM need a POSIX runner")
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-sigpipe-"))
+  const data = join(dir, "data")
+  mkdirSync(data)
+  const fake = join(dir, "magpie")
+  writeFileSync(fake, "#!/bin/sh\nsleep 3\nexit 0\n")
+  chmodSync(fake, 0o755)
+  writeFileSync(join(data, "providers.json"), JSON.stringify({ providers: [{ id: "modelscope", preset: "modelscope", key: A }] }))
+  writeFileSync(join(data, "plugin-auth.json"), JSON.stringify({}))
+  writeFileSync(join(data, "plugins.json"), "{}")
+  try {
+    const child = spawn(process.execPath, [BIN_PATH, "--dir", data, "--magpie", fake, "--to-plugin"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    // close our end of the child's stderr before the note is written: the
+    // child's write then meets EPIPE exactly as it would behind `2>&-`
+    child.stderr.destroy()
+    const started = await Promise.race([
+      new Promise((r) => child.stdout.once("data", () => r(true))),
+      new Promise((r) => setTimeout(() => r(false), 8000)),
+    ])
+    assert.ok(started, "the CLI never printed its plan; the child never reached the commands")
+    const done = new Promise((r) => child.once("exit", (code, sig) => r({ code, sig })))
+    child.kill("SIGTERM")
+    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 12000))])
+    if (race === "PENDING") {
+      child.kill("SIGKILL")
+      assert.fail("the CLI ignored SIGTERM and never exited")
+    }
+    assert.equal(race.code, 143, `a closed stderr turned the 143 into ${JSON.stringify(race)}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
