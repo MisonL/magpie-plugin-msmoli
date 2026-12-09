@@ -119,6 +119,16 @@ for (const m of modes) {
     failed = true
     continue
   }
+  // a cancelled test is not a passed one: the runner's exit code catches most
+  // cancellations, but the summary carries the row and the per-file loop
+  // already reads it (fileVerdict's row-total check) — this loop watched only
+  // pass/fail/skip. The parser is asserted in test/gate.test.mjs; the loop
+  // itself is exercised by every gate run.
+  if (cancelledOf(out) > 0) {
+    process.stdout.write(`FAILED: ${m.name}: the summary names ${cancelledOf(out)} cancelled tests; a cancelled run did not prove the suite.\n`)
+    failed = true
+    continue
+  }
   // recorded before the floors below can turn this mode away: the plain run is
   // the first mode, and a later mode's "+1" check compares against its count —
   // a floor failure here left the base null and the message read "no more than
