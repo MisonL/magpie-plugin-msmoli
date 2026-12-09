@@ -14436,24 +14436,45 @@ test("a pasted-back card keeps its mask instead of masking around it", () => {
   assert.ok(ms < 2000, `病态标点标题耗时 ${Math.round(ms)}ms CPU`)
 })
 
-test("a page of numerals is not searched for keys it cannot hold", () => {
+test("a page of numerals is not searched for keys it cannot hold", { timeout: 30_000 }, () => {
   // Every arm of isKeyWord needs a letter: a case mix, a digit beside one, a
   // hex digest, a base64 body's padding — digits alone are never a key. The
   // numeral pages below carry no letter at all, so no run of them can be one,
   // but both run readings used to walk them piece by piece: 32 KiB of "0 "
   // spent 3.2 s of CPU and 32 KiB of "1·" 4.3 s inside a hook whose whole
-  // budget is 25 s. The ceiling is on the work, and the text must come out as
-  // it went in.
-  for (const unit of ["0 ", "1·", "12 34 "]) {
+  // budget is 25 s. The ceiling is a ratio on the work — four times the page
+  // within ten times the CPU — so a co-tenant spiking the machine slows both
+  // reads alike, while a reading that walks the page per piece lands at ~16x;
+  // an absolute backstop covers a machine slow in both reads alike, sized
+  // between the healthy worst measured (1697 ms on 2026-12-09 at load 245)
+  // and the quadratic reading's idle 3.2 s. Each size is the best of three
+  // samples: on that same machine the identical code read 122–303 ms for
+  // 8 KiB and 653–1697 ms for 32 KiB, so one pair is too noisy to judge.
+  // The text must also come out as it went in.
+  const build = (unit, bytes) => {
     let page = ""
-    while (page.length < 32 * 1024) page += unit
-    page = page.slice(0, 32 * 1024)
-    const started = process.cpuUsage()
-    const masked = testables.maskAll(page, true)
-    const spent = process.cpuUsage(started)
-    const ms = (spent.user + spent.system) / 1000
-    assert.equal(masked, page, `${JSON.stringify(unit)}: a numeral page was changed by the masker`)
-    assert.ok(ms < 1500, `${JSON.stringify(unit)} of 32 KiB took ${Math.round(ms)} ms of CPU`)
+    while (page.length < bytes) page += unit
+    return page.slice(0, bytes)
+  }
+  const bestMs = (page, unit) => {
+    let best = Infinity
+    for (let i = 0; i < 3; i++) {
+      const started = process.cpuUsage()
+      const masked = testables.maskAll(page, true)
+      const spent = process.cpuUsage(started)
+      assert.equal(masked, page, `${JSON.stringify(unit)}: a numeral page was changed by the masker`)
+      best = Math.min(best, (spent.user + spent.system) / 1000)
+    }
+    return best
+  }
+  for (const unit of ["0 ", "1·", "12 34 "]) {
+    const smallMs = bestMs(build(unit, 8 * 1024), unit)
+    const bigMs = bestMs(build(unit, 32 * 1024), unit)
+    assert.ok(
+      bigMs < Math.max(smallMs, 150) * 10,
+      `${JSON.stringify(unit)}: 8 KiB took ${Math.round(smallMs)} ms and 32 KiB ${Math.round(bigMs)} ms of CPU at their best of three; the reading's work grows faster than the page`,
+    )
+    assert.ok(bigMs < 2500, `${JSON.stringify(unit)} of 32 KiB took ${Math.round(bigMs)} ms of CPU at its best of three`)
   }
 })
 

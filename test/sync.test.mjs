@@ -10645,7 +10645,7 @@ test("a key cut by inline markup is masked piece by piece on the terminal", () =
     assert.equal(arg(v), v, `ordinary markup was rewritten: ${JSON.stringify(v)} -> ${JSON.stringify(arg(v))}`)
 })
 
-test("a key glued to an over-chunk page still masks whole across the cut", () => {
+test("a key glued to an over-chunk page still masks whole across the cut", { timeout: 30_000 }, () => {
   // The chunked reading re-reads a 256-character carry so a key the cut split
   // is read whole. The page before the key is one unbroken word, and RUN
   // (alphanumerics) split it at the key's first "+": keyRun had no length
