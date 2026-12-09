@@ -17,7 +17,7 @@
 // preset in providers.json. This provider exists only to carry the sign-in the
 // check-in runs as.
 
-import { readFileSync, statSync } from "node:fs"
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
@@ -920,8 +920,29 @@ function configPath(dir) {
 // regular file is reported as EISDIR — there, and never going to be JSON —
 // which the callers already treat as "unreadable state, do not guess".
 const stateText = (path) => {
-  if (!statSync(path).isFile()) throw Object.assign(new Error(`${path} is not a regular file`), { code: "EISDIR" })
-  return readFileSync(path, "utf8")
+  // opened first and asked what it is through the descriptor it is read from,
+  // the way bin/sync.mjs's config reader does: a stat in front of the read
+  // left a window where a regular file was swapped for a named pipe and the
+  // read then waited for a writer that may never come — inside the host's
+  // hook, where the 25-second budget cannot fire. O_NONBLOCK makes a
+  // swapped-in pipe answer at once (refused just below), and nothing can be
+  // exchanged between the check and the read. The size ceiling matches the
+  // CLI reader's: a state file is a few kilobytes, and this read happens in
+  // the host's own process.
+  let fd
+  try {
+    fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
+    const st = fstatSync(fd)
+    if (!st.isFile()) throw Object.assign(new Error(`${path} is not a regular file`), { code: "EISDIR" })
+    if (st.size > 4 * 1024 * 1024) throw Object.assign(new Error(`${path} is larger than any magpie state file`), { code: "EFBIG" })
+    return readFileSync(fd, "utf8")
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd)
+      } catch {}
+    }
+  }
 }
 
 // configOf reads the user's overrides, hot each call so a change reaches the
@@ -948,8 +969,9 @@ function configOf(dir) {
     // `ELOOP` is the same shape: a link that points at itself is there and
     // cannot be read, and it is never going to be JSON either — the same
     // reasoning as EISDIR, and a file the user cannot open must not silently
-    // become the default window.
-    const denied = e && typeof e === "object" && (e.code === "EACCES" || e.code === "EPERM" || e.code === "EISDIR" || e.code === "ELOOP")
+    // become the default window. `EFBIG` (past the reader's size ceiling) is
+    // the same answer once more: there, unreadable-by-policy, never JSON.
+    const denied = e && typeof e === "object" && (e.code === "EACCES" || e.code === "EPERM" || e.code === "EISDIR" || e.code === "ELOOP" || e.code === "EFBIG")
     return denied ? undefined : {}
   }
 }
