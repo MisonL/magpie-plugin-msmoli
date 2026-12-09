@@ -5865,6 +5865,43 @@ export function planToPreset({ preset, accounts, force }) {
 
 // ---- execution
 
+// stalePlan compares the write's premise against the store as it is right
+// before the spawns. A plan is a snapshot of reads taken seconds earlier and
+// the writes follow it blindly: `plugin logout` signs out every account the
+// provider has, not just the one the plan names — an account signed in between
+// the snapshot and the logout is signed out silently, and the read-back (which
+// only counts what it sees afterwards) cannot tell it ever existed. `provider
+// key` writes the snapshot token — a re-login inside the window leaves a dead
+// token in the preset, and the read-back then finds exactly what it wrote and
+// answers ✓. `auth` is the fresh plugin-auth.json read (an object, undefined
+// when the file is gone, null when unreadable); the answer is a refusal line,
+// or null when the plan still holds.
+export function stalePlan(to, plan, auth) {
+  const cmd = plan.cmds[0]
+  const accounts = auth && typeof auth === "object" ? pluginAccounts(auth) : null
+  if (to === "plugin") {
+    if (plan.cmds.length > 1) {
+      // --force: exactly the one account the logout was planned against
+      if (accounts === null || accounts.length !== 1 || accounts[0].token !== cmd.also) {
+        const now = accounts === null ? "登录态读不出来了" : `现在有 ${accounts.length} 个账号`
+        return `计划之后插件登录变了（${now}），而这一步会 logout 登出该 provider 的全部账号——没有执行。请重跑同一条命令，按现在的状态重新计划。`
+      }
+      return null
+    }
+    // a single login runs only when no account exists; one signed in since
+    // the snapshot would become the second account the direction refuses
+    if (auth === undefined) return null
+    if (accounts === null) return `计划之后 plugin-auth.json 读不出来了——没有执行。先确认 magpie 正常运行，或备份后重试。`
+    if (accounts.length > 0) {
+      return `计划之后插件里登录了账号（${accounts.map((a) => arg(a.name)).join("、")}）——没有执行：这次 login 会变成第二个账号。请重跑同一条命令。`
+    }
+    return null
+  }
+  // to === "preset": the source token the plan carries must still be signed in
+  if (accounts !== null && accounts.some((a) => a.token === cmd.secret)) return null
+  return `计划之后插件里的令牌变了（${accounts === null ? "登录态读不出来" : "那把令牌已经不在了"}）——内置预设不会被写成一把已经不在的令牌，没有执行。请重跑同一条命令。`
+}
+
 // A multi-step sequence (--force's logout→login) failing midway: the logout
 // has already happened, so the user is signed out at this moment. Both a
 // timeout (r.error) and a nonzero exit code (r.status) must say this.
@@ -6462,15 +6499,15 @@ const wrapperTarget = (bin) => {
 
 // isWrapper is a path that is really a launcher — a file that begins with "#!".
 // Two bytes are enough, and a binary that cannot be read is not a wrapper.
+// The file is opened first and asked what it is through the descriptor it is
+// read from, the way wrapperTarget does: a stat in front of the open left a
+// window where the path was swapped for a named pipe and the open then waited
+// for a writer that may never come.
 const isWrapper = (bin) => {
-  try {
-    if (!statSync(bin).isFile()) return false
-  } catch {
-    return false
-  }
   let fd
   try {
-    fd = openSync(bin, "r")
+    fd = openSync(bin, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
+    if (!fstatSync(fd).isFile()) return false
     const head = Buffer.alloc(2)
     return readSync(fd, head, 0, 2, 0) === 2 && head[0] === 0x23 && head[1] === 0x21
   } catch {
@@ -6818,6 +6855,16 @@ export async function main({
       log(`  读的是：${arg(args.dir)}`)
       log(`  magpie 会写到：${binDir ? arg(binDir) : "它自己的默认目录（这里找不到现成的）"}`)
       log(`  magpie 的命令行没有 --dir。两处用同一个目录，或去掉 --magpie 让它自动探测。`)
+      return 1
+    }
+  }
+  // the plan is a snapshot of reads taken above; the store may have moved
+  // under it since (see stalePlan) — refuse rather than act on a premise that
+  // no longer holds
+  if (!args.dryRun) {
+    const raced = stalePlan(args.to, plan, readJson(join(dir, "plugin-auth.json"), exists))
+    if (raced) {
+      log(`✗ ${raced}`)
       return 1
     }
   }
