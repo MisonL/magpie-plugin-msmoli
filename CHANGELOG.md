@@ -424,6 +424,86 @@ All notable changes to this project are documented here. The format follows
   guard survives the binary vanishing between its two looks instead of
   surfacing a raw ENOENT.
 
+- An alias set while the hook ran is not written over: the name decision was
+  taken from a read at the start of the hook, and the sign-in re-read before
+  the write was not consulted — a `magpie accounts alias` landing between
+  the two reads was replaced by the server's nickname. The name is
+  re-decided from the copy the write is based on, and the write path
+  re-reads the sign-in once more right before writing, so a key pasted in
+  between is not replaced with the old one either.
+- A row whose amount will not read does not un-claim a day that was already
+  claimed: the daily rows are summed before the already-claimed branch
+  answers, and one unreadable sibling (`total_amount` not a number) threw
+  out of the sum into the hook's catch, so a day whose `daily_active` row
+  sat in the same page answered `failed` — the outcome the host retries
+  every half hour — and the card read "check-in failed" for the rest of the
+  day. With the claim on the page and its amount readable, a sibling rule's
+  unreadable row is left unsaid; an unclaimed day, or an unreadable
+  `daily_active` row, still refuses the sum.
+- A refused ledger page does not un-claim a day that was claimed: a later
+  page answering 401 while the day's numbers were unproven threw the dead
+  token through the walk and read as `failed` for a day that had landed.
+  The refusal is counted the way a courtesy page's already was (`refused`,
+  the walk ends, the numbers in hand are a floor), and the walk reads a 200
+  carrying `{"Code":401}` on a later page the way the first page's gate
+  does, so the expiry is reported instead of the host retrying a dead
+  token as a broken ledger.
+- A write-back that waits past its cap releases the name cooldown: the wait
+  answered `undefined` on timeout, which the read path reads as "no
+  answer" and the write path could not tell from a successful write, so
+  the cooldown stayed set and later asks skipped the write-back. The write
+  path passes a TIMEUP sentinel and the failed path frees the cooldown.
+- A config that is a link to itself (ELOOP) keeps the window off instead of
+  falling back to the default window: the error joined the catch-all `{}`,
+  which is "no overrides", and moved the claim to a time the user never
+  named. It is the same shape as EISDIR — there and unreadable, never JSON
+  — and takes the same answer (no wait: the next ask claims).
+- An `inactive` answer carries `signIn: "expired"` when the token was seen
+  refused (all three inactive exits), completing the field the other exits
+  report; `checkinOf` drops it, so the re-login ask rides the message and an
+  inactive day on a refused token reads as one to re-login rather than a
+  day that simply granted nothing.
+- A cancel that never settles no longer holds the hook: both refuse paths
+  awaited the body's `cancel()`, and a promise that never settles held
+  usage and check-in past their budgets. The cancel is asked for and its
+  rejection observed; the wait is not taken. A claim that lands on a token
+  the site then refuses says so on the card (`checkinOf` drops `signIn`,
+  so the refusal rides the message), and a body whose records are not rows
+  is a body this plugin does not understand, not junk to walk.
+- The streak is read from the page whose total matches as the walk grows:
+  `streakOf` stopped at the first page's row total, so a ledger that grew
+  while the walk ran was stopped a page early and a 4-day streak printed
+  as 3. A page's own total updates the count.
+- The card asks who refused on a 200 whose envelope carries code 401, the
+  question the HTTP 401 path already asked: a proxy's
+  `{"code":401,"message":"proxy authentication required","proxy":
+  "upstream"}` no longer reads as the token being refused, and a 403 that
+  names a proxy challenge (`WWW-Authenticate: Basic realm=corp`) is the
+  path's again, not ModelScope's risk control.
+- A control character can no longer reach the terminal through `mask()`: a
+  value in `plugin-auth.json` holding a mask shape followed by an ESC
+  sequence went out whole, and a terminal that reads `ESC [ 2 J` clears
+  the screen over the output the user was reading. It goes through the
+  control-character pass the other shapes already used.
+- A long output is read in chunks: `arg()` handed a whole value to
+  readings that each skip a body past 32 KiB, so a child process's verbose
+  error could mask a key at 30 075 characters and print the same key at
+  32 841 — the AWS secret, a split AWS id, a caps run and a UUID all went
+  out whole. The value is cut into chunks first (at a line break, else
+  whitespace, else the size), each read through `arg()`.
+- A key beside one of this tool's own masks is read on each side of the
+  mask: the guard recursed into the tail only, so "ghp_…!abcd…efg" printed
+  whole, and the word pass's own-mask guard judged what was left by a
+  narrower set of shapes than the pass uses, so a mixed-case or base64 key
+  beside a mask was skipped. Each side is judged and read on its own; the
+  guard asks `isKeyWord`. A failed caps join moves on by one word instead
+  of skipping the rest whole: the key after a run of capitals with no
+  digit in it ("ABCD ABCD … 12ABCD") was never the start of a read.
+- The publish gate also refuses a mode whose summary names cancelled
+  tests, not only failed ones; and it reads Node 18/22's `# pass N` TAP
+  summary — the engine floor is 18 — instead of watching a count it never
+  had.
+
 ## [0.3.0] - 2026-11-12
 
 The package release documented by this repository: two-site ModelScope
