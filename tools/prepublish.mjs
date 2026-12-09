@@ -105,24 +105,26 @@ for (const m of modes) {
     failed = true
     continue
   }
+  // the summary is parsed before the status check below: the plain run's
+  // count is the clock modes' "+1" base, and an exit-1 plain run still has
+  // one. Reading it only after the status gate left the base null on exactly
+  // the measured failure (2026-12-09, load 245: one slow-page CPU assertion
+  // in the plain mode), and the next clock mode filled the base with its own
+  // count — failed "no more than the plain run's 1153" against itself, with
+  // the message claiming its probe might not have run. The count is evidence
+  // either way: the checks below still turn a failed mode away on its own
+  // line, and the "+1" check can only turn modes away, so an early base
+  // cannot make a green gate.
+  // exit 0 is not enough: a run that found nothing is not a green suite
+  const passed = passedOf(out)
+  const skipped = skippedOf(out)
+  const present = passed + skipped
+  if (plain === null) plain = present
   if (r.status !== 0) {
     process.stdout.write(`FAILED: ${m.name} exited ${r.status}\n`)
     failed = true
     continue
   }
-  // exit 0 is not enough: a run that found nothing is not a green suite
-  const passed = passedOf(out)
-  const skipped = skippedOf(out)
-  const present = passed + skipped
-  // recorded even when this mode's own verdict turns it away below: the plain
-  // run is the first mode and a later mode's "+1" check compares against its
-  // count — a floor failure here once left the base null and the message read
-  // "no more than the plain run's null", and a failed plain run (measured
-  // 2026-12-09: one slow-page CPU assertion under load) left the next mode to
-  // fill the base with its own count, so it was judged against itself and
-  // failed as if its probe had not run. The count is evidence either way; a
-  // mode that fails below still fails the gate on its own line.
-  if (plain === null) plain = present
   if (failedOf(out) > 0) {
     process.stdout.write(`FAILED: ${m.name}: the summary names ${failedOf(out)} failing tests.\n`)
     failed = true
