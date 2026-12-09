@@ -56,6 +56,11 @@ All notable changes to this project are documented here. The format follows
   `$XDG_CONFIG_HOME` counts, and the snippet ignores a relative one), and the
   window-config pointer (the check-in guide, not the install guide).
 
+- A test now pins the card's one-width colon-grid rule: a timestamp-and-hash
+  pair with unequal groups is not a display cut and stays as written
+  (`1701234567890:abcdef123456` was masked whole with the rule removed).
+  The equal-width digest through the same reading keeps its mask.
+
 ### Fixed
 
 - Two keys printed side by side are two masks again on both doors: the seam

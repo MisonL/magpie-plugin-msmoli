@@ -16782,6 +16782,20 @@ test("a key cut one piece per line is masked on every door", () => {
   }
 })
 
+test("a colon pair of unequal groups is not a display cut and stays as written", () => {
+  // The colon-grid reading masks a uniform run: a display cuts its cells at a
+  // fixed width, and only the last cell may be short. A timestamp-and-hash
+  // pair whose groups are as wide as their own content is not that cut — and
+  // joined, it still reads as a digest, so without the one-width rule the
+  // pair was masked whole (measured on the rule removed:
+  // "1701234567890:abcdef123456" printed as "1701…3456"). The equal-width
+  // digest keeps masking through the same reading.
+  const pair = "id 1701234567890:abcdef123456 here"
+  assert.equal(testables.maskAll(pair, true), pair, `unequal colon groups were read as a cut: ${JSON.stringify(testables.maskAll(pair, true))}`)
+  const masked = testables.maskAll("key=9f8e:7d6c:5b4a:3928:1706:f5e4:d3c2:b1a0", true)
+  assert.equal(masked, "key=9f8e…b1a0", `the equal-width digest stopped masking through the same reading: ${JSON.stringify(masked)}`)
+})
+
 test("a digest cut by colons, a chain with plain tails, and a row of cells", () => {
   // Round eight, from the mask differential: a 32-character hex digest cut
   // into fours by a display's colons printed whole on both doors; a middot
