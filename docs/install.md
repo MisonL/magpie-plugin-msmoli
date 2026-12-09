@@ -87,11 +87,15 @@ npx magpie-plugin-msmoli --to-plugin   # copy the preset's key into the plugin
 ```
 
 From a GitHub install, run magpie's own copy instead. magpie keeps its files
-under `$XDG_CONFIG_HOME/magpie` when that is set (the installed default is
+under `$XDG_CONFIG_HOME/magpie` when that variable holds an absolute path (a
+relative value is ignored, the same as unset; the installed default is
 `~/.config/magpie`), so resolve the folder rather than hardcoding one:
 
 ```bash
-node "${XDG_CONFIG_HOME:-$HOME/.config}/magpie/plugins/node_modules/magpie-plugin-msmoli/bin/sync.mjs"
+cfg="${XDG_CONFIG_HOME:-$HOME/.config}"
+# a relative value is ignored, exactly as magpie ignores it
+case "$cfg" in /* | [A-Za-z]:[\\/]*) ;; *) cfg="$HOME/.config" ;; esac
+node "$cfg/magpie/plugins/node_modules/magpie-plugin-msmoli/bin/sync.mjs"
 ```
 
 From a clone, run `./bin/sync.mjs` (or `node bin/sync.mjs` on Windows and

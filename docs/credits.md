@@ -18,7 +18,7 @@ card does not present a floor as a fact: its line ends with
 `账单未读完，数字偏低`. A check-in in that state does not read "no grant" into
 a ledger it could not finish either — it answers `failed` and the host retries
 in half an hour. A day the ledger already shows claimed is the exception: the
-claim is a fact and there is nothing to touch, so an incomplete day answers
+claim is a fact and there is nothing to claim, so an incomplete day answers
 `done` with that floor and the same note.
 
 [Back to README](../README.md)

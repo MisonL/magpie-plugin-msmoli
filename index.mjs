@@ -7994,7 +7994,7 @@ export async function MsmoliPlugin(input) {
             // they care about — the time it will claim — rather than with
             // the word for why it hasn't yet. The config path is left out on
             // purpose: it repeats on every ask and ends up in screenshots,
-            // and it is in the README for whoever wants to change it.
+            // and it is in the check-in guide for whoever wants to change it.
             //
             // No countdown. The host keeps this line on the card until its
             // next ask, half an hour later, so "in about 8 minutes" outlives the

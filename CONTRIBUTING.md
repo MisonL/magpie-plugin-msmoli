@@ -567,8 +567,8 @@ versions. It is not submitted to the community marketplace.
   message verbatim under the red dot, so it is the only text the user sees for
   those hours; the line (a claim time, then the half-hourly re-ask) puts the
   answer before the reason. The config path stays out — it repeated
-  on every ask and ended up in users' screenshots — and lives in the install guide
-  (`docs/install.md`) instead. Nothing in it is relative: the card keeps the line until the next
+  on every ask and ended up in users' screenshots — and lives in the check-in
+  guide (`docs/checkin.md`) instead. Nothing in it is relative: the card keeps the line until the next
   ask, half an hour later, so a relative countdown is wrong for most of the
   time it is on screen.
   `test/plugin.test.mjs` reads the target back out of that line, so changing

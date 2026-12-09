@@ -10,17 +10,19 @@ this one reads the ledger around it:
 
 ```mermaid
 flowchart LR
-  A[Read today's EARN rows] -->|daily_active already there| D[done]
+  A[Read today's EARN rows] -->|daily_active there, name known| D[done]
+  A -->|daily_active there, name unknown| B
   A -->|not yet| B[Touch login/info]
   B --> C[Read the ledger again]
-  C -->|new grant| E[claimed]
-  C -->|nothing yet| F[look again in 30 min]
+  C -->|grant not in the baseline| E[claimed]
+  C -->|already claimed, no growth| D
+  C -->|not claimed, nothing granted| F[look again in 30 min]
 ```
 
 | Outcome | Meaning |
 |---|---|
-| `done` | already claimed today, with the day's total (plus anything the touch itself granted) |
-| `claimed` | this run claimed it, with the amount; a row that was there before the touch is never counted as this run's |
+| `done` | already claimed today and this run saw nothing new: the day's total is the one read before the touch (a day whose touch finds a grant it did not have answers `claimed` instead) |
+| `claimed` | a grant this run saw land that the baseline did not have — this ask's own touch, or one already on its way when an already-claimed day was touched for the name — with the amount; a row that was there before the touch is never counted as this run's |
 | `inactive` | the sign-in went through but nothing was granted (from noon on, checked once more 30 minutes later before it stands for the day) |
 | `failed` | nothing was claimed, including "not yet time" (see below) |
 

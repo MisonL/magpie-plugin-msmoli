@@ -4,13 +4,17 @@
 ModelScope account *you* sign in, and does nothing else. It is not an
 official ModelScope product; it is not affiliated with ModelScope, Alibaba or
 magpie, and it collects nothing about you. The token stays in magpie's own
-`plugin-auth.json`, and every request goes to the site the account signed in
-to.
+`plugin-auth.json`, and requests go only to ModelScope's own sites: the
+account's site (`modelscope.cn` or `modelscope.ai`) — after one probe of
+`modelscope.cn` when the account's site has not been recorded yet, where a
+token of the other site simply meets a 401.
 
 **The risk you are taking.** ModelScope has no check-in endpoint. The daily
 grant exists for a *real* website sign-in, and this plugin obtains it by
-calling `login/info` once a day with the browser's session cookie: a script
-posing as the browser, not a button the official client offers. ModelScope's
+calling `login/info` with the browser's session cookie — normally a single
+call claims the day, and a day that granted nothing is touched again on the
+host's half-hourly retries until it is settled: a script posing as the
+browser, not a button the official client offers. ModelScope's
 user agreement forbids plugins that interfere with the service (4.1.2(1)) and
 point farming with third-party tools (4.1.2(5)), and lets the platform freeze a
 user's benefits or blacklist them for abuse (2.3.1 and the credit rules). An

@@ -43,6 +43,19 @@ All notable changes to this project are documented here. The format follows
   verdicts are answered identically — a run of capitalised-word pieces is
   still the text's own.
 
+- The manual now matches the code where it did not: the check-in guide's
+  `done` row and flow chart (a day whose touch finds a grant it did not have
+  answers `claimed` with the growth, and an already-claimed day with an
+  unknown nickname touches once to read the name), the scope page's request
+  count for that day, the card's claim-time hint (it lasts until the target
+  minute, not until the grant lands), the risk page's site and call counts
+  (the first probe of an account with no recorded site goes to modelscope.cn,
+  and an unsettled day is touched again on the host's retries), the credits
+  exception's wording ("nothing to claim"), the nickname's first write (the
+  first ask after the window opens), the XDG folder note (only an absolute
+  `$XDG_CONFIG_HOME` counts, and the snippet ignores a relative one), and the
+  window-config pointer (the check-in guide, not the install guide).
+
 ### Fixed
 
 - Two keys printed side by side are two masks again on both doors: the seam

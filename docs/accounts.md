@@ -82,7 +82,9 @@ no name, so the first check-in that runs writes the nickname back as
 `accountId` on the same sign-in (the token is still stored once). Until then a
 fresh install shows `API key …a1b2`. A day already settled is not re-claimed,
 but the name is still worth a `login/info` read, so the nickname appears on
-the first ask after sign-in rather than with the next day's claim.
+the first ask after the check-in window opens rather than with the next day's
+claim (an ask before the window answers without sending anything, so there is
+no read to carry the name).
 
 To choose the name yourself, magpie's own alias wins:
 

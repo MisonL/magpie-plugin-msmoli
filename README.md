@@ -25,10 +25,12 @@ account's usage card. Works with both **modelscope.cn** and **modelscope.ai**.
 ● msmoli  Mison · 魔搭社区（国际版）        魔粒 0%  (今日用 0 / 领 300 · 余额 300)
 ```
 
-Before the day's check-in grant lands, the line ends with when it will:
+Before the check-in runs, the line ends with when it will:
 `今日用 0 / 领 0 · 余额 300 · 09:56 领取（北京时间）`. Credit of another kind
-(a promotion, a bind bonus already on the ledger) still shows in 领, and the
-hint stays until the check-in's own daily grant is there.
+(a promotion, a bind bonus already on the ledger) still shows in 领. The hint
+is there only before that minute: once it has passed — or once the ledger
+shows the check-in's own grant — the line drops it, and the claim lands on
+magpie's next ask.
 
 ## Contents
 

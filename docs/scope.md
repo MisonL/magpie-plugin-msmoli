@@ -5,9 +5,11 @@ The terms and risks are in
 
 - **Requests per day.** A check-in is three requests (ledger, touch, ledger);
   a day already claimed answers `done` in one ledger read when the nickname
-  is known, two otherwise (the second is the ledger after the touch — a grant
-  can land with it even on a day already claimed); a ledger that hasn't caught
-  up takes four. A run longer than one ledger page adds one read per page walked back,
+  is known, and otherwise touches (the touch is how the name is read) and
+  reads the ledger once more — a grant already on its way can land with that
+  touch, and the answer is then `claimed` with the growth, not `done`; an
+  unclaimed day whose ledger hasn't caught up takes four. A run longer than
+  one ledger page adds one read per page walked back,
   up to seven — only while the streak is still going at the oldest row. A day
   whose own rows fill a page (a busy account) reads the next page too, up to
   four more, for both the check-in and the card. Asks before the window send
