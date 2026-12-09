@@ -2237,6 +2237,7 @@ test("a grant's title from the ledger is sanitized before it reaches the card", 
       const r = await auth.checkin(async () => ({ type: "api", key: "ms-test" }))
       assert.equal(r.outcome, "done")
       assert.equal(/[\u0000-\u001f\u007f-\u009f]/.test(r.message), false, `control characters survived: ${JSON.stringify(r.message)}`)
+      assert.match(r.message, /注册并登录/, "the title's visible text is kept after the fold, not dropped with the controls")
     },
   )
 })
@@ -3449,6 +3450,7 @@ test("the target minute itself is due, not one minute short", async () => {
     async () => {
       await withWindow(["08:30", "10:00"], `${today} ${t.text}:00`, async () => {
         const r = await auth.checkin(async () => ({ type: "api", key: "ms-test" }))
+        assert.match(r.message, /登录已触达/, `at ${t.text} sharp the plugin must claim, not defer: ${JSON.stringify(r)}`)
         assert.doesNotMatch(r.message, /后自动领取/, `at ${t.text} sharp the plugin must claim, not defer: ${r.message}`)
       })
     },
@@ -3717,6 +3719,7 @@ test("a logged rejection that is not an Error does not print [object Object]", a
       async () => {
         await withClient.auth.checkin(async () => ({ type: "api", key: "ms-wbobj-0000-0000-0000-000000000014" }))
         const logged = logs.map((l) => l.body?.message ?? "").join("\n")
+        assert.equal(logs.length, 1, `the failed write went unreported: ${logs.length} log lines`)
         assert.doesNotMatch(logged, /\[object Object\]/)
       },
     )
@@ -7681,6 +7684,7 @@ test("a title and a nickname lose the padding around them before the card sees t
     },
     async () => {
       const r = await auth.checkin(async () => ({ type: "api", key: "ms-test" }))
+      assert.match(r.message, /（首次）/, `the title must arrive trimmed, not dropped: ${JSON.stringify(r.message)}`)
       assert.doesNotMatch(r.message, /（\s+首次\s+）/, `the title must arrive trimmed: ${JSON.stringify(r.message)}`)
     },
   )
@@ -10723,7 +10727,7 @@ test("no test creates a temp folder outside the tracked helper", async () => {
   // prefix are allowed (tmpDir and withNameDir, the latter cleans up after
   // itself).
   const self = readFileSync(fileURLToPath(import.meta.url), "utf8")
-  const raw = self.match(/mkdtempSync\(join\(tmpdir\(\), "/g) ?? []
+  const raw = self.match(/mkdtempSync\(join\(tmpdir\(\), ["'`]/g) ?? []
   assert.equal(raw.length, 0, `有 ${raw.length} 处直接用字面量前缀建临时目录，未经 tmpDir 登记，会泄漏`)
   // the same question for every test file in this folder, by scanning it: a
   // hard-coded list went stale on both sides — a newly added file was never
@@ -17138,6 +17142,9 @@ const auditLeaks = (cases) => cases.flatMap(([v, key]) => auditSinks.flatMap(([t
   const leak = leakOfKey(out, key)
   return leak ? [`${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)} (${leak})`] : []
 }))
+// the sink list is the pipeline's coverage: a door dropped from it turns
+// every "no leak" over the pipeline into a check of fewer doors (round 6)
+assert.deepEqual(auditSinks.map(([tag]) => tag), ["maskAll", "card", "name", "host", "arg", "scrub"], "a sink left the audit pipeline")
 
 test("a framed vendor key cut once has no clear seam", () => {
   // A key cut by one space/ tab / line break behind a NAME= frame was masked
@@ -17771,7 +17778,7 @@ test("an error text of megabytes still leaves the hook answering", () => {
       } catch (e) {
         assert.fail(`${name} rejected instead of answering: ${e?.message}`)
       }
-      assert.equal(typeof out, "object", `${name} did not answer with an object`)
+      assert.ok(out && typeof out === "object", `${name} did not answer with an object`)
     }
   })()
 })
@@ -17815,7 +17822,7 @@ test("a host that throws from type or key on the second read still gets an answe
         } catch (e) {
           assert.fail(`${name} rejected instead of answering: ${e?.message}`)
         }
-        assert.equal(typeof out, "object", `${name} did not answer with an object`)
+        assert.ok(out && typeof out === "object", `${name} did not answer with an object`)
       }
     }
   })()

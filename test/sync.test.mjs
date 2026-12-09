@@ -22,6 +22,7 @@ import {
   sameFolder,
   scrub,
   seamMerge,
+  stalePlan,
 } from "../bin/sync.mjs"
 
 // Fake token: the shape is right, but it is obviously not real (the sample in the README has the same shape)
@@ -47,7 +48,7 @@ test("a mask never prints a control character, even one stored in the key", () =
   // the output the user was reading.
   const esc = "abcd…" + "\u001b" + "[2J"
   const out = mask(esc)
-  assert.ok(!/[\u0000-\u001f\u007f]/.test(out), `a control character reached the terminal: ${JSON.stringify(out)}`)
+  assert.ok(!/[\p{Cc}]/u.test(out), `a control character reached the terminal: ${JSON.stringify(out)}`)
   assert.ok(out.includes("…"), `the mask was lost: ${JSON.stringify(out)}`)
   // an ordinary mask still reads as itself
   assert.equal(mask("ms-a…5555"), "ms-a…5555")
@@ -208,9 +209,43 @@ test("no plan ever prints a whole token", () => {
   ]
   for (const p of plans) {
     const text = p.lines.join("\n")
+    assert.ok(text.length > 0, "a plan with no lines says nothing")
     assert.ok(!text.includes(A), `a line leaked the preset token:\n${text}`)
     assert.ok(!text.includes(B), `a line leaked the plugin token:\n${text}`)
   }
+  // the negatives above would pass on a plan that simply dropped its
+  // key-bearing lines: the to-preset plan prints the preset's current key,
+  // and it is printed masked
+  assert.ok(plans[3].lines.join("\n").includes("…"), "the masked key went missing from the to-preset plan")
+})
+
+test("a plan whose premise moved between the snapshot and the run is refused", () => {
+  // stalePlan is the last read before the spawns: `plugin logout` signs out
+  // every account the provider has, and `provider key` writes the token the
+  // plan read seconds ago — a store that moved since (an account signed in,
+  // a re-login) is refused rather than acted on, and the read-back cannot
+  // see what a logout removed. Measured 2026-12-09 (round 6): the window
+  // between the plan's read and the spawn was unguarded.
+  const one = (token, name = "msmoli") => ({ [name]: { type: "api", key: token } })
+  const force = planToPlugin({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
+  assert.equal(force.cmds.length, 2, "the force plan is logout + login")
+  assert.equal(stalePlan("plugin", force, one(B)), null, "the planned account is still the only one")
+  assert.match(stalePlan("plugin", force, one(A)), /现在有 1 个账号/, "a different account is not the one the logout was planned against")
+  assert.match(stalePlan("plugin", force, null), /读不出来/, "an unreadable store refuses a force replace")
+  assert.match(
+    stalePlan("plugin", force, { ...one(B), "msmoli#2": { type: "api", key: A } }),
+    /现在有 2 个账号/,
+    "a second account signed in since would be signed out by logout",
+  )
+  const login = planToPlugin({ preset: presetOf(A), accounts: [], force: false })
+  assert.equal(login.cmds.length, 1, "the empty-store plan is a single login")
+  assert.equal(stalePlan("plugin", login, undefined), null, "still no store is still no account")
+  assert.equal(stalePlan("plugin", login, {}), null, "an empty store is still no account")
+  assert.match(stalePlan("plugin", login, one(B)), /登录了账号/, "an account signed in since turns the login into a second account")
+  const preset = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
+  assert.equal(stalePlan("preset", preset, one(B)), null, "the snapshot token is still signed in")
+  assert.match(stalePlan("preset", preset, one(A)), /令牌变了/, "a re-login makes the snapshot token dead")
+  assert.match(stalePlan("preset", preset, null), /读不出来/, "an unreadable store refuses the write")
 })
 
 // ---- detection
@@ -1281,7 +1316,7 @@ test("a read-back that cannot read the file says so by name, not 'not found'", a
       })
       const text = out.join("\n")
       assert.equal(code, 1, text)
-      assert.match(text, new RegExp(`${file.replace(".", "\\.")} 读不出来`), `the read-back must name ${file}: ${text}`)
+      assert.match(text, new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} 读不出来`), `the read-back must name ${file}: ${text}`)
       assert.match(text, /写入已执行/, `and say the write may have landed: ${text}`)
       assert.doesNotMatch(text, /没找到目标/, "unreadable is not 'the token is not there'")
     } finally {
@@ -4289,7 +4324,10 @@ test("a file that is there but unreadable is refused with the don't-guess line",
         },
       })
       assert.equal(code, 1, c.name)
-      // the header (the config folder) comes first; the refusal itself is the last two lines
+      // the header (the config folder) comes first; the refusal itself is the
+      // last two lines — and nothing else: an extra line between them is a
+      // message nobody reviewed
+      assert.equal(out.length, 3, `${c.name}: three lines, got ${JSON.stringify(out)}`)
       const tail = out.slice(-2)
       assert.equal(tail.length, 2, `${c.name}: both lines, got ${JSON.stringify(out)}`)
       assert.match(tail[0], /存在但读不出来|存在但|不是列表/, `${c.name}: the first line says which file and why`)
@@ -5151,7 +5189,7 @@ test("a read-back that is the wrong shape is 'cannot read', not 'not found'", as
       })
       const text = out.join("\n")
       assert.equal(code, 1)
-      assert.match(text, new RegExp(`${file.replace(".", "\\.")} 读不出来`), `${to}:\n${text}`)
+      assert.match(text, new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} 读不出来`), `${to}:\n${text}`)
       assert.doesNotMatch(text, /没找到目标/, `${to}:\n${text}`)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -7670,8 +7708,10 @@ const assertKept = (actual, secret, what) => {
   let threw = false
   try {
     assertKept("see AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE", "self-check")
-  } catch {
-    threw = true
+  } catch (e) {
+    // only the helper's own failure counts: a TypeError inside it would
+    // satisfy a bare boolean just the same
+    threw = String(e?.message ?? "").includes("原样保留了")
   }
   assert.ok(threw, "assertKept stopped failing on a kept secret")
 }
@@ -8673,6 +8713,12 @@ const leakOfKey = (out, key) => {
   }
   return ""
 }
+// the oracle must recognise a leak, or every "no material left" assertion
+// over it is vacuous: a helper stubbed to return "" made the whole masking
+// suite green on a tree that leaks (the plugin test file's copy carries the
+// same two \u2014 round 6 found this one had been trusted, not pinned)
+assert.equal(leakOfKey("see AKIAIOSFODNN7EXAMPLE here", "AKIAIOSFODNN7EXAMPLE"), "akiaiosf", "the leak oracle stopped recognising leaks")
+assert.equal(leakOfKey("see AKIA\u2026MPLE here", "AKIAIOSFODNN7EXAMPLE"), "", "the leak oracle counts a mask's own ends as a leak")
 
 test("a key written as a grid of equal cells is masked in the argument and the scrub", () => {
   const cases = [
