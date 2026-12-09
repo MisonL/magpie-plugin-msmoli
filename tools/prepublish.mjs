@@ -114,6 +114,15 @@ for (const m of modes) {
   const passed = passedOf(out)
   const skipped = skippedOf(out)
   const present = passed + skipped
+  // recorded even when this mode's own verdict turns it away below: the plain
+  // run is the first mode and a later mode's "+1" check compares against its
+  // count — a floor failure here once left the base null and the message read
+  // "no more than the plain run's null", and a failed plain run (measured
+  // 2026-12-09: one slow-page CPU assertion under load) left the next mode to
+  // fill the base with its own count, so it was judged against itself and
+  // failed as if its probe had not run. The count is evidence either way; a
+  // mode that fails below still fails the gate on its own line.
+  if (plain === null) plain = present
   if (failedOf(out) > 0) {
     process.stdout.write(`FAILED: ${m.name}: the summary names ${failedOf(out)} failing tests.\n`)
     failed = true
@@ -129,11 +138,6 @@ for (const m of modes) {
     failed = true
     continue
   }
-  // recorded before the floors below can turn this mode away: the plain run is
-  // the first mode, and a later mode's "+1" check compares against its count —
-  // a floor failure here left the base null and the message read "no more than
-  // the plain run's null"
-  if (plain === null) plain = present
   if (!Number.isFinite(passed) || present < MIN_TESTS) {
     process.stdout.write(`FAILED: ${m.name}: the summary reports ${Number.isFinite(passed) ? `${present} tests (${passed} passing, ${skipped} skipped)` : "no test count"}, below the ${MIN_TESTS} floor; the suite did not run.\n`)
     failed = true
