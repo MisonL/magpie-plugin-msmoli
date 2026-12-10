@@ -23,11 +23,26 @@ const { windowOf, streakOf, plan, json } = testables
 // MSMOLI_FAKE_NOW moves the whole suite's clock, for checking that no test
 // depends on the day it runs: the check-in target is a hash of the day, so a
 // fixed-clock assertion would pass today and fail on some other date.
+// The clock advances (tests and the plugin measure with it) but never leaves
+// the Beijing day it started in. A shifted run whose clock crossed a Beijing
+// midnight after today/tomorrow were read below stamped its fixtures with one
+// day while the plugin counted rows on the next: measured with an offset
+// 200 ms before midnight, 1-4 of the 27 date-sensitive tests failed on every
+// try, the count depending on how long the machine took to get there.
+// Clamping at the day's last millisecond leaves the offset the gate ships
+// (08:00, sixteen hours from either edge) bit-identical, and covers a plain
+// run that starts inside the last moment of a Beijing day the same way. (The
+// ticking clock shim is left unwrapped: it reads this file's stack frames to
+// decide what to tick, and a wrapper here would make the plugin's own reads
+// tick with it.)
 const SHIFT = Number(process.env.MSMOLI_FAKE_NOW ?? NaN)
-if (Number.isFinite(SHIFT)) {
-  const realNow = Date.now
-  const LOAD = realNow()
-  Date.now = () => SHIFT + (realNow() - LOAD)
+const DAY_MS = 86_400_000
+const nativeNow = Date.now
+const LOAD = nativeNow()
+const ANCHOR = Number.isFinite(SHIFT) ? SHIFT : LOAD
+if (Date.name !== "TickingDate") {
+  const dayCap = Math.floor((ANCHOR + 8 * 3600e3) / DAY_MS) * DAY_MS - 8 * 3600e3 + DAY_MS - 1
+  Date.now = () => Math.min(dayCap, ANCHOR + (nativeNow() - LOAD))
 }
 
 // The two clock modes prepublish and CI run are only worth their name if the
@@ -1156,7 +1171,7 @@ test("a token both sites refuse is expired, and says so", async () => {
 test("both sites refusing in different shapes still name neither site", async () => {
   // measured: CN answers HTTP 401, INT answers HTTP 200 with Code 401 in the
   // envelope. Both are the site refusing the token in ModelScope's own words
-  // (README reads a 200/Code401 body as a refusal), but only the 401 status
+  // (scope.md reads a 200/Code401 body as a refusal), but only the 401 status
   // reached the "every site refused" verdict — the mixed shapes named the
   // domestic site, telling the user the token was fine on the other one.
   testables.sites.clear()
@@ -1327,7 +1342,7 @@ test("what the two sites say is ranked by what it says, not by which was asked f
     }
     const u = await withUrlFetch(responses, async () => auth.usage(async () => ({ type: "api", key: c.token })))
     assert.match(u.error, /风控/, `${c.name}: the 403 is the answer that names the token: ${u.error}`)
-    assert.match(u.error, /HTTP 403/, `${c.name}: and the status code the README promises: ${u.error}`)
+    assert.match(u.error, /HTTP 403/, `${c.name}: and the status code troubleshooting.md promises: ${u.error}`)
     assert.equal(u.signIn, "", `${c.name}: a 403 is not a bad token`)
   }
   testables.sites.clear()
@@ -2392,7 +2407,7 @@ test("a 403 is risk control, not a token that expired", async () => {
         if (at === "balance") assert.ok(said, `usage should report the refusal at ${at}`)
         else said = ledgerFailure(u)
         assert.match(said, /风控/, `${at}: the message should name the refusal`)
-        assert.match(said, /HTTP 403/, `${at}: and the status code the README promises: ${said}`)
+        assert.match(said, /HTTP 403/, `${at}: and the status code troubleshooting.md promises: ${said}`)
         assert.notEqual(u.signIn, "expired", `${at}: a 403 must not mark the sign-in expired`)
       },
     )
@@ -2446,7 +2461,7 @@ test("the cap counts bytes, whichever way the body arrives", async () => {
 })
 
 test("the body cap is 256 KiB: one byte over is refused, the cap itself is not", async () => {
-  // The README states the number ("read to at most 256 KiB"), so the boundary
+  // scope.md states the number ("read to at most 256 KiB"), so the boundary
   // is a promise, not an implementation detail. A cap written 257 KiB lets a
   // 256 KiB + 1 body through; one written `>=` refuses the cap itself. Both
   // are one-character edits no other test distinguishes — 300KB fixtures pass
@@ -3029,7 +3044,7 @@ test("a day whose only credit is a bind bonus still says when the check-in will 
   // the hint is about the check-in's own daily grant; a bind bonus is a daily
   // rule in the ledger aggregation (it counts toward 领), but it is not the
   // claim's grant, and a day whose only credit is one still has its claim
-  // ahead — README says the hint stays until the check-in's own grant lands
+  // ahead — checkin.md says the hint stays until the check-in's own grant lands
   const bind = { gmt_created: today, type: "EARN", rule_key: "aliyun_bindlogin", title: "绑定阿里云账号", total_amount: 50 }
   await withWindow(["08:30", "10:00"], `${today} 07:30:00`, async () => {
     await withFetch(
@@ -3303,7 +3318,7 @@ test("the check-in budget is 25 seconds: one fewer still has a millisecond left"
   // refuses the touch there just as 25 does — and so would 24.999. Only a
   // spend just short of 25 s tells them apart: at 24_999 ms there is 1 ms
   // left, `left <= 0` is false, and the touch goes out. The constant is
-  // documented as 25 seconds, and the README says so.
+  // documented as 25 seconds, and scope.md says so.
   for (const [spend, wantTouch] of [
     [24_999, true],
     [25_000, false],
@@ -3378,7 +3393,7 @@ test("windowOf caps the end at 23:00, whatever the configured end", () => {
   assert.deepEqual(windowOf({ checkinWindow: ["22:00", "23:00"] }), { start: 22 * 60, end: 23 * 60 })
   // and the default itself is the documented 08:30-10:00, not merely
   // somewhere near it: the window a config-less install gets is the one the
-  // README names, and its end written one minute late is invisible to every
+  // checkin.md names, and its end written one minute late is invisible to every
   // test that only says "inside the window"
   assert.deepEqual(windowOf({}), { start: 8 * 60 + 30, end: 10 * 60 }, "no setting at all is the documented default")
 })
@@ -4166,7 +4181,7 @@ test("a usage read that meets a dead token marks the sign-in expired, at either 
   // usage touches balance first, then the ledger; a 401 at either one means
   // the token is no good, and magpie only signs the account out if the hook
   // says so. The card's wording is the same at both steps and says the status
-  // code, which is what the README's troubleshooting row promises — the
+  // code, which is what troubleshooting.md's 401 row promises — the
   // ledger path used to answer a bare "HTTP 401" while the check-in said
   // the token was invalid or not from the CN site (HTTP 401), so the one
   // condition had two texts.
@@ -5516,8 +5531,8 @@ test("a key pasted with whitespace around it is the same key", async () => {
   }
 })
 
-test("every request is made as the browser the README says it is", async () => {
-  // README: "a browser UA and a Referer are enough". The plugin's sign-in is
+test("every request is made as the browser checkin.md says it is", async () => {
+  // checkin.md: "a browser UA and a Referer are enough". The plugin's sign-in is
   // the site's own web session, and the endpoints were measured answering
   // exactly this shape; a bare fetch UA is the one thing known to get a
   // different answer. Nothing asserted either header — dropping one, or
@@ -5811,7 +5826,7 @@ test("a balance field that is missing or not a number is a failure, not 0", asyn
   // as 0 is the definite-and-wrong conclusion the data guard above exists to
   // prevent, one field further in.
   //
-  // The two wordings are two different causes, and the README names both: the
+  // The two wordings are two different causes, and troubleshooting.md names both: the
   // field is not there (absent, null, blank) versus the field is there and is
   // not a number. `v === undefined || v === null` closed to `&&` is never
   // true, so a null or an absent field drops to the second wording — a
@@ -7075,7 +7090,7 @@ test("a runtime that words its own abort still reads as a timeout", { timeout: 2
 test("with no directory and no XDG_CONFIG_HOME, the config comes from ~/.config/magpie", async (t) => {
   // The other half of the sentence the XDG test finishes: an installed magpie
   // keeps its files in ~/.config/magpie when XDG says nothing, and that is the
-  // folder the README tells a user to write msmoli.json into. Nothing asserted
+  // folder checkin.md tells a user to write msmoli.json into. Nothing asserted
   // the name of that folder — read the wrong one, the user's window is
   // silently the default, with their file sitting where they were told.
   // Both spellings of "home" are set because the runtimes read different ones:
@@ -11625,7 +11640,7 @@ test("a hanging fresh read is capped by the budget, not by the fixed wait", asyn
   // host's store lock and can hang. Its cap is min(WRITE_WAIT_MS, what is left
   // of the hook budget) — the same rule as the write's. A cap that ignored the
   // budget (a fixed 3s) would hold a hook with 500ms left for 3 more seconds,
-  // past the number the README promises. Measured on the wall clock, because
+  // past the number scope.md promises. Measured on the wall clock, because
   // the injected skew is what makes the budget small and would also distort a
   // Date.now-based measurement.
   // same anchor-and-advance as the write-cap test above: the ticking-clock
@@ -12856,7 +12871,7 @@ test("a sign-in that never answers is cut at the hook's own budget", { timeout: 
   // The budget starts when the hook does, so the first getAuth is inside it:
   // a store lock held by another process could otherwise hold the sign-in
   // for longer than the whole hook is allowed to run, and the host's answer
-  // would arrive after the number the README promises. A clock shift is not
+  // would arrive after the number scope.md promises. A clock shift is not
   // enough to show this — the bound is armed with what is left at the moment
   // getAuth is called — so a hand-advanced timer stands in for the 25s.
   const clock = fakeClock()
@@ -13484,7 +13499,7 @@ test("a display cut short of the digit floor is still a cut of a key on the card
   // Round 12 disclosed these as uncovered: "AKIAIOSF…MPLE" and "ghp_AbCd…QrSt"
   // are a key's first eight and last four characters, and "wJalrXUt…EKEY" the
   // same cut with no vendor front. None keeps a digit, so cutOfWord's digit
-  // floor left each as written — while the README promises the display's cut
+  // floor left each as written — while privacy.md promises the display's cut
   // value is masked on both doors. The evidence is the front glued to key
   // material, or letters that alternate case the way an id's do ("wJalrXUt"
   // flips three times in eight characters; "HelloWorld" and "parseJWTToken"
@@ -15959,7 +15974,7 @@ test("a value whose toString throws is answered as empty text, not a rejection",
 })
 
 test("a 16-character hex digest cut once by a space or a colon is masked", () => {
-  // README: a key cut once with single spaces is read across them; the 20
+  // privacy.md: a key cut once with single spaces is read across them; the 20
   // character floor on a cut stopped at two 8-character halves, and the
   // digest printed whole on every card door while the terminal masked it.
   const key = "9f8e7d6c5b4a3928"
@@ -15979,7 +15994,7 @@ test("a 16-character hex digest cut once by a space or a colon is masked", () =>
 })
 
 test("a spaced bar with blanks on both sides is a cut, not a table", () => {
-  // README names the spaced bar as a cut's spelling; the pair reading took at
+  // privacy.md names the spaced bar as a cut's spelling; the pair reading took at
   // most one blank each side, so "AKIAIOSFOD  |  NN7EXAMPLE" and a UUID cut
   // that way printed whole on the card, in hostText and on the terminal.
   const cases = [
@@ -17372,7 +17387,7 @@ test("SendGrid and Slack application keys in queries are masked whole", () => {
   const cases = []
   for (const key of ["SG.AbCd1234EfGh.IjKl9012MnOp3456QrSt7890", "xapp-1-A012B3C4D5E-1111222233334-abcd1234efgh5678"]) {
     // (the key is a word of its own after the frame, not glued to a path: a
-    // value that starts like a path keeps its shape, the README's own rule)
+    // value that starts like a path keeps its shape, install.md's own rule)
     for (const frame of ["https://example.com/?token=", "open /var/log/app.log: denied "]) cases.push([frame + key + "&x=1", key])
   }
   assert.deepEqual(auditLeaks(cases), [])
@@ -18610,7 +18625,7 @@ test("a value written with a truncation mark in its middle is read joined", () =
 })
 
 test("a key cut by three or four blanks is masked on every door, and a table's columns are not", () => {
-  // README: "cells separated by a tab, four spaces or a spaced bar". The run
+  // privacy.md: "cells separated by a tab, four spaces or a spaced bar". The run
   // readings take a gap of one or two characters; a wide gap is read only
   // when the joined value is a key of a front-led or slashed shape, so a
   // status line's columns stay as written.
@@ -18635,7 +18650,7 @@ test("a key cut by three or four blanks is masked on every door, and a table's c
 })
 
 test("a key written four pieces and its tail, and a table of four blanks, are told apart", () => {
-  // the README's own "A· K· I· A· …" spelling is four single pieces and the
+  // privacy.md's own "A· K· I· A· …" spelling is four single pieces and the
   // rest of the key; a sentence of four short words is not
   assert.equal(testables.maskAll("A K I A IOSFODNN7EXAMPLE", true), "AKIA…MPLE")
   for (const v of ["a b c d the team", "A B C D hello", "x y z w notes"]) {
@@ -18852,7 +18867,7 @@ test("a line of capitals without a digit is prose, not a key without its spaces"
   // the capitals reading joins a run of capitals and digits. An all-capitals
   // body needs a capital beside a digit ("AKIA…7"), the rhythm a vendor key
   // keeps; without that rule a heading of capitals joins into a 38-character
-  // "key" and prints as "SEED…ENCE". The README's own install list is past the
+  // "key" and prints as "SEED…ENCE". A heading of capitals like this one is past the
   // reading's join cap and must stay as written too.
   const prose = [
     "SEE DOCUMENTATION CONFIGURATION REFERENCE",
@@ -19130,7 +19145,7 @@ test("a key written as a path's segments is masked whole, and the folders stay",
       assert.equal(leakOfKey(out, joined), "", `${sink} left key material: ${JSON.stringify(out)}`)
     }
   }
-  // the README's own example keeps its folder (the card's mask is its own
+  // install.md's own example keeps its folder (the card's mask is its own
   // four-and-four; the CLI's keeps eight)
   const readme = testables.cardText("--dir /tmp/ghp_16C7e42F292c6912E7710c838347Ae178B4a")
   assert.ok(readme.startsWith("--dir /tmp/ghp_"), `the folder went with the mask: ${readme}`)

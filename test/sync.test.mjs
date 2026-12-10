@@ -3121,7 +3121,7 @@ test("a first login that leaves two accounts is not a failed logout", async () =
 
 test("a first login that leaves a second token behind is a failed read-back", async () => {
   // the one-step rule above is about the same token kept twice (the store's
-  // own duplicate). Another token in the store is a second account the README
+  // own duplicate). Another token in the store is a second account install.md
   // promises the tool never adds by accident: measured, a launcher that wrote
   // two different accounts was answered "✓ 完成" and exit 0.
   const dir = mkdtempSync(join(tmpdir(), "msmoli-oneplan2-"))
@@ -6570,7 +6570,7 @@ test("a token cut by a space is still masked whole past 32 KiB of a key path", {
     ["aB3dE5fG7hJ9kL1mN3pQ5r S7tU9vW1xY3z9", "aB3d…Y3z9"],
   ]) {
     // (32 KiB is the bound the readings share: a line longer than that is
-    // the per-word pass's, as the README says)
+    // the per-word pass's, as privacy.md says)
     for (const line of [key + " " + prose, prose + " " + key]) {
       const out = arg(line)
       assert.ok(out.includes(want), `${JSON.stringify(key)} on a 32 KiB line: ${JSON.stringify(out.slice(0, 80))}…`)
@@ -7049,6 +7049,9 @@ test("--to-preset refuses an international-site token", () => {
     assert.equal(p.action, "refuse", `force=${force}: ${p.action}`)
     assert.equal(p.cmds.length, 0, `force=${force}: a write was still planned`)
     assert.ok(p.lines.join("\n").includes("国际站"), `force=${force}: the plan does not name the site`)
+    // the remedy for an .ai token is its own provider; the site-record advice
+    // belongs to the hand-edited branch below
+    assert.ok(p.lines.join("\n").includes("api-inference.modelscope.ai"), `force=${force}: the plan does not name the provider remedy`)
   }
   // a domestic account is unaffected, and a site left off is not evidence of
   // the international one: only a probe-confirmed .ai account refuses
@@ -7062,6 +7065,12 @@ test("--to-preset refuses an international-site token", () => {
   assert.equal(odd.action, "refuse")
   assert.ok(odd.lines.join("\n").includes("的站点记录不是国内站"), odd.lines.join("\n"))
   assert.ok(!odd.lines.join("\n").includes("国际站"), "neither line of the fallback names the international site")
+  // and the advice it does carry is the site-record one — pinned whole,
+  // because the old assertion's "not 国际站" shape let any replacement text
+  // pass, including the .ai provider remedy this branch must not give
+  assert.ok(odd.lines.join("\n").includes("plugin-auth.json"), "the fallback advice names the file to inspect")
+  assert.ok(odd.lines.join("\n").includes("site 记录"), "the fallback advice names the site record")
+  assert.ok(!odd.lines.join("\n").includes("api-inference.modelscope.ai"), "the fallback advice does not point at the .ai provider")
 })
 
 test("a same token answers noop before the international site's opinion", () => {
@@ -8007,7 +8016,7 @@ test("a token cut by a space is still masked whole on a 32 KiB line", () => {
   // and the per-word pass has no join of them: the first 21 characters of an
   // AWS secret went out as written. The walk is linear, so it runs to the same
   // 32 KiB bound the other whole-text readings use; past that the per-word
-  // pass still masks a key stored as whole words (the README says so).
+  // pass still masks a key stored as whole words (privacy.md says so).
   const secret = "wJalrXUtnFEMI/K7MDENGbPxRfiCYEXAMPLEKEY"
   const cut = "wJalrXUtnFEMI/K7MDENG bPxRfiCYEXAMPLEKEY"
   const padded = `${cut} ${"a".repeat(32 * 1024 - cut.length - 1)}`
@@ -8042,7 +8051,7 @@ test("a path after a word keeps its shape, and a key in it is still masked", () 
   // The temp folder's own segment carried a digit and a case mix
   // ("q19jry150l16…"), and splitKeys' slash joins read the path's segments as
   // one cut key: "spawnSync /var…XXXX/nope/magpie ENOENT" masked the folder
-  // against the README's promise that a path keeps its shape. The same promise
+  // against privacy.md's promise that a path keeps its shape. The same promise
   // binds when the path is a sentence's word, not the whole value.
   const p = "/var/folders/hq/q19jry150l16g9vv0p0s7d380000gn/T/magpie-two-line-XXXX/nope/magpie"
   for (const v of [`spawnSync ${p} ENOENT`, `open ${p} failed`, p]) {
@@ -9048,7 +9057,7 @@ test("an AWS secret key with slashes is masked whole", () => {
 })
 
 test("a path with a vendor front on a folder keeps the folders readable", () => {
-  // The README promise: a key printed as part of a path keeps the path's
+  // The promise install.md makes: a key printed as part of a path keeps the path's
   // shape. The folder names stay; the key is masked from its own front, not
   // from four characters behind it.
   const key = "glpat-AbCd1234EfGh5678"
@@ -9940,7 +9949,7 @@ test("a SIGTERM with stderr already closed still exits 143", { timeout: 40_000 }
 })
 
 test("a key cut by three or four blanks is masked on the terminal too", () => {
-  // README promises the same reading for a key cut by four spaces; splitKey
+  // privacy.md promises the same reading for a key cut by four spaces; splitKey
   // and maskCut take one to three, so the CLI reads a wide gap in one pass of
   // its own (wideCutCli), and only for a value of a front-led or slashed shape
   for (const v of [
@@ -10340,7 +10349,7 @@ test("a key written as a path's segments is masked on the terminal, and the fold
 })
 
 test("a cut inside a tag pair keeps the tags, and a closing entity stays whole", () => {
-  // README: the tags print as typed and the value between them is masked.
+  // privacy.md: the tags print as typed and the value between them is masked.
   // The word readings took the tags with the value ("<code…code>"), and a
   // name=value with an entity closing ate the entity's "&".
   const cases = [
@@ -10510,7 +10519,7 @@ test("a key the display cut into path segments is masked on the terminal", () =>
       assert.ok(out.startsWith(lead), `${sink} took the folders into the mask: ${JSON.stringify(out)}`)
     }
   }
-  // ordinary paths and the README's own example keep their shape
+  // ordinary paths and privacy.md's own example keep their shape
   for (const [v, want] of [
     ["/Users/mison/Documents/Newproject/file.txt", "/Users/mison/Documents/Newproject/file.txt"],
     ["/var/log/App2024/Backup2023", "/var/log/App2024/Backup2023"],
@@ -10971,7 +10980,7 @@ test("a long vendor front inside a path is masked with its body", () => {
   // six-letter front plus the four characters the mask keeps is ten
   // contiguous characters ("sk_live_AbCd" folds to "skliveabcd"), so the
   // path's own output leaked (measured 2026-12-06). Four-letter fronts keep
-  // their folder as the README promises; a six-letter front is masked from
+  // their folder as install.md promises; a six-letter front is masked from
   // its first character.
   const keys = [
     "sk_live_AbCd1234EfGh5678IjKl901",
@@ -10997,7 +11006,7 @@ test("a long vendor front inside a path is masked with its body", () => {
   ]) {
     assert.equal(leakOfKey(out, sg), "", `${tag} left key material: ${JSON.stringify(out)}`)
   }
-  // a four-letter front keeps the folder reading, as the README promises
+  // a four-letter front keeps the folder reading, as install.md promises
   for (const v of ["/tmp/ghp_16C7e42F292c6912E7710c838347Ae178B4a", "/Users/someone/Documents/SomeLongDirectoryName"])
     assert.ok(arg(v).startsWith(v.split("/").slice(0, -1).join("/")), `the folder was rewritten: ${JSON.stringify(v)} -> ${JSON.stringify(arg(v))}`)
   // and the path's own output is not read again as a display cut
