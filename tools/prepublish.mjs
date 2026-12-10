@@ -100,26 +100,30 @@ for (const m of modes) {
     process.stdout.write(`SKIPPED: ${m.name}: ${m.cmd} is not installed; CI covers this mode.\n`)
     continue
   }
-  if (r.error) {
-    process.stdout.write(`FAILED: ${m.name}: ${r.error.message}\n`)
-    failed = true
-    continue
-  }
-  // the summary is parsed before the status check below: the plain run's
-  // count is the clock modes' "+1" base, and an exit-1 plain run still has
-  // one. Reading it only after the status gate left the base null on exactly
-  // the measured failure (2026-12-09, load 245: one slow-page CPU assertion
-  // in the plain mode), and the next clock mode filled the base with its own
-  // count — failed "no more than the plain run's 1153" against itself, with
-  // the message claiming its probe might not have run. The count is evidence
-  // either way: the checks below still turn a failed mode away on its own
-  // line, and the "+1" check can only turn modes away, so an early base
-  // cannot make a green gate.
+  // the summary is parsed before every failure branch below: the plain run's
+  // count is the clock modes' "+1" base, and a plain run that failed — by
+  // exit code, a spawn error, or anything else — still has one. Reading it
+  // only after those gates left the base null on exactly the measured
+  // failure (2026-12-09, load 245: one slow-page CPU assertion in the plain
+  // mode; 2026-12-10: the spawn-error branch was still above this block),
+  // and the next clock mode filled the base with its own count — failed "no
+  // more than the plain run's 1153" against itself, with the message
+  // claiming its probe might not have run. The count is evidence either
+  // way: the checks below still turn a failed mode away on its own line,
+  // and the "+1" check can only turn modes away, so an early base cannot
+  // make a green gate. A spawn error leaves `out` empty, the count parsers
+  // yield NaN, and every comparison downstream is then false — the mode has
+  // already failed on its own line, so nothing can pass on that.
   // exit 0 is not enough: a run that found nothing is not a green suite
   const passed = passedOf(out)
   const skipped = skippedOf(out)
   const present = passed + skipped
   if (plain === null) plain = present
+  if (r.error) {
+    process.stdout.write(`FAILED: ${m.name}: ${r.error.message}\n`)
+    failed = true
+    continue
+  }
   if (r.status !== 0) {
     process.stdout.write(`FAILED: ${m.name} exited ${r.status}\n`)
     failed = true
