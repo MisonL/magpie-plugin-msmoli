@@ -83,6 +83,17 @@ let plain = null
 // tarball, and the npm that installs and packs this package is the one that
 // runs it.)
 const nodeCmd = (cmd) => (cmd === "node" ? process.execPath : cmd)
+// The plain environment, with the shifted clock's variable removed: a
+// developer shell that exported MSMOLI_FAKE_NOW would turn the plain mode
+// into a shifted one (its extra probe then fails the shifted mode's "+1"
+// check against a "plain" run that already had one). Modes that set the
+// variable themselves put it back below.
+const plainEnv = () => {
+  if (!("MSMOLI_FAKE_NOW" in process.env)) return process.env
+  const env = { ...process.env }
+  delete env.MSMOLI_FAKE_NOW
+  return env
+}
 for (const m of modes) {
   const cmd = nodeCmd(m.cmd)
   process.stdout.write(`\n$ ${[cmd, ...m.args].join(" ")}${m.env ? "  (env " + Object.keys(m.env).join(",") + ")" : ""}\n`)
@@ -92,7 +103,14 @@ for (const m of modes) {
     // the gate exists to catch hangs (a FIFO fixture, a lock); a runner that
     // hangs forever is a hang it cannot report
     timeout: 10 * 60 * 1000,
-    env: { ...process.env, ...(m.env ?? {}) },
+    // Windows has no runnable image for a PATH-resolved "bun" installed as a
+    // .cmd wrapper — spawnSync answers EINVAL before anything runs, the same
+    // failure npm pack's spawn documents below and works around with a
+    // shell. bun's args are plain flags, so a shell has nothing to quote;
+    // the node modes stay shell-less (execPath is an absolute path a shell
+    // would re-split).
+    shell: process.platform === "win32" && m.cmd === "bun",
+    env: { ...plainEnv(), ...(m.env ?? {}) },
   })
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
   process.stdout.write(out)
@@ -181,7 +199,7 @@ for (const m of modes) {
 for (const entry of PER_FILE) {
   const { file, min } = entry
   process.stdout.write(`\n$ node --test ${file}\n`)
-  const r = spawnSync(process.execPath, ["--test", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10 * 60 * 1000 })
+  const r = spawnSync(process.execPath, ["--test", file], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 10 * 60 * 1000, env: plainEnv() })
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
   if (r.error) {
     process.stdout.write(`FAILED: ${file}: ${r.error.message}\n`)
