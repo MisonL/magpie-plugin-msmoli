@@ -82,7 +82,7 @@ If you added ModelScope to magpie earlier for chat, its key is already in
 `providers.json`. The bundled CLI logs the same token into the plugin:
 
 ```bash
-npx magpie-plugin-msmoli --status      # see both sides, change nothing; exits 0 when they already agree, 1 when a login is pending
+npx magpie-plugin-msmoli --status      # see both sides, change nothing; exits 0 when there is nothing to do, 1 when the plan would run or is refused
 npx magpie-plugin-msmoli --to-plugin   # copy the preset's key into the plugin
 ```
 
@@ -124,7 +124,7 @@ It syncs the **domestic site only**: the built-in preset it reads is the
 | `--to-preset` | The other way round; a preset that already holds a different key needs `--force` |
 | `--force` | Replace a single existing plugin account whose key differs |
 | `--from <id>` | Pick the preset when more than one provider could be it |
-| `--dry-run` | Print the commands its direction (`--to-plugin` / `--to-preset`) would run, masked, without running them or writing anything; no magpie binary needed. Without a direction it prints both sides' plan, as a bare run does, and executes nothing. Exits 0 whether or not there is work — the verdict belongs to `--status`, which exits 1 when there is something to run. A plan it refuses for its own reason (a mismatched key) still exits 1: the refusal is the answer. The `--dir`/`--magpie` folder check asks the binary where it would write, so it runs only when a command would actually run; a dry run has no binary to ask and does not make that check |
+| `--dry-run` | Print the commands its direction (`--to-plugin` / `--to-preset`) would run, masked, without running them or writing anything; no magpie binary needed. Without a direction it prints both sides' status and the `--to-plugin` plan, as a bare run does, and executes nothing. Exits 0 whether or not there is work — the verdict belongs to `--status`, which exits 1 when there is something to run. A plan it refuses for its own reason (a mismatched key) still exits 1: the refusal is the answer. The `--dir`/`--magpie` folder check asks the binary where it would write, so it runs only when a command would actually run; a dry run has no binary to ask and does not make that check |
 | `--dir <folder>` | Where magpie's config is (a portable install's `data` folder) |
 | `--magpie <path>` | Path to the magpie binary; a bare `magpie` is refused |
 | `--version`, `-v` | Print the version (read from the package's own `package.json`) |

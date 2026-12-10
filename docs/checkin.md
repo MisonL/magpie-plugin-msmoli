@@ -23,7 +23,7 @@ flowchart LR
 |---|---|
 | `done` | already claimed today and this run saw nothing new: the day's total is the one read before the touch (a day whose touch finds a grant it did not have answers `claimed` instead) |
 | `claimed` | a grant this run saw land that the baseline did not have — this ask's own touch, or one already on its way when an already-claimed day was touched for the name — with the amount; a row that was there before the touch is never counted as this run's |
-| `inactive` | the sign-in went through but nothing was granted (from noon on, checked once more 30 minutes later before it stands for the day) |
+| `inactive` | the sign-in went through but today's ledger shows no sign-in reward — credits that arrived for other reasons are not the check-in's grant; from noon on, checked once more 30 minutes later before it stands for the day |
 | `failed` | nothing was claimed, including "not yet time" (see below) |
 
 When the touch went through but the ledger still shows nothing, the plugin
@@ -95,7 +95,7 @@ changes apply without restarting magpie.
 | an unusable value (end before start, not a clock time) | falls back to the default |
 | an end past **23:00** | capped at 23:00; a window entirely past it falls back to the default. A bound written alone at 23:00 claims at 23:00 (the host asks at the top of the hour) |
 | a half-written file or one that is not an object | the default window; the file is left alone |
-| a file that exists but cannot be read (a folder, a named pipe, no permission) | read as `"off"`: claim on the next ask, never wait on it |
+| a file that exists but cannot be read (a folder, a named pipe, a socket, no permission, past 4 MiB) | read as `"off"`: claim on the next ask, never wait on it |
 
 <details>
 <summary><b>Why "failed" before the window, and why the 23:00 cap</b></summary>

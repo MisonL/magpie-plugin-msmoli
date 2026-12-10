@@ -13,6 +13,19 @@ All notable changes to this project are documented here. The format follows
   and file map.
 - Connection-string password masking (`scheme://user:password@host`) and
   `PASSWORD=`/`PASSWD=` assignment masking.
+- Both directions re-read `plugin-auth.json` (and, for `--to-plugin`,
+  `providers.json`) immediately before the magpie commands run, and refuse
+  with one line and exit 1 when the plan's premise moved since the snapshot:
+  an account signed in or out, a re-login that killed the planned token, an
+  unreadable or non-object store, a preset key edited since (the login would
+  send the old one), an account re-probed as international (a `--to-preset`
+  write of an INTL token would not work), or entries magpie cannot read as
+  sign-ins. The planned `plugin logout` signs out every account of the
+  provider, and the read-back cannot see a race that removed one, so the
+  check happens before anything runs.
+- A 401 whose key is spelled like a URL or a path says so first (`填的像是
+  地址或路径，不是令牌`) and asks the user to check the field, not the
+  sign-in.
 
 ### Changed
 
@@ -61,8 +74,37 @@ All notable changes to this project are documented here. The format follows
   (`1701234567890:abcdef123456` was masked whole with the rule removed).
   The equal-width digest through the same reading keeps its mask.
 
+- A one-bound window (`"09:00"`, `["09:00"]`) claims at that minute: both
+  bounds read as the same instant and `plan()` targets it. It used to be an
+  unusable value and fell back to the default 08:30–10:00 with nothing said.
+- `--status` exits 1 when the plan would run (or is refused) and 0 when
+  there is nothing to do, so a script can ask without parsing the text; a
+  bare run without a direction still exits 0 — it only reports.
+- `engines.node` is now `>=18.19` (was `>=18.13`), the floor of the suite's
+  `node --test` glob invocation.
+
 ### Fixed
 
+- The hook-side readers of `msmoli.json` / `providers.json` open first and
+  read through the descriptor they asked about (`O_NONBLOCK`), as the CLI's
+  do: a stat in front of the read left a window where a regular file
+  swapped for a named pipe waited on a writer that never comes — inside the
+  host's hook, where the 25-second budget cannot fire. A non-regular file
+  answers EISDIR and one past the CLI reader's 4 MiB ceiling EFBIG; both
+  read as "window off".
+- A `msmoli.json` that is there and cannot be read — no permission, a
+  folder, a self-pointing link, a socket, past the ceiling — keeps the
+  window off instead of applying the default: a user who wrote
+  `checkinWindow: false` got the default 08:30–10:00 back, silently, on
+  every ask. Only a missing file and a half-written one read as "no
+  overrides"; the test is a whitelist of those two, so an errno this
+  reader has not met yet also keeps the window off (a denylist let a
+  socket's platform-specific errno through as the default window,
+  measured 2026-12-10).
+- `--version` resolves the entry through `realpath` before looking for
+  `package.json`: a `.bin` link run with `--preserve-symlinks-main` made the
+  relative lookup resolve against the link, and a packaged install answered
+  `unknown` for its own version.
 - Two keys printed side by side are two masks again on both doors: the seam
   merge took any short bridge for one value cut twice, and a blank between
   two masked keys merged them into one mask over both ends
@@ -513,6 +555,6 @@ check-in, the usage card, the sync CLI, and masked output.
 
 International-site support (`modelscope.ai`) alongside `modelscope.cn`.
 
-## [0.1.0] - 2026-11-03
+## [0.1.0] - 2026-11-04
 
 Initial release for `modelscope.cn`.
