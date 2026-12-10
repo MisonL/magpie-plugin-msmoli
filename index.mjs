@@ -868,11 +868,11 @@ function cnTime(value) {
 
 // ── Check-in window ───────────────────────────────────────────────────────
 // magpie asks once at the Beijing-day rollover and retries a failure every 30
-// minutes; the plugin has no timer of its own (see the README's "upstream"
-// section). So before today's target moment for this account arrives, the only
-// answer is failed — that is the one outcome the host retries; every other
-// outcome ends the day there and then. That overnight ask-and-answer sends no
-// request; the claim itself is left to the ask during working hours.
+// minutes; the plugin has no timer of its own. So before today's target
+// moment for this account arrives, the only answer is failed — that is the
+// one outcome the host retries; every other outcome ends the day there and
+// then. That overnight ask-and-answer sends no request; the claim itself is
+// left to the ask during working hours.
 const WINDOW_DEFAULT = ["08:30", "10:00"]
 
 // LAST is the latest minute the window's end is capped at. The host asks
@@ -1063,7 +1063,13 @@ function windowOf(cfg) {
   else if (end === null || end <= start) return { start: DEFAULT_START, end: DEFAULT_END }
   if (end > LAST) {
     end = LAST
-    if (start >= end) return { start: DEFAULT_START, end: DEFAULT_END }
+    // the cap is the one place equality is kept, not defaulted: a window the
+    // user wrote for real (23:00–23:30) that the cap truncates onto its own
+    // start claims at 23:00 — the same answer a single 23:00 gets — rather
+    // than being replaced by the morning default at a time the user never
+    // named. The pre-cap `>=` guard above still turns a hand-written equal
+    // pair into the default; this one is the cap's doing, not the user's.
+    if (start > end) return { start: DEFAULT_START, end: DEFAULT_END }
   }
   return { start, end }
 }
