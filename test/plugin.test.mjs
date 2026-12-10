@@ -7,11 +7,12 @@ import { after, test } from "node:test"
 import { spawn, spawnSync } from "node:child_process"
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
+import net from "node:net"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { MsmoliPlugin, testables } from "../index.mjs"
-import { arg, scrub } from "../bin/sync.mjs"
+import { MAX_CONFIG, arg, scrub } from "../bin/sync.mjs"
 
 const { windowOf, streakOf, plan, json } = testables
 
@@ -1023,6 +1024,79 @@ test("a FIFO where providers.json should be is not read either", async (t) => {
   } finally {
     if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
     else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("a socket where the config file should be keeps the window off", async (t) => {
+  // a unix socket is there and never going to be JSON — the same answer a
+  // directory and a pipe get: the window is off, not the default one. The
+  // fd-first reader reports the open's own errno (a socket's is
+  // platform-specific), and a denylist of codes let that errno through as
+  // "no overrides" — measured 2026-12-10: the default window came back where
+  // the stat-first reader had answered off.
+  const dir = tmpDir("msmoli-sockcfg-")
+  const sock = join(dir, "msmoli.json")
+  const server = net.createServer()
+  try {
+    await new Promise((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(sock, resolve)
+    })
+  } catch {
+    return t.skip("a unix socket at a filesystem path is not available on this platform")
+  }
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  const realNow = Date.now
+  // pinned before the default window: the default window defers there, the
+  // off window claims now — the two answers differ
+  Date.now = () => Date.parse(`${today} 07:00:00`.replace(" ", "T") + "+08:00")
+  try {
+    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+    const r = await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => p.auth.checkin(async () => ({ type: "api", key: "ms-sockcfg-0000-0000-000000000043" })),
+    )
+    assert.doesNotMatch(r.message, /后自动领取/, `a socket is not a config file; the window must stay off: ${JSON.stringify(r)}`)
+  } finally {
+    Date.now = realNow
+    server.close()
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a config file past the reader's ceiling keeps the window off", async () => {
+  // the host-side reader took the CLI reader's ceiling: a bigger file is
+  // "there and unreadable", the same answer as a pipe. Read as "no
+  // overrides" it would apply the default window — here an in-window pair
+  // the big file names, which the ceiling must ignore.
+  assert.equal(testables.stateMax, MAX_CONFIG, "the host reader's ceiling and the CLI reader's are one number")
+  const dir = tmpDir("msmoli-bigcfg-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: ["08:30", "10:00"], pad: "x".repeat(testables.stateMax) }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  const realNow = Date.now
+  Date.now = () => Date.parse(`${today} 07:00:00`.replace(" ", "T") + "+08:00")
+  try {
+    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+    const r = await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => p.auth.checkin(async () => ({ type: "api", key: "ms-bigcfg-0000-0000-000000000044" })),
+    )
+    assert.doesNotMatch(r.message, /后自动领取/, `an over-ceiling config must read as unreadable, not as the window it names: ${JSON.stringify(r)}`)
+  } finally {
+    Date.now = realNow
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 

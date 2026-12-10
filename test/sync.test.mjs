@@ -225,27 +225,62 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
   // plan read seconds ago — a store that moved since (an account signed in,
   // a re-login) is refused rather than acted on, and the read-back cannot
   // see what a logout removed. Measured 2026-12-09 (round 6): the window
-  // between the plan's read and the spawn was unguarded.
+  // between the plan's read and the spawn was unguarded. Round 7 added the
+  // same re-read for the other document the login step depends on
+  // (providers.json), a separate line for a token-only change, and the
+  // non-login entries an array store or a wrong-type entry describes.
   const one = (token, name = "msmoli") => ({ [name]: { type: "api", key: token } })
+  const provs = (key) => [{ ...presetOf(key), chat: "https://api-inference.modelscope.cn/v1" }]
   const force = planToPlugin({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
   assert.equal(force.cmds.length, 2, "the force plan is logout + login")
-  assert.equal(stalePlan("plugin", force, one(B)), null, "the planned account is still the only one")
-  assert.match(stalePlan("plugin", force, one(A)), /现在有 1 个账号/, "a different account is not the one the logout was planned against")
-  assert.match(stalePlan("plugin", force, null), /读不出来/, "an unreadable store refuses a force replace")
+  assert.equal(stalePlan("plugin", force, one(B), provs(A), "modelscope"), null, "the planned account is still the only one and the preset still holds its key")
+  assert.match(stalePlan("plugin", force, one(A), provs(A), "modelscope"), /令牌变了/, "the same one account under a different token is not the one the logout was planned against")
+  assert.match(stalePlan("plugin", force, null, provs(A), "modelscope"), /读不出来/, "an unreadable store refuses a force replace")
+  assert.match(stalePlan("plugin", force, [], provs(A), "modelscope"), /读不出来/, "an array is a store neither this tool nor the plugin reads as accounts, not an empty one")
   assert.match(
-    stalePlan("plugin", force, { ...one(B), "msmoli#2": { type: "api", key: A } }),
+    stalePlan("plugin", force, { ...one(B), "msmoli#2": { type: "api", key: A } }, provs(A), "modelscope"),
     /现在有 2 个账号/,
     "a second account signed in since would be signed out by logout",
   )
+  assert.match(stalePlan("plugin", force, one(B), provs(B), "modelscope"), /内置预设变了/, "the login step would send the key providers.json no longer holds")
+  assert.match(stalePlan("plugin", force, one(B), undefined, "modelscope"), /内置预设变了/, "a providers.json that vanished since the plan is the same moved premise")
   const login = planToPlugin({ preset: presetOf(A), accounts: [], force: false })
   assert.equal(login.cmds.length, 1, "the empty-store plan is a single login")
-  assert.equal(stalePlan("plugin", login, undefined), null, "still no store is still no account")
-  assert.equal(stalePlan("plugin", login, {}), null, "an empty store is still no account")
-  assert.match(stalePlan("plugin", login, one(B)), /登录了账号/, "an account signed in since turns the login into a second account")
+  assert.equal(stalePlan("plugin", login, undefined, provs(A), "modelscope"), null, "still no store is still no account")
+  assert.equal(stalePlan("plugin", login, {}, provs(A), "modelscope"), null, "an empty store is still no account")
+  assert.match(stalePlan("plugin", login, null, provs(A), "modelscope"), /读不出来了/, "a store that became unreadable refuses the login")
+  assert.match(stalePlan("plugin", login, one(B), provs(A), "modelscope"), /登录了账号/, "an account signed in since turns the login into a second account")
+  assert.match(
+    stalePlan("plugin", login, { msmoli: { type: "oauth", key: B } }, provs(A), "modelscope"),
+    /magpie 读不出令牌，不会把它算作登录/,
+    "an entry the plugin itself cannot read is not described as a sign-in",
+  )
+  assert.match(stalePlan("plugin", login, {}, provs(B), "modelscope"), /内置预设变了/, "with no account in the store, a moved preset key still refuses the login")
   const preset = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
   assert.equal(stalePlan("preset", preset, one(B)), null, "the snapshot token is still signed in")
   assert.match(stalePlan("preset", preset, one(A)), /令牌变了/, "a re-login makes the snapshot token dead")
   assert.match(stalePlan("preset", preset, null), /读不出来/, "an unreadable store refuses the write")
+  assert.match(
+    stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.ai" } }),
+    /国际站/,
+    "an account re-probed as international is not the CN account the preset is for",
+  )
+  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn" } }), null, "the same account re-probed as domestic is still the plan's account")
+  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "" } }), null, "an account never probed carries no site, which proves nothing either way")
+})
+
+test("main() re-reads the store through stalePlan before it spawns", () => {
+  // the refusal table above pins the helper; nothing in-process can interleave
+  // a store change between main()'s plan and its run, so this pins the wiring
+  // itself: a refactor that drops the call, or moves it behind the spawns,
+  // must do so visibly
+  const here = fileURLToPath(new URL(".", import.meta.url))
+  const src = readFileSync(join(here, "..", "bin", "sync.mjs"), "utf8")
+  const call = src.indexOf("stalePlan(args.to, plan, readJson(")
+  const run = src.indexOf("await run(plan.cmds, bin,")
+  assert.ok(call > 0, "main() no longer re-reads the store before the run")
+  assert.ok(run > 0, "the run call moved or was renamed; this pin needs updating with it")
+  assert.ok(call < run, "the re-read must happen before the spawns, not after")
 })
 
 // ---- detection
