@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1161 tests: all of them run on a case-folding volume, and
+// Today's suite is 1163 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1159 passing and 2 skipped. The floor leaves room
+// so a full run there is 1161 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a whole file that
 // vanished.
 // The count is what the runner reports present — passing plus skipped — because
@@ -16,14 +16,14 @@
 // (Keep this number current: a stale one reads as a suite that shrank. It sat
 // at 600 while the comment said 726, so about 160 tests could have gone
 // missing — most of one test file — with the gate still green.)
-export const MIN_TESTS = 1059
+export const MIN_TESTS = 1061
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1161 minus a margin wider than any
+// has a second, passing-only bound: today's 1163 minus a margin wider than any
 // legitimate runtime skip (bun's one, and the few Windows adds).
-export const MIN_PASS = 1050
+export const MIN_PASS = 1052
 
 // The count floor alone does not say which file a loss came from, and it
 // stops naming the culprit once the other files grow: at today's floor a
@@ -40,7 +40,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (682 / 459 / 8 / 12); keep them
+// floor of its own. The numbers are today's counts (682 / 459 / 8 / 14); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -89,7 +89,7 @@ export const PER_FILE = [
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 12 },
+  { file: "test/gate.test.mjs", min: 14 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -195,6 +195,22 @@ export const clockMarkers = {
     const m = /^#? ?MSMOLI-CLOCK-TICK (\d+) (\d+)\s*$/m.exec(out)
     return m !== null && m[1] !== m[2]
   },
+}
+
+// A mode whose runner is not installed is skipped, loudly — and "not
+// installed" is not only the spawn's ENOENT. The optional bun mode spawns
+// through a shell on Windows (a PATH-resolved .cmd wrapper is EINVAL
+// otherwise), and a shell reports a missing command as its own exit: 9009
+// from cmd.exe, 127 from a POSIX sh, with r.error empty. Reading only
+// r.error's ENOENT turned "bun is not installed" into a publish-gate
+// failure on exactly the platform the shell was added for (measured on
+// Node 24: shell=false → error=ENOENT/status=null; shell=true → no error,
+// status 127). A runner that exists and fails is not missing — bun's own
+// exit 1 from a red test still fails the gate — and neither is a run the
+// gate's timeout killed (status null).
+export const runnerMissing = (r, usedShell) => {
+  if (r.error) return r.error.code === "ENOENT"
+  return usedShell === true && (r.status === 127 || r.status === 9009)
 }
 
 // One file's verdict, as a list of reasons — pure, so the boundary cases

@@ -20,6 +20,7 @@ import {
   probeRan,
   clockMarkers,
   fileVerdict,
+  runnerMissing,
 } from "../tools/gate-logic.mjs"
 
 // The publish gate is a safety net over the suite, and until this file it had
@@ -155,7 +156,7 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1161)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1163)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // skip allowances and critical names only on files the gate runs
@@ -199,4 +200,38 @@ test("every critical name is a test title in the file the gate runs", { timeout:
       assert.ok(quoted, `${file} has no test titled ${JSON.stringify(name)}`)
     }
   }
+})
+
+test("a runner the shell could not find reads as missing, a failing one does not", () => {
+  // without a shell, a missing binary is the spawn's own ENOENT
+  assert.equal(runnerMissing({ error: { code: "ENOENT" } }, false), true)
+  assert.equal(runnerMissing({ error: { code: "EACCES" } }, false), false)
+  // with a shell the spawn never sees ENOENT: the shell itself starts, the
+  // command inside it does not exist, and the shell reports that as its own
+  // exit (9009 from cmd.exe, 127 from sh) — the Windows path a PATH-resolved
+  // bun .cmd takes. Reading only r.error turned "bun is not installed" into a
+  // publish-gate failure (measured on Node 24: shell=false → ENOENT/status
+  // null; shell=true → no error, status 127, "not found" on stderr).
+  assert.equal(runnerMissing({ status: 9009 }, true), true)
+  assert.equal(runnerMissing({ status: 127 }, true), true)
+  // a runner that exists and fails is not missing: bun exiting 1 on a red
+  // test still fails the gate, and a run the gate's own timeout killed
+  // (status null) is a failure, not an absence
+  assert.equal(runnerMissing({ status: 1 }, true), false)
+  assert.equal(runnerMissing({ status: null }, true), false)
+  assert.equal(runnerMissing({ status: 0 }, true), false)
+  // a 127 without a shell came from the runner itself, not from a shell
+  assert.equal(runnerMissing({ status: 127 }, false), false)
+})
+
+test("the optional mode's skip reads the shell's own answer too", () => {
+  // The skip branch used to read only r.error's ENOENT, which a shell never
+  // produces; with the Windows bun spawn wrapped in a shell, a machine
+  // without bun failed the release gate instead of skipping the optional
+  // mode loudly. The decision lives in runnerMissing (asserted above); this
+  // pin keeps the loop wired to it.
+  const here = fileURLToPath(new URL(".", import.meta.url))
+  const src = readFileSync(join(here, "..", "tools", "prepublish.mjs"), "utf8")
+  assert.ok(/m\.optional && runnerMissing\(/.test(src), "the optional skip must go through runnerMissing")
+  assert.ok(!/r\.error\?\.code === "ENOENT" && m\.optional/.test(src), "the ENOENT-only skip branch is back")
 })

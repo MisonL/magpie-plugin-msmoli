@@ -34,6 +34,7 @@ import {
   probeRan,
   clockMarkers,
   fileVerdict,
+  runnerMissing,
 } from "./gate-logic.mjs"
 
 const missing = FILES.filter((f) => !existsSync(f))
@@ -96,6 +97,15 @@ const plainEnv = () => {
 }
 for (const m of modes) {
   const cmd = nodeCmd(m.cmd)
+  // Windows has no runnable image for a PATH-resolved "bun" installed as a
+  // .cmd wrapper — spawnSync answers EINVAL before anything runs, the same
+  // failure npm pack's spawn documents below and works around with a
+  // shell. bun's args are plain flags, so a shell has nothing to quote;
+  // the node modes stay shell-less (execPath is an absolute path a shell
+  // would re-split). A shell also never reports ENOENT for a command it
+  // cannot find, so "not installed" is read through runnerMissing
+  // (gate-logic.mjs; its unit rows live in gate.test.mjs).
+  const shellUsed = process.platform === "win32" && m.cmd === "bun"
   process.stdout.write(`\n$ ${[cmd, ...m.args].join(" ")}${m.env ? "  (env " + Object.keys(m.env).join(",") + ")" : ""}\n`)
   const r = spawnSync(cmd, m.args, {
     encoding: "utf8",
@@ -103,18 +113,12 @@ for (const m of modes) {
     // the gate exists to catch hangs (a FIFO fixture, a lock); a runner that
     // hangs forever is a hang it cannot report
     timeout: 10 * 60 * 1000,
-    // Windows has no runnable image for a PATH-resolved "bun" installed as a
-    // .cmd wrapper — spawnSync answers EINVAL before anything runs, the same
-    // failure npm pack's spawn documents below and works around with a
-    // shell. bun's args are plain flags, so a shell has nothing to quote;
-    // the node modes stay shell-less (execPath is an absolute path a shell
-    // would re-split).
-    shell: process.platform === "win32" && m.cmd === "bun",
+    shell: shellUsed,
     env: { ...plainEnv(), ...(m.env ?? {}) },
   })
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
   process.stdout.write(out)
-  if (r.error?.code === "ENOENT" && m.optional) {
+  if (m.optional && runnerMissing(r, shellUsed)) {
     process.stdout.write(`SKIPPED: ${m.name}: ${m.cmd} is not installed; CI covers this mode.\n`)
     continue
   }
