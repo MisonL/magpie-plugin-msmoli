@@ -7977,7 +7977,7 @@ export async function MsmoliPlugin(input) {
       // the host retries; any other one stops the day from being asked again.
       // The cost is that the card reads "check-in failed; magpie will retry
       // later" during that stretch, the only way the host has today to say "not
-      // yet time" (see the README's upstream section).
+      // yet time".
       checkin: withMono(async (getAuth) => {
         // The whole hook's budget starts here, not after the host hands the
         // sign-in over: a store read that waits on another process's lock is
