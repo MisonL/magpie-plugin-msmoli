@@ -3480,20 +3480,41 @@ test("a single bound names a minute the claim comes due at", async () => {
 })
 
 test("a window whose ends meet is not a window of width zero", () => {
-  // Both "start before end" guards are `>=`, and equality is the whole of
-  // what that buys. plan() now carries a width guard of its own (`span > 0`,
-  // else the start minute), so a zero width no longer reaches the modulo:
-  // without that, `hash % (end - start)` is NaN, `minuteCN() >= NaN` false
-  // forever, the account never claims and the card reads "NaN:NaN 后自动领取".
-  // The two guards, one per side, are each worth keeping: widening either to
-  // `>` survives every other test in this file, so the equality case needs
-  // its own.
+  // The first "start before end" guard is `>=`, and equality there is the
+  // whole of what it buys: a pair the user writes with equal ends is a
+  // degenerate value and the documented default applies. plan() also carries
+  // a width guard of its own (`span > 0`, else the start minute), so a zero
+  // width no longer reaches the modulo: without that, `hash % (end - start)`
+  // is NaN, `minuteCN() >= NaN` false forever, the account never claims and
+  // the card reads "NaN:NaN 后自动领取". The guard is worth keeping: widening
+  // it to `>` survives every other test in this file, so the equality case
+  // needs its own.
   const dflt = { start: 8 * 60 + 30, end: 10 * 60 }
   assert.deepEqual(windowOf({ checkinWindow: ["09:00", "09:00"] }), dflt, "equal ends are not a window")
   assert.deepEqual(windowOf({ checkinWindow: "09:00-09:00" }), dflt, "the same, written as one string")
-  // the second guard's equality, reached through the 23:00 cap: 23:30 caps
-  // its end onto its own start
-  assert.deepEqual(windowOf({ checkinWindow: ["23:00", "23:30"] }), dflt, "a cap that lands on the start is not a window")
+  // The 23:00 cap is the other kind of equality: the user wrote a real window
+  // (23:00–23:30) and only the cap truncates it onto its own start. Falling
+  // back to the default there claims at a time the user never named — the one
+  // thing this reader exists to avoid — while a single 23:00 already claims
+  // at 23:00. The capped pair claims at 23:00 too.
+  assert.deepEqual(windowOf({ checkinWindow: ["23:00", "23:30"] }), { start: 23 * 60, end: 23 * 60 }, "a cap that lands on the start claims at the cap")
+  // A window entirely past the cap is still the default, not a midnight claim.
+  assert.deepEqual(windowOf({ checkinWindow: ["23:10", "23:59"] }), dflt, "a window entirely past 23:00 falls back")
+})
+
+test("a window capped onto 23:00 claims at 23:00", async () => {
+  // the pair reaches plan() as a zero-width window; the claim is deferred to
+  // its single minute like any other target, and the deferral says so
+  await withWindow(["23:00", "23:30"], `${today} 22:40:00`, async () => {
+    const r = await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => auth.checkin(async () => ({ type: "api", key: "ms-cap2300-0000-0000-000000000001" })),
+    )
+    assert.match(r.message, /23:00 后自动领取/, `a 23:00-23:30 window claims at 23:00, not the morning default: ${r.message}`)
+  })
 })
 
 test("a one-minute window pins the target to that minute", async () => {
@@ -3624,6 +3645,56 @@ test("a write-back failure is retried later, and never logs the token", async ()
         // the next ask tries again — the name is not remembered as written
         await withClient.auth.checkin(async () => ({ type: "api", key: token }))
         assert.equal(attempts, 2, "a failed write must be retried on the next ask")
+      },
+    )
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("a write that outlasts its cap is reported as a failed write, and retried", { timeout: 30_000 }, async () => {
+  // auth.set can block on plugin-auth.json's lock; the hook waits
+  // WRITE_WAIT_MS (3 s) at most, and a write still pending when the cap
+  // passes is reported exactly like a rejection — nothing was proven, the
+  // name stays un-remembered, and the next ask tries again. The pending
+  // promise never settles: the cap is the only thing that ends the wait.
+  const dir = tmpDir("msmoli-wbcap-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  try {
+    const token = "ms-wbcap-0000-0000-0000-000000000017"
+    let attempts = 0
+    let hang = true
+    const logs = []
+    const withClient = await MsmoliPlugin({
+      directory: dir,
+      client: {
+        auth: {
+          set: () => {
+            attempts += 1
+            return hang ? new Promise(() => {}) : Promise.resolve()
+          },
+        },
+        app: { log: (entry) => logs.push(entry) },
+      },
+    })
+    await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "Mison" } } },
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+      },
+      async () => {
+        await withClient.auth.checkin(async () => ({ type: "api", key: token }))
+        assert.equal(attempts, 1)
+        const logged = logs.map((l) => l.body?.message ?? "").join("\n")
+        assert.match(logged, /account facts not written back: .*写入未在时限内完成/, `the cap carries its own reason: ${logged}`)
+        assert.ok(!logged.includes(token), `the token leaked into the log: ${logged}`)
+        // the next ask writes again — a capped write does not remember the name
+        hang = false
+        await withClient.auth.checkin(async () => ({ type: "api", key: token }))
+        assert.equal(attempts, 2, "a capped write must be retried on the next ask")
       },
     )
   } finally {
@@ -8690,6 +8761,24 @@ test("a data field that is an empty string is not shifted to the other spelling"
   )
   assert.equal(r.outcome, "failed")
   assert.match(r.message, /账单格式不认识：没有 data/, r.message)
+})
+
+test("a ledger page with no readable row is refused, not read as an empty day", async () => {
+  // recordsOf's third shape: records is a list, but nothing in it is a row
+  // (a number, an object with neither gmt_created nor type). Read as an
+  // empty ledger it would settle the day as inactive beside rows it could
+  // not read; the answer is a failure the host retries.
+  await withWindow(false, `${today} 09:00:00`, async () => {
+    const r = await withFetch(
+      {
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [17, {}] } } },
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+      },
+      async () => auth.checkin(async () => ({ type: "api", key: "ms-norow-0000-0000-0000-000000000001" })),
+    )
+    assert.equal(r.outcome, "failed", JSON.stringify(r))
+    assert.match(r.message, /账单格式不认识：records 里没有可读的行/, r.message)
+  })
 })
 
 test("the plugin builds without an input object", async () => {

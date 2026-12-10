@@ -132,7 +132,7 @@ test("a summary cut before its own total is no count", () => {
 test("a short or unreadable file names its floor", () => {
   const short = fileVerdict({ passed: 630, skipped: 0, present: 630 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(short.length, 1)
-  assert.match(short[0], /630 tests .* floor of 678/)
+  assert.match(short[0], /630 tests .* floor of 681/)
   const unread = fileVerdict({ passed: NaN, skipped: 0, present: NaN }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(unread.length, 1)
   assert.match(unread[0], /no test count/)
@@ -155,13 +155,34 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1156)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1160)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // skip allowances and critical names only on files the gate runs
   for (const file of [...Object.keys(SKIP_ROOM), ...Object.keys(MUST_RUN)]) assert.equal(FILES.includes(file), true, file)
   // a lastSummary over an empty run is NaN, not a number
   assert.equal(Number.isNaN(lastSummary("", SUMMARY_PASS)), true)
+})
+
+test("the plain run's base is recorded before every failure branch", () => {
+  // the clock modes' "+1" check compares against the plain run's count, and
+  // the plain run failing (an exit code, a spawn error) still has one. The
+  // recording has slipped below the failure branches twice (fb12c24 fixed
+  // the exit-status order, 022e571 missed, 27aaaab finished it); nothing in
+  // this process runs the mode loop, so the order itself is pinned by
+  // reading the source, the way sync's stalePlan wiring is.
+  const here = fileURLToPath(new URL(".", import.meta.url))
+  const src = readFileSync(join(here, "..", "tools", "prepublish.mjs"), "utf8")
+  const parse = src.indexOf("const present = passed + skipped")
+  const record = src.indexOf("if (plain === null) plain = present")
+  const spawnError = src.indexOf("if (r.error)")
+  const status = src.indexOf("if (r.status !== 0)")
+  for (const [name, at] of [["parse", parse], ["record", record], ["spawn-error", spawnError], ["status", status]]) {
+    assert.ok(at > 0, `the ${name} line moved or was renamed; this pin needs updating with it`)
+  }
+  assert.ok(parse < record, "the count parses before it is recorded")
+  assert.ok(record < spawnError, "a spawn error must not skip the base the clock modes compare against")
+  assert.ok(record < status, "nor may a nonzero exit")
 })
 
 test("every critical name is a test title in the file the gate runs", { timeout: 30_000 }, () => {

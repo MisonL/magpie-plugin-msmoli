@@ -234,9 +234,14 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
   const force = planToPlugin({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
   assert.equal(force.cmds.length, 2, "the force plan is logout + login")
   assert.equal(stalePlan("plugin", force, one(B), provs(A), "modelscope"), null, "the planned account is still the only one and the preset still holds its key")
-  assert.match(stalePlan("plugin", force, one(A), provs(A), "modelscope"), /令牌变了/, "the same one account under a different token is not the one the logout was planned against")
+  // the count is unchanged in this one — 「现在有 1 个账号」 would point the
+  // user at a number that did not move; the message must name the token, not
+  // the count (a generic tail sentence also matches /令牌变了/, so the
+  // assertion pins the phrase only this branch writes)
+  assert.match(stalePlan("plugin", force, one(A), provs(A), "modelscope"), /还是 1 个账号，但不是计划时的那把/, "the same one account under a different token is not the one the logout was planned against")
   assert.match(stalePlan("plugin", force, null, provs(A), "modelscope"), /读不出来/, "an unreadable store refuses a force replace")
   assert.match(stalePlan("plugin", force, [], provs(A), "modelscope"), /读不出来/, "an array is a store neither this tool nor the plugin reads as accounts, not an empty one")
+  assert.match(stalePlan("plugin", force, {}, provs(A), "modelscope"), /现在有 0 个账号/, "an emptied store is a count change, named as one")
   assert.match(
     stalePlan("plugin", force, { ...one(B), "msmoli#2": { type: "api", key: A } }, provs(A), "modelscope"),
     /现在有 2 个账号/,
@@ -255,6 +260,14 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
     /magpie 读不出令牌，不会把它算作登录/,
     "an entry the plugin itself cannot read is not described as a sign-in",
   )
+  // a store holding one readable sign-in beside one it cannot read: the
+  // message has to say both, or the mixed case reads as either of the
+  // single-entry ones
+  assert.match(
+    stalePlan("plugin", login, { msmoli: { type: "api", key: B }, "msmoli#2": { type: "oauth", key: A } }, provs(A), "modelscope"),
+    /其中 1 个 magpie 能读作登录/,
+    "one readable entry beside an unreadable one is counted, not just listed",
+  )
   assert.match(stalePlan("plugin", login, {}, provs(B), "modelscope"), /内置预设变了/, "with no account in the store, a moved preset key still refuses the login")
   const preset = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
   assert.equal(stalePlan("preset", preset, one(B)), null, "the snapshot token is still signed in")
@@ -264,6 +277,18 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
     stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.ai" } }),
     /国际站/,
     "an account re-probed as international is not the CN account the preset is for",
+  )
+  // a hand-edited non-CN spelling (a trailing slash, say) is not the plugin's
+  // international site: the refusal stands, but it must not misname the value
+  assert.match(
+    stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn/" } }),
+    /的站点不是国内站/,
+    "a spelling the plugin never writes is named for what it says, not called 国际站",
+  )
+  assert.doesNotMatch(
+    stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn/" } }) ?? "",
+    /国际站/,
+    "the fallback wording does not use the international-site name",
   )
   assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn" } }), null, "the same account re-probed as domestic is still the plan's account")
   assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "" } }), null, "an account never probed carries no site, which proves nothing either way")
@@ -7030,6 +7055,12 @@ test("--to-preset refuses an international-site token", () => {
   const cn = { name: "msmoli", token: B, site: "https://modelscope.cn" }
   assert.equal(planToPreset({ preset: presetOf(A), accounts: [cn], force: true }).action, "run")
   assert.equal(planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true }).action, "run")
+  // a hand-edited spelling that is neither site refuses too, and the message
+  // names it for what it says instead of calling it 国际站
+  const odd = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B, site: "https://modelscope.cn/" }], force: true })
+  assert.equal(odd.action, "refuse")
+  assert.ok(odd.lines.join("\n").includes("的站点记录不是国内站"), odd.lines.join("\n"))
+  assert.ok(!odd.lines.join("\n").includes("国际站（"), "the fallback wording does not use the international-site name")
 })
 
 test("a same token answers noop before the international site's opinion", () => {
