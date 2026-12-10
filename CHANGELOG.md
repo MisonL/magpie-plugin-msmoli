@@ -549,6 +549,26 @@ All notable changes to this project are documented here. The format follows
   tests, not only failed ones; and it reads Node 18/22's `# pass N` TAP
   summary — the engine floor is 18 — instead of watching a count it never
   had.
+- `--to-preset`'s refusal for a site record that is neither site now gives
+  advice that fits it: it points at the `site` record in `plugin-auth.json`
+  (it can be deleted; the plugin writes it again on the next probe) instead
+  of the international site's provider recipe, which sent a hand-edited
+  domestic spelling after the wrong fix. The .ai branch keeps that recipe,
+  and both branches' advice lines are pinned whole.
+- The prepublish gate skips the optional bun mode loudly on Windows again
+  when bun is not installed: the mode spawns through a shell there (a
+  PATH-resolved `.cmd` wrapper is EINVAL otherwise), and a shell answers a
+  missing command with its own exit code (9009 from `cmd.exe`, 127 from
+  `sh`) rather than ENOENT — the skip branch read only ENOENT, so a machine
+  without bun failed the gate instead of skipping that mode. A bun that
+  exists and fails still fails the gate.
+- The test suite's clock stays inside the Beijing day it starts in: a run
+  whose shifted clock crossed a Beijing midnight stamped its fixtures with
+  one day while the plugin read the next (measured with an offset 200 ms
+  before midnight: 1–4 of the 27 date-sensitive tests failed on every try,
+  the count depending on how long the run took to get there). The offset
+  the gate ships (08:00) is bit-identical, and a plain run that begins
+  inside the last moment of a Beijing day is covered the same way.
 
 ## [0.3.0] - 2026-11-12
 

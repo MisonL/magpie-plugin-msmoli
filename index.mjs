@@ -1407,7 +1407,7 @@ const maskEchoes = (s, token) => {
     // twelve characters on the card and nine of the key, and nine is under the
     // floor by design — a fragment that short is not the key, and counting
     // punctuation would mask ordinary hyphenated text ("2026-11-08" is eight
-    // of them). The README says so.
+    // of them). privacy.md says so.
     if (piece.length >= MIN_ECHO) {
       // The span of the whole run, the characters skipped between its pieces
       // included. What sat between the last character written and the run's
@@ -2852,14 +2852,14 @@ const VFRONT = /^(?:sk_(?:live|test)_|sk-ant-|sk-proj-|sk-|gh[pousr]_|github_pat
 // behind a vendor's front has to read as key material, not as a name's words.
 // What it returns is the key's own span — from the front to the last key
 // character — so a frame or a word in front of it ("key=…", "no key \"…\"")
-// keeps as printed. A path keeps its shape (README: /tmp/ghp_16C7… leaves the
+// keeps as printed. A path keeps its shape (install.md: /tmp/ghp_16C7… leaves the
 // folder readable), so a value that starts like a path is not read here either.
 const vendorSpanOf = (w) => {
   const m = VSPAN.exec(w)
   if (!m) return null
   if (PATHY.test(w) || /^[\\/]/.test(w)) {
     // a key at the end of a path is still a key, and only the folders the
-    // README promises to keep the reading away: a span that starts its own
+    // install.md promises to keep the reading away: a span that starts its own
     // path segment and whose front carries four letters of its own — its
     // front plus the four the mask keeps already make eight after folding
     // ("glpat-AbCd…" folds to "glpatabcd") — is masked from the front. A short
@@ -3537,7 +3537,7 @@ const maskCellCut = (s, letters = true) => {
 // own by the host's log line (measured: a thin space or a mark between a key's
 // halves kept them apart here while every other output masked the key)
 // A key a display cut with a wide blank — three or four spaces, a tab's own
-// width or a spaced bar, the separators the README names — is read here in
+// width or a spaced bar, the separators privacy.md names — is read here in
 // one pass. The general run readers take a gap of one or two whitespace
 // characters; widening them read a table's columns and a status line
 // ("Windows 11    24H2    build 26100") as one key. A wide gap is a cut's
@@ -6974,7 +6974,7 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
     // The cap is the hook's own budget end as well as WRITE_WAIT_MS: a hook
     // that spent its reads right up to the budget must not spend three more
     // seconds waiting for a lock, or the whole hook outlives the number the
-    // README promises. A write still pending then finishes behind the hook.
+    // scope.md promises. A write still pending then finishes behind the hook.
     const cap = Math.max(0, Math.min(WRITE_WAIT_MS, budgetEnd - monoNow()))
     writing.catch(failed)
     try {
@@ -7073,7 +7073,7 @@ const expiredAsk = (said) => (/HTTP 401/.test(said) ? "；登录已失效，请�
 // used to exist for one condition ("the token is invalid or not from the CN
 // site", the same plus an HTTP 401 suffix, and a bare "HTTP 401" from the
 // balance/ledger path), and the
-// README's troubleshooting row promises the user will see the status code in
+// troubleshooting.md's 401 row promises the user will see the status code in
 // it — which only two of the three carried. `where` is the profile's CN site /
 // INT site, and stays in the one wording so the card says which site refused
 // the token.
@@ -8670,7 +8670,7 @@ export async function MsmoliPlugin(input) {
             // whether the check-in's own grant credited today: the hint below
             // is about that grant, and neither a promotion nor a bind bonus is
             // one (the bind bonus counts in 领, but the claim is still ahead —
-            // README says the hint stays until the check-in's own grant lands)
+            // checkin.md says the hint stays until the check-in's own grant lands)
             let dailySeen = false
             for (const r of walked.all) {
               // Only the two kinds that go into the card's numbers need an

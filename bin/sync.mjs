@@ -1818,7 +1818,7 @@ const isKey = (word, runs = true) => {
   // an AWS secret written in capitals is the same secret: a word with no
   // lower-case letter at all whose slashes cut it into two or more pieces of
   // 12+ capitals ("WJALRXUTNFEMI/K7MDENG/BPXRFICYEXAMPLEKEY" — measured, all
-  // 40 characters reached the terminal, and the README says upper-cased keys
+  // 40 characters reached the terminal, and install.md says upper-cased keys
   // are masked). A path in capitals is not: /USERS/MISON/DOCUMENTS is a path
   // (PATHY) and its pieces are short anyway, and a word with a lower-case
   // letter in it is the case-mix arm's business, not this one
@@ -2188,7 +2188,7 @@ function splitKeys(s) {
     // not go on across further slashes from there: a folder's own segment
     // carried a digit and a case mix ("/var/folders/hq/q19jry…/T/magpie"),
     // the slash joins read the path's segments as one cut key, and the path
-    // printed as a mask against the README's promise that a path keeps its
+    // printed as a mask against privacy.md's promise that a path keeps its
     // shape. The segment itself may still be key-shaped and is read below; a
     // key cut by its own slashes (an AWS secret) starts at its front, not
     // behind a slash
@@ -2476,7 +2476,7 @@ const maskCut = (s) => {
       }
     }
     // a key written one character per word runs four or more such pieces
-    // together ("A K I A IOSF…" is the README's own example) — a single
+    // together ("A· K· I· A· …" is privacy.md's own example) — a single
     // short word beside a long one is not a head, and asking after it at
     // every position is what made a body of them quadratic
     const tiny = wq0.length <= 2 && words[i + 3] !== undefined && words.slice(i, i + 4).every((x) => x[0].length <= 2)
@@ -3533,7 +3533,7 @@ const cutMid = (text) => {
     if (/(?:^|[\\/])[A-Za-z0-9_+\/=.-]{4}…[A-Za-z0-9_+\/=.-]{1,4}(?:$|[\\/])/.test(word)) return word
     // ...and a path's own output behind a short vendor front
     // ("/keys/ghp_16C7…8B4a"): the run reading masks the body and keeps the
-    // folder's shape (README), and reading it again as a display cut took the
+    // folder's shape (privacy.md), and reading it again as a display cut took the
     // folders into the mask. Only inside a path: a bare "ghp_AbCd…QrSt" is a
     // display cut and stays cutMid's own
     if (/[\\/][A-Za-z]{2,3}[-_][A-Za-z0-9]{4}…[A-Za-z0-9+\/=.-]{1,4}(?:$|[\\/])/.test(word)) return word
@@ -3570,7 +3570,7 @@ const cutMid = (text) => {
   })
 }
 // A key a display cut with a wide blank — three or four spaces, the
-// separators the README names beside a tab — is read here in one pass. The
+// separators privacy.md names beside a tab — is read here in one pass. The
 // general run readings take a gap of one to three characters; widening them
 // to four read a status line ("Windows 11    24H2    build 26100") and a
 // table's columns as one key. A wide gap is a cut's only when the joined
@@ -4862,7 +4862,7 @@ function joinFramed(s) {
     // a vendor front ("AKIAI OSFODNN7EXAMPLE"), or a body that is neither
     // path-led nor a capitalised/lower-case word ("wJalrXUtnFEMI/K7MDENG/bPx
     // RfiCY…"). A head like "Users", "Documents", "report" or "/Users" is a
-    // folder with a space in its name, which the README says must keep its
+    // folder with a space in its name, which install.md says must keep its
     // shape.
     // with no frame the head must read as the start of a key: a vendor front,
     // or a body of some length that carries a capital after its first letter
@@ -5466,7 +5466,7 @@ const argWords = (x) =>
     // isKey reads through the three dots (they are punctuation to it), so a
     // CamelCase word with a display's cut inside it read as a key: the cut
     // readings above own those shapes (a key cut with dots is masked there),
-    // and what reaches here with dots is prose the README keeps as written.
+    // and what reaches here with dots is prose privacy.md keeps as written.
     // The guard has to hold for the folded copy too: NFKC turns our own mask's
     // "…" into three dots, and the slash arm then joined a masked page's tail
     // back into one "key" ("a1a1…1a1a/1/a/…" was masked whole and a second
@@ -5513,7 +5513,7 @@ const argWords = (x) =>
     // key's own span starts at the vendor front and runs over key characters:
     // it is masked whole when it is long enough to be a key, and the word keeps
     // its shape around it, as a path keeps the folder.
-    // a path keeps its shape (README, and the /tmp/ghp_16C7… case): a value
+    // a path keeps its shape (privacy.md, and the /tmp/ghp_16C7… case): a value
     // that starts like a path, or whose slashes cut it into path segments, is
     // left to the run reading. Only a word that is not path-shaped reaches here
     // a URL is not a folder: "https://h/v1?token=xoxb-…" and
@@ -5521,11 +5521,11 @@ const argWords = (x) =>
     // their key segment is a value, not a folder the user meant to see
     const urlShaped = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(w) || /[?#]/.test(w)
     const pathShaped = !urlShaped && /[\\/]/.test(w) && (PATHY.test(w) || w.split(/[\\/]/).filter((seg) => seg.length >= 4).length >= 3)
-    // a path keeps its shape (README, and the /tmp/ghp_16C7… case): only a
+    // a path keeps its shape (privacy.md, and the /tmp/ghp_16C7… case): only a
     // vendor front that starts its own path segment and carries four letters
     // of its own is read there — its own letters plus the four the mask keeps
     // already make eight after folding ("glpat-AbCd…" folds to "glpatabcd"),
-    // so the folder reading the README promises stays for the short fronts
+    // so the folder reading install.md promises stays for the short fronts
     // ("ghp_16C7…"); a segment at the end of a longer path is still a value
     // (the front is the whole vendor front, not its first piece: "sk_live_" is
     // six letters and "sk-ant-" five, and judging "sk" alone kept them as
@@ -5599,7 +5599,7 @@ const argWords = (x) =>
     // the order the question was asked in before: marks(f) first, and the
     // token shape only when it did not answer.
     // a word carrying a cut mark is the cut readings' own: "ReleaseNotes...
-    // ChangeLog" is prose the README keeps as written, and the folded copy
+    // ChangeLog" is prose privacy.md keeps as written, and the folded copy
     // read its two runs as key-shaped ("Rele…eLog"). The single-character
     // mark was exempted and the three-dot spelling was not
     if (out === w && !w.includes("…") && !/\.{3,}/.test(w) && ((f !== w && marks(f) !== f) || (f.includes("-") && (f.match(tokenShaped) ?? []).some((m) => msKey(m, x.trim() === w))))) return mask(w)
@@ -5865,7 +5865,7 @@ export function planToPreset({ preset, accounts, force }) {
   }
   // --force is the permission to *replace* a key chat may be using. A preset
   // with no key has nothing to replace: filling it is the whole point, and
-  // asking for --force there was a refusal the README never promised.
+  // asking for --force there was a refusal install.md never promised.
   if (!force && preset.key) {
     lines.push(`✗ 内置这把 key 是聊天请求正在用的，替换会让那边跟着换。确认的话加 --force 重跑。`)
     return { action: "refuse", lines, cmds: [] }
@@ -6846,7 +6846,7 @@ export async function main({
   if (!args.to) {
     log(`(要执行请显式指定方向：--to-plugin 或 --to-preset)`)
     if (args.dryRun) log(`(--dry-run：未执行)`)
-    // A bare run is a report, and the README says so: 0 here means the tool
+    // A bare run is a report, and install.md says so: 0 here means the tool
     // did what it was asked (show the plan), not that the sync happened. Only
     // --status carries "there is work" as a verdict, and that is what --status
     // is for — a script that wants the verdict asks for it.
@@ -6993,7 +6993,7 @@ export async function main({
       // A one-step login runs only when the plugin holds no account at all
       // (a different key refuses at plan time), so it must leave exactly the
       // account it was asked for. A second record holding another token is
-      // the "second account by accident" the README promises not to create —
+      // the "second account by accident" install.md promises not to create —
       // measured, a launcher that wrote a two-account store was answered
       // "✓ 完成". Two records of the same token are the store's own duplicate
       // and pass (the target check below still finds the key).
