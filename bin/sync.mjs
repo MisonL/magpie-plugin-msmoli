@@ -5835,10 +5835,17 @@ export function planToPreset({ preset, accounts, force }) {
   if (main.site && main.site !== CN_SITE) {
     // the plugin writes exactly one non-CN site (its own probe's second try);
     // anything else here is a hand edit, and 国际站 would be a wrong name for
-    // it (a domestic spelling with a trailing slash included)
-    if (main.site === INTL_SITE) lines.push(`✗ 插件主账号是国际站（${arg(main.site)}）的令牌，内置预设只对国内站有效，写进去聊天会 401。`)
-    else lines.push(`✗ 插件主账号的站点记录不是国内站（${arg(main.site)}），内置预设只对国内站有效，写进去聊天会 401。`)
-    lines.push(`  国际站账号请在 magpie 里单独加一个 provider（chat 指向 api-inference.modelscope.ai）。`)
+    // it (a domestic spelling with a trailing slash included). The advice
+    // follows the same split: pointing a hand-edited value at an .ai provider
+    // sends the user after the wrong remedy for a token that probably is a
+    // domestic one
+    if (main.site === INTL_SITE) {
+      lines.push(`✗ 插件主账号是国际站（${arg(main.site)}）的令牌，内置预设只对国内站有效，写进去聊天会 401。`)
+      lines.push(`  国际站账号请在 magpie 里单独加一个 provider（chat 指向 api-inference.modelscope.ai）。`)
+    } else {
+      lines.push(`✗ 插件主账号的站点记录不是国内站（${arg(main.site)}），内置预设只对国内站有效，写进去聊天会 401。`)
+      lines.push(`  先检查 plugin-auth.json 里 ${ID} 的 site 记录（可以删掉它，插件下次探测时会重写），再重跑。`)
+    }
     return { action: "refuse", lines, cmds: [] }
   }
   lines.push(`  插件主账号：${ID}（${mask(main.token)}）`)
