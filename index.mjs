@@ -919,6 +919,7 @@ function configPath(dir) {
 // 3 s and a 28 s probe with a timeout and no object). Anything that is not a
 // regular file is reported as EISDIR — there, and never going to be JSON —
 // which the callers already treat as "unreadable state, do not guess".
+const STATE_MAX = 4 * 1024 * 1024
 const stateText = (path) => {
   // opened first and asked what it is through the descriptor it is read from,
   // the way bin/sync.mjs's config reader does: a stat in front of the read
@@ -934,7 +935,7 @@ const stateText = (path) => {
     fd = openSync(path, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
     const st = fstatSync(fd)
     if (!st.isFile()) throw Object.assign(new Error(`${path} is not a regular file`), { code: "EISDIR" })
-    if (st.size > 4 * 1024 * 1024) throw Object.assign(new Error(`${path} is larger than any magpie state file`), { code: "EFBIG" })
+    if (st.size > STATE_MAX) throw Object.assign(new Error(`${path} is larger than any magpie state file`), { code: "EFBIG" })
     return readFileSync(fd, "utf8")
   } finally {
     if (fd !== undefined) {
@@ -958,21 +959,22 @@ function configOf(dir) {
   } catch (e) {
     // "no file" and "a file with nothing readable in it" are both no
     // overrides, and so is a hand-edit that is still half-written: the default
-    // is what a person fixing one expects to see. A file that is there and
-    // cannot be read at all is a different answer — the user wrote
-    // `checkinWindow: false` and meant it, and replacing it with the default
-    // window moved the claim to a time they never named, with nothing said, on
-    // every ask, for as long as the permission stayed wrong. `undefined` says
-    // "not known", and the caller keeps the window off rather than inventing
-    // one. A directory in the file's place (EISDIR) is the same answer: it is
-    // there and cannot be read, and it is never going to be JSON.
-    // `ELOOP` is the same shape: a link that points at itself is there and
-    // cannot be read, and it is never going to be JSON either — the same
-    // reasoning as EISDIR, and a file the user cannot open must not silently
-    // become the default window. `EFBIG` (past the reader's size ceiling) is
-    // the same answer once more: there, unreadable-by-policy, never JSON.
-    const denied = e && typeof e === "object" && (e.code === "EACCES" || e.code === "EPERM" || e.code === "EISDIR" || e.code === "ELOOP" || e.code === "EFBIG")
-    return denied ? undefined : {}
+    // is what a person fixing one expects to see. Everything else — a file
+    // that is there and cannot be read — is a different answer: the user
+    // wrote `checkinWindow: false` and meant it, and replacing it with the
+    // default window moved the claim to a time they never named, with
+    // nothing said, on every ask, for as long as the problem stayed.
+    // `undefined` says "not known", and the caller keeps the window off
+    // rather than inventing one. A directory in the file's place, a link
+    // that points at itself, a socket whose open() errno is
+    // platform-specific, a file past the reader's ceiling: each is there and
+    // never going to be JSON, and so is every errno this reader has not met
+    // yet. That is why this is a whitelist of the two "no file" codes and a
+    // parse failure — a denylist of known-bad codes let a socket through as
+    // "no overrides" and the default window came back (measured 2026-12-10).
+    if (e instanceof SyntaxError) return {}
+    const code = e && typeof e === "object" ? e.code : undefined
+    return code === "ENOENT" || code === "ENOTDIR" ? {} : undefined
   }
 }
 
@@ -8885,6 +8887,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, stateMax: STATE_MAX }
 
 export default MsmoliPlugin
