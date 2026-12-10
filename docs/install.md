@@ -7,7 +7,7 @@ tells you whether it is on `PATH`; if not, use the app's full path,
 The plugin relies on the host's plugin API — the account scope a check-in and
 a usage read run in, the provider argument `auth.checkin` is handed, the
 `input.directory` the plugin's own folder comes from, and `auth.set` writing
-back into the same account. It is checked against **magpie 0.1.5883**; an older
+back into the same account. It is checked against **magpie 0.1.6012**; an older
 host may lack part of that contract.
 
 Pick one of three ways. They all end the same: an `msmoli` row under

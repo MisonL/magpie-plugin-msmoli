@@ -24,8 +24,7 @@ All notable changes to this project are documented here. The format follows
   provider, and the read-back cannot see a race that removed one, so the
   check happens before anything runs.
 - A 401 whose key is spelled like a URL or a path says so first (`填的像是
-  地址或路径，不是令牌`) and asks the user to check the field, not the
-  sign-in.
+  地址或路径，不是令牌`), ahead of the expired/invalid wording.
 
 ### Changed
 
@@ -77,11 +76,16 @@ All notable changes to this project are documented here. The format follows
 - A one-bound window (`"09:00"`, `["09:00"]`) claims at that minute: both
   bounds read as the same instant and `plan()` targets it. It used to be an
   unusable value and fell back to the default 08:30–10:00 with nothing said.
+- A window the 23:00 cap truncates onto its own start (`["23:00", "23:30"]`)
+  claims at 23:00, the same answer a single `"23:00"` gets. It used to fall
+  back to the morning default, claiming at a time the user never named.
 - `--status` exits 1 when the plan would run (or is refused) and 0 when
   there is nothing to do, so a script can ask without parsing the text; a
   bare run without a direction still exits 0 — it only reports.
-- `engines.node` is now `>=18.19` (was `>=18.13`), the floor of the suite's
-  `node --test` glob invocation.
+- `engines.node` is now `>=18.19` (was `>=18.13`): 18.13/18.14's TAP reader
+  throws on a test name with Chinese in it, and 18.15–18.18's runner does not
+  exit past a referenced `setInterval` — both reproduced on the 18.x line,
+  see `CONTRIBUTING.md`.
 
 ### Fixed
 

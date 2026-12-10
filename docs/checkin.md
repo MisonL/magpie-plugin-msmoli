@@ -93,7 +93,7 @@ changes apply without restarting magpie.
 | `["09:00"]` or `"09:00"` | claim at 09:00 (the host's ask lands at that minute or the next one) |
 | `false`, `"off"`, `"no"` | no window; claim whenever magpie asks |
 | an unusable value (end before start, not a clock time) | falls back to the default |
-| an end past **23:00** | capped at 23:00; a window entirely past it falls back to the default. A bound written alone at 23:00 claims at 23:00 (the host asks at the top of the hour) |
+| an end past **23:00** | capped at 23:00; a window entirely past it falls back to the default. A bound written alone at 23:00 claims at 23:00 (the host asks at the top of the hour), and so does a window the cap truncates onto its own start (23:00–23:30) |
 | a half-written file or one that is not an object | the default window; the file is left alone |
 | a file that exists but cannot be read (a folder, a named pipe, a socket, no permission, past 4 MiB) | read as `"off"`: claim on the next ask, never wait on it |
 
