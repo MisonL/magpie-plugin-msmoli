@@ -365,7 +365,7 @@ export function findConfigDir({
 // be is not a shape this tool reads: whole-file read and parse of a 64 MB
 // file cost ~129 MB of RSS, and a hostile or damaged store could exhaust
 // the process before any diagnosis. Four MiB is wider than any real store.
-const MAX_CONFIG = 4 * 1024 * 1024
+export const MAX_CONFIG = 4 * 1024 * 1024
 
 // readConfigText is the one reader both question-arms share. The file is
 // opened first and asked what it is through the descriptor it will be read
@@ -5873,32 +5873,76 @@ export function planToPreset({ preset, accounts, force }) {
 // only counts what it sees afterwards) cannot tell it ever existed. `provider
 // key` writes the snapshot token — a re-login inside the window leaves a dead
 // token in the preset, and the read-back then finds exactly what it wrote and
-// answers ✓. `auth` is the fresh plugin-auth.json read (an object, undefined
-// when the file is gone, null when unreadable); the answer is a refusal line,
-// or null when the plan still holds.
-export function stalePlan(to, plan, auth) {
+// answers ✓. `plugin login` sends the preset's key as providers.json stood at
+// plan time — a key edited since would be replaced by the one read earlier.
+// `auth` is the fresh plugin-auth.json read (an object, undefined when the
+// file is gone, null when unreadable); `providers` is the fresh providers.json
+// providers array, read only for the plugin direction; `presetId` is the
+// preset the plan picked. The answer is a refusal line, or null when the plan
+// still holds.
+export function stalePlan(to, plan, auth, providers, presetId) {
   const cmd = plan.cmds[0]
-  const accounts = auth && typeof auth === "object" ? pluginAccounts(auth) : null
+  // an array (or any other non-object) where the store should be is a store
+  // this tool cannot read: pluginAccounts would map it to zero accounts and
+  // the login direction would run against a file the plugin itself cannot
+  // read either
+  const accounts = auth && typeof auth === "object" && !Array.isArray(auth) ? pluginAccounts(auth) : null
   if (to === "plugin") {
     if (plan.cmds.length > 1) {
       // --force: exactly the one account the logout was planned against
-      if (accounts === null || accounts.length !== 1 || accounts[0].token !== cmd.also) {
-        const now = accounts === null ? "登录态读不出来了" : `现在有 ${accounts.length} 个账号`
-        return `计划之后插件登录变了（${now}），而这一步会 logout 登出该 provider 的全部账号——没有执行。请重跑同一条命令，按现在的状态重新计划。`
+      if (accounts === null) {
+        return `计划之后插件登录变了（登录态读不出来了），而这一步会 logout 登出该 provider 的全部账号——没有执行。请重跑同一条命令，按现在的状态重新计划。`
       }
-      return null
+      if (accounts.length !== 1) {
+        return `计划之后插件登录变了（现在有 ${accounts.length} 个账号），而这一步会 logout 登出该 provider 的全部账号——没有执行。请重跑同一条命令，按现在的状态重新计划。`
+      }
+      if (accounts[0].token !== cmd.also) {
+        // the count still matches, so the old "1 account" line would send the
+        // user looking at a number that did not change
+        return `计划之后插件里的令牌变了（还是 1 个账号，但不是计划时的那把）——没有执行：logout 会登出计划没有确认过的账号。请重跑同一条命令，按现在的状态重新计划。`
+      }
+    } else if (auth !== undefined) {
+      // a single login runs only when no account exists; one signed in since
+      // the snapshot would become the second account the direction refuses
+      if (accounts === null) return `计划之后 plugin-auth.json 读不出来了——没有执行。先确认 magpie 正常运行，或备份后重试。`
+      if (accounts.length > 0) {
+        // an entry of the wrong type (or a key that is not a string) is not a
+        // sign-in to magpie either — calling it "登录了账号" would describe an
+        // account the plugin shows as signed out
+        const signed = accounts.filter((a) => a.token)
+        const names = accounts.map((a) => arg(a.name)).join("、")
+        const what =
+          signed.length === accounts.length
+            ? `插件里登录了账号（${names}）`
+            : signed.length === 0
+              ? `插件里有记录（${names}），但 magpie 读不出令牌，不会把它算作登录`
+              : `插件里有记录（${names}），其中 ${signed.length} 个 magpie 能读作登录`
+        return `计划之后${what}——没有执行：这次 login 是按「没有账号」计划的，而插件里已经不是空的。请重跑同一条命令。`
+      }
     }
-    // a single login runs only when no account exists; one signed in since
-    // the snapshot would become the second account the direction refuses
-    if (auth === undefined) return null
-    if (accounts === null) return `计划之后 plugin-auth.json 读不出来了——没有执行。先确认 magpie 正常运行，或备份后重试。`
-    if (accounts.length > 0) {
-      return `计划之后插件里登录了账号（${accounts.map((a) => arg(a.name)).join("、")}）——没有执行：这次 login 会变成第二个账号。请重跑同一条命令。`
+    // the login step sends the preset's key as read at plan time; providers
+    // is the user's file too and may have moved since — the same stale
+    // premise as the store above, one document over
+    const loginCmd = plan.cmds[plan.cmds.length - 1]
+    if (!presetCandidates(providers, presetId).some((p) => p.key === loginCmd.secret)) {
+      return `计划之后内置预设变了（providers.json 读不出来，或那把令牌已经不在了）——没有执行：这次 login 发的是计划时读到的令牌，现在对不上。请重跑同一条命令。`
     }
     return null
   }
   // to === "preset": the source token the plan carries must still be signed in
-  if (accounts !== null && accounts.some((a) => a.token === cmd.secret)) return null
+  if (accounts !== null) {
+    const live = accounts.find((a) => a.token === cmd.secret)
+    if (live) {
+      // the same account re-probed as international is not the account this
+      // plan was made for: the preset's address is the CN site, and an INTL
+      // token written there will not work; an empty site is not evidence of
+      // either way, so it passes
+      if (live.site && live.site !== CN_SITE) {
+        return `计划之后插件里的账号变成了国际站（${arg(live.site)}）——内置预设写的是国内站地址，这把令牌写进去不会工作，没有执行。请重跑同一条命令。`
+      }
+      return null
+    }
+  }
   return `计划之后插件里的令牌变了（${accounts === null ? "登录态读不出来" : "那把令牌已经不在了"}）——内置预设不会被写成一把已经不在的令牌，没有执行。请重跑同一条命令。`
 }
 
@@ -6862,7 +6906,7 @@ export async function main({
   // under it since (see stalePlan) — refuse rather than act on a premise that
   // no longer holds
   if (!args.dryRun) {
-    const raced = stalePlan(args.to, plan, readJson(join(dir, "plugin-auth.json"), exists))
+    const raced = stalePlan(args.to, plan, readJson(join(dir, "plugin-auth.json"), exists), args.to === "plugin" ? readJson(join(dir, "providers.json"), exists)?.providers : undefined, preset?.id)
     if (raced) {
       log(`✗ ${raced}`)
       return 1
