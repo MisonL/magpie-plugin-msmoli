@@ -3517,6 +3517,24 @@ test("a window capped onto 23:00 claims at 23:00", async () => {
   })
 })
 
+test("a window capped onto 23:00 claims once that minute arrives", async () => {
+  // the other half of the pair: at exactly 23:00 the zero-width target must
+  // be due (host asks at the top of the hour). A `>` regression in plan()'s
+  // due test — or any future one that defers at the target minute itself —
+  // shows up here as the deferral line coming back instead of the touch.
+  await withWindow(["23:00", "23:30"], `${today} 23:00:00`, async () => {
+    const r = await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => auth.checkin(async () => ({ type: "api", key: "ms-cap2300-0000-0000-000000000002" })),
+    )
+    assert.doesNotMatch(r.message, /后自动领取/, `23:00 is the target minute, not a deferral: ${r.message}`)
+    assert.match(r.message, /登录已触达/, `the claim ran at 23:00: ${r.message}`)
+  })
+})
+
 test("a one-minute window pins the target to that minute", async () => {
   // With the window one minute wide the hash has nothing to choose, so the
   // target is the start whatever the day and the account. That is the only

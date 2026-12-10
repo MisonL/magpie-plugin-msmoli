@@ -7055,12 +7055,13 @@ test("--to-preset refuses an international-site token", () => {
   const cn = { name: "msmoli", token: B, site: "https://modelscope.cn" }
   assert.equal(planToPreset({ preset: presetOf(A), accounts: [cn], force: true }).action, "run")
   assert.equal(planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true }).action, "run")
-  // a hand-edited spelling that is neither site refuses too, and the message
-  // names it for what it says instead of calling it 国际站
+  // a hand-edited spelling that is neither site refuses too, and neither the
+  // diagnosis nor the advice may call it 国际站 (the advice used to be
+  // unconditional and pointed a domestic spelling at an .ai provider)
   const odd = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B, site: "https://modelscope.cn/" }], force: true })
   assert.equal(odd.action, "refuse")
   assert.ok(odd.lines.join("\n").includes("的站点记录不是国内站"), odd.lines.join("\n"))
-  assert.ok(!odd.lines.join("\n").includes("国际站（"), "the fallback wording does not use the international-site name")
+  assert.ok(!odd.lines.join("\n").includes("国际站"), "neither line of the fallback names the international site")
 })
 
 test("a same token answers noop before the international site's opinion", () => {
