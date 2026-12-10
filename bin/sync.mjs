@@ -32,6 +32,10 @@ const PRESET = "modelscope"
 const HOST = "api-inference.modelscope.cn"
 // the only site the built-in preset and the vendors this tool recognises serve
 const CN_SITE = "https://modelscope.cn"
+// the one other site the plugin itself records (its probe tries CN first and
+// falls back here); any other non-CN value is a hand-edited file, and the
+// messages below name it as such rather than calling every stranger 国际站
+const INTL_SITE = "https://modelscope.ai"
 
 // VERSION is what --version answers. Read from the package's own manifest so
 // the two can never drift — a published tarball carries package.json beside
@@ -5829,7 +5833,11 @@ export function planToPreset({ preset, accounts, force }) {
     return { action: "noop", lines, cmds: [] }
   }
   if (main.site && main.site !== CN_SITE) {
-    lines.push(`✗ 插件主账号是国际站（${arg(main.site)}）的令牌，内置预设只对国内站有效，写进去聊天会 401。`)
+    // the plugin writes exactly one non-CN site (its own probe's second try);
+    // anything else here is a hand edit, and 国际站 would be a wrong name for
+    // it (a domestic spelling with a trailing slash included)
+    if (main.site === INTL_SITE) lines.push(`✗ 插件主账号是国际站（${arg(main.site)}）的令牌，内置预设只对国内站有效，写进去聊天会 401。`)
+    else lines.push(`✗ 插件主账号的站点记录不是国内站（${arg(main.site)}），内置预设只对国内站有效，写进去聊天会 401。`)
     lines.push(`  国际站账号请在 magpie 里单独加一个 provider（chat 指向 api-inference.modelscope.ai）。`)
     return { action: "refuse", lines, cmds: [] }
   }
@@ -5938,7 +5946,11 @@ export function stalePlan(to, plan, auth, providers, presetId) {
       // token written there will not work; an empty site is not evidence of
       // either way, so it passes
       if (live.site && live.site !== CN_SITE) {
-        return `计划之后插件里的账号变成了国际站（${arg(live.site)}）——内置预设写的是国内站地址，这把令牌写进去不会工作，没有执行。请重跑同一条命令。`
+        // same split as the plan-time check: only the one site the plugin
+        // itself records is called 国际站; anything else (a hand-edited
+        // spelling, a trailing slash) is named for what it says
+        const where = live.site === INTL_SITE ? "变成了国际站" : "的站点不是国内站"
+        return `计划之后插件里的账号${where}（${arg(live.site)}）——内置预设写的是国内站地址，这把令牌写进去不会工作，没有执行。请重跑同一条命令。`
       }
       return null
     }
