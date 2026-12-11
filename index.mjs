@@ -8607,11 +8607,11 @@ export async function MsmoliPlugin(input) {
         // card's problem alone: it must come back as {error}, never as a
         // rejection out of the hook
         const deadline = monoNow() + USAGE_BUDGET_MS
-        if (cancelled()) return { error: "用量查询已取消" }
+        if (cancelled()) return { error: "用量查询已取消", signIn: "" }
         let auth, token, facts
         try {
           const got = await bounded(Promise.resolve().then(getAuth), deadline - monoNow())
-          if (got === BOUNDED) return { error: "读取登录信息超时，稍后自动重试" }
+          if (got === BOUNDED) return { error: "读取登录信息超时，稍后自动重试", signIn: "" }
           auth = got
           facts = signInFacts(auth)
           token = facts.token
