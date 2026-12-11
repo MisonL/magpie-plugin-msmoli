@@ -4296,35 +4296,38 @@ test("the write-back cooldown map holds exactly 64 tokens: the 65th write evicts
   // no-rewrite window); unbounded, a long-lived host grows one entry per
   // account ever written. The cap is enforced only in the write-back's own
   // set, so a map seeded to 64 plus one real write proves it: the first
-  // seeded token goes, the rest stay, and nothing throws.
+  // seeded token goes, the rest stay, and nothing throws. The message check
+  // only proves the login/info branch ran; the write's own evidence is the
+  // new token's cooldown below.
   const dir = tmpDir("msmoli-namedcap-")
   writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
-  const saved = process.env.MAGPIE_MSMOLI_CONFIG
-  delete process.env.MAGPIE_MSMOLI_CONFIG
-  const seeded = Array.from({ length: 64 }, (_, i) => `ms-cap-0000-0000-0000-00000000${String(i).padStart(4, "0")}`)
+  const seeded = Array.from({ length: 64 }, (_, i) => `ms-namedcap-0000-0000-0000-00000000${String(i).padStart(4, "0")}`)
+  const token = "ms-namedcap-0000-0000-0000-000000009999"
   try {
     testables.named.clear()
     for (const t of seeded) testables.named.set(t, Date.now())
-    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
-    const token = "ms-cap-0000-0000-0000-000000009999"
-    await withFetch(
-      {
-        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "cap" } } },
-        "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
-      },
-      async () => {
-        const r = await p.auth.checkin(async () => ({ type: "api", key: token }))
-        assert.match(r.message, /登录已触达/, `the check-in writes the name: ${JSON.stringify(r)}`)
-      },
-    )
+    await withDirectory(dir, async () => {
+      const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+      await withFetch(
+        {
+          "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "cap" } } },
+          "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+        },
+        async () => {
+          const r = await p.auth.checkin(async () => ({ type: "api", key: token }))
+          assert.match(r.message, /登录已触达/, `the check-in writes the name: ${JSON.stringify(r)}`)
+        },
+      )
+    })
     assert.equal(testables.named.size, 64, "the cooldown map stays capped")
     assert.equal(testables.named.has(seeded[0]), false, "the oldest seeded cooldown is evicted")
     assert.equal(testables.named.has(seeded[1]), true, "and only the oldest")
     assert.equal(testables.named.has(token), true, "the new write's cooldown is kept")
   } finally {
     testables.named.clear()
-    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
-    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+    // a run after Beijing noon leaves a deferral for this token; its own and
+    // harmless, but this test's tokens should not outlive it
+    testables.deferred.delete(token)
   }
 })
 
@@ -7349,6 +7352,37 @@ test("a getAuth that rejects with null still gets a card, not a TypeError", asyn
   })
   assert.equal(c.outcome, "failed")
   assert.equal(c.message, "签到失败")
+})
+
+test("a usage sign-in that never answers is cut at the hook's own budget too", { timeout: 15000 }, async () => {
+  // the check-in's twin: the budget starts when the hook does, and a
+  // sign-in that answers after it is no answer. The exit carries the empty
+  // signIn the hook's other error exits carry — before, it was the one
+  // error shape without the key.
+  const clock = fakeClock()
+  let fetches = 0
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => {
+    fetches += 1
+    return reply({ body: { success: true } })
+  }
+  clock.install()
+  try {
+    const pending = auth.usage(() => new Promise(() => {}))
+    await new Promise((resolve) => setImmediate(resolve))
+    clock.tick(18_001)
+    const u = await Promise.race([
+      pending,
+      new Promise((resolve) => clock.real(() => resolve("still waiting"), 200)),
+    ])
+    assert.notEqual(u, "still waiting", "the sign-in was never cut short")
+    assert.match(u.error, /读取登录信息超时/, `the sign-in was not the thing cut short: ${u.error}`)
+    assert.equal(u.signIn, "", "the timeout exit carries the empty signIn like the other error exits")
+    assert.equal(fetches, 0, "the hook touched the network before it had a sign-in")
+  } finally {
+    clock.restore()
+    globalThis.fetch = realFetch
+  }
 })
 
 test("a null row in the ledger is skipped, not read from", async () => {
@@ -14585,6 +14619,94 @@ test("a printed total below the rows already read is not believed", async () => 
   assert.ok(!urls.some((u) => u.includes("page=3")), `the walk read on past the contradiction: ${urls.join(", ")}`)
 })
 
+test("a touch whose confirming re-read cannot finish answers failed, not inactive", async () => {
+  // after the touch, the last ledger read is what settles the day: if it
+  // cannot be finished, `inactive` would stand on a walk that may have
+  // missed a grant written a moment ago, and `claimed`/`done` would settle
+  // it too. The answer is `failed` — the one outcome the host re-asks.
+  // Each walk here reads a full page 1 whose printed total promises more,
+  // then page 2: the baseline's answers, the fresh read's and the confirming
+  // read's fail — the confirming one is the walk that decides.
+  const dir = tmpDir("msmoli-touchincomplete-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const realFetch = globalThis.fetch
+  const fill = (n, i) => ({ gmt_created: today, type: "EARN", rule_key: `fill_${n}_${i}`, title: `t${i}`, total_amount: 1, count: 1 })
+  const page1 = Array.from({ length: 50 }, (_, i) => fill(1, i))
+  const page2 = Array.from({ length: 10 }, (_, i) => fill(2, i))
+  let page2s = 0
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    if (u.pathname.endsWith("/transactions")) {
+      if (u.searchParams.get("page") === "2") {
+        page2s += 1
+        if (page2s >= 2) return reply({ status: 503, body: {} })
+        return reply({ body: { success: true, data: { total: 60, records: page2 } } })
+      }
+      return reply({ body: { success: true, data: { total: 60, records: page1 } } })
+    }
+    return reply({ status: 404, body: {} })
+  }
+  try {
+    await withDirectory(dir, async () => {
+      const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+      const r = await p.auth.checkin(async () => ({ type: "api", key: "ms-touchinc-0000-0000-0000-000000000016" }))
+      assert.equal(page2s, 3, `baseline, fresh and confirming walks each read page 2: ${page2s}`)
+      assert.equal(r.outcome, "failed", `an unfinished confirming read settled the day: ${JSON.stringify(r)}`)
+      assert.match(r.message, /账单读取不完整/, r.message)
+    })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("a day that rolls under the hook and cannot be re-read answers failed, not yesterday's done", async () => {
+  // the walk's baseline belongs to the day that just ended (the touch lands
+  // after Beijing midnight, inside the same 25s budget); the re-read for the
+  // new day cannot finish — its page 2 fails — and nothing about either day
+  // can be settled: `failed`, and the host re-asks.
+  const dir = tmpDir("msmoli-rollincomplete-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const realFetch = globalThis.fetch
+  const realNow = Date.now
+  const lateNight = Date.parse(`${today} 23:59:50+08:00`)
+  let now = lateNight
+  Date.now = () => now
+  // the re-read's rows are the NEW day's: a page whose rows are older than the
+  // walk's day proves its own end, so the failing page 2 must sit behind rows
+  // the new day still counts
+  const nextDay = new Date(Date.parse(`${today}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  const fill = (i) => ({ gmt_created: nextDay, type: "EARN", rule_key: `fill_${i}`, title: `t${i}`, total_amount: 1, count: 1 })
+  const page1 = Array.from({ length: 50 }, (_, i) => fill(i))
+  let tx = 0
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) {
+      now = lateNight + 15_000
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    if (u.pathname.endsWith("/transactions")) {
+      tx += 1
+      if (tx === 1) return reply({ body: { success: true, data: { records: [] } } })
+      if (u.searchParams.get("page") === "2") return reply({ status: 503, body: {} })
+      return reply({ body: { success: true, data: { total: 60, records: page1 } } })
+    }
+    return reply({ status: 404, body: {} })
+  }
+  try {
+    await withDirectory(dir, async () => {
+      const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+      const r = await p.auth.checkin(async () => ({ type: "api", key: "ms-rollinc-0000-0000-0000-000000000017" }))
+      assert.equal(tx, 3, `baseline, the roll's page 1 and its failing page 2: ${tx}`)
+      assert.equal(r.outcome, "failed", `a rolled day settled anyway: ${JSON.stringify(r)}`)
+      assert.match(r.message, /账单读取不完整/, r.message)
+    })
+  } finally {
+    Date.now = realNow
+    globalThis.fetch = realFetch
+  }
+})
+
 test("a page cap on a scan with a printed total keeps the countdown's floor", async () => {
   // the cap's scanDone branch with `total` known: every page prints a total
   // larger than the rows read, the walk is cut at DAY_PAGES on yesterday's
@@ -15616,6 +15738,7 @@ test("a usage read the host cancelled before it started sends nothing", async ()
     const u = await auth.usage(async () => ({ type: "api", key: "ms-cancelledusage-0000-0000-1" }), { id: "msmoli" }, { signal: ac.signal })
     assert.equal(calls.length, 0, `a cancelled poll must send nothing: ${JSON.stringify(calls)}`)
     assert.match(u.error, /取消/, `the card should say the read was cancelled: ${JSON.stringify(u)}`)
+    assert.equal(u.signIn, "", "the cancel exit carries the same empty signIn as the other error exits")
   } finally {
     globalThis.fetch = real
   }

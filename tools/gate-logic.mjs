@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1166 tests: all of them run on a case-folding volume, and
+// Today's suite is 1169 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1164 passing and 2 skipped. The floor leaves room
+// so a full run there is 1167 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a vanished
 // plugin or sync file.
 // The count is what the runner reports present — passing plus skipped — because
@@ -16,18 +16,18 @@
 // (Keep this number current: a stale one reads as a suite that shrank. It sat
 // at 600 while the comment said 726, so about 160 tests could have gone
 // missing — most of one test file — with the gate still green.)
-export const MIN_TESTS = 1064
+export const MIN_TESTS = 1067
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1166 minus a margin wider than any
+// has a second, passing-only bound: today's 1169 minus a margin wider than any
 // legitimate runtime skip (bun's one, and the few Windows adds).
-export const MIN_PASS = 1055
+export const MIN_PASS = 1058
 
 // The count floor alone does not say which file a loss came from, and it
 // stops naming the culprit once the other files grow: at today's floor a
-// missing plugin or sync file drops the total below 1064 and fails, but the
+// missing plugin or sync file drops the total below 1067 and fails, but the
 // report reads "the suite did not run" — a truncated file that grew elsewhere
 // can slide by, and removing one of the smaller two only trips that file's
 // own floor below. The four files are named here so a publish cannot go out
@@ -42,7 +42,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (685 / 459 / 8 / 14); keep them
+// floor of its own. The numbers are today's counts (688 / 459 / 8 / 14); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -86,7 +86,7 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 685 },
+  { file: "test/plugin.test.mjs", min: 688 },
   { file: "test/sync.test.mjs", min: 459 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
@@ -226,7 +226,7 @@ export const fileVerdict = ({ passed, skipped, present, tests, failed, cancelled
   const reasons = []
   // A summary whose own total disagrees with its rows was cut before it
   // finished: the counts on it are a partial run's, and a file whose floor is
-  // exactly its count (style's seven) would clear the gate on the rows printed
+  // exactly its count (style's eight) would clear the gate on the rows printed
   // so far. Treat it as no count at all. Bun prints no `tests` row, so the
   // check is skipped there (NaN is not finite).
   if (Number.isFinite(tests) && Number.isFinite(passed)) {

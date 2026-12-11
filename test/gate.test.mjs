@@ -120,7 +120,7 @@ test("the clock markers read both reporters' shapes and require a real value", (
 })
 
 test("a summary cut before its own total is no count", () => {
-  // style's floor is exactly its seven: a run killed after "tests 7" and
+  // style's floor is exactly its eight: a run killed after "tests 7" and
   // "pass 7" but before the rest would have cleared it on a partial run
   const cut = fileVerdict({ passed: 3, skipped: 0, present: 3, tests: 8, failed: 0, cancelled: 0 }, entry("test/style.test.mjs"), "darwin", ranAll)
   assert.equal(cut.length, 1)
@@ -133,7 +133,7 @@ test("a summary cut before its own total is no count", () => {
 test("a short or unreadable file names its floor", () => {
   const short = fileVerdict({ passed: 630, skipped: 0, present: 630 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(short.length, 1)
-  assert.match(short[0], /630 tests .* floor of 685/)
+  assert.match(short[0], /630 tests .* floor of 688/)
   const unread = fileVerdict({ passed: NaN, skipped: 0, present: NaN }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(unread.length, 1)
   assert.match(unread[0], /no test count/)
@@ -156,7 +156,7 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1166)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1169)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // skip allowances and critical names only on files the gate runs
