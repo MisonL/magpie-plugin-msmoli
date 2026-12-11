@@ -4291,6 +4291,43 @@ test("the name cache holds exactly 64 accounts: the 64th stays, the 65th evicts 
   }
 })
 
+test("the write-back cooldown map holds exactly 64 tokens: the 65th write evicts the first", async () => {
+  // named keeps one cooldown per token written this process (the hourly
+  // no-rewrite window); unbounded, a long-lived host grows one entry per
+  // account ever written. The cap is enforced only in the write-back's own
+  // set, so a map seeded to 64 plus one real write proves it: the first
+  // seeded token goes, the rest stay, and nothing throws.
+  const dir = tmpDir("msmoli-namedcap-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  const seeded = Array.from({ length: 64 }, (_, i) => `ms-cap-0000-0000-0000-00000000${String(i).padStart(4, "0")}`)
+  try {
+    testables.named.clear()
+    for (const t of seeded) testables.named.set(t, Date.now())
+    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+    const token = "ms-cap-0000-0000-0000-000000009999"
+    await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "cap" } } },
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+      },
+      async () => {
+        const r = await p.auth.checkin(async () => ({ type: "api", key: token }))
+        assert.match(r.message, /登录已触达/, `the check-in writes the name: ${JSON.stringify(r)}`)
+      },
+    )
+    assert.equal(testables.named.size, 64, "the cooldown map stays capped")
+    assert.equal(testables.named.has(seeded[0]), false, "the oldest seeded cooldown is evicted")
+    assert.equal(testables.named.has(seeded[1]), true, "and only the oldest")
+    assert.equal(testables.named.has(token), true, "the new write's cooldown is kept")
+  } finally {
+    testables.named.clear()
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
 test("a usage read that meets a dead token marks the sign-in expired, at either step", async () => {
   // usage touches balance first, then the ledger; a 401 at either one means
   // the token is no good, and magpie only signs the account out if the hook
