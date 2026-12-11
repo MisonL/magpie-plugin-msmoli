@@ -588,7 +588,7 @@ All notable changes to this project are documented here. The format follows
   opposite.
 - The check-in guide's window table now says an end at or before the start
   is unusable — a hand-written equal pair like `["09:00", "09:00"]` falls
-  back to the default window (write a single bound for one minute) — and
+  back to the default window (write a single bound to name that minute) — and
   the one-bound row no longer reads as "the next minute": the claim lands
   on the host's first ask at or after that minute.
 - The accounts guide's probe section names the one ranking rule between
