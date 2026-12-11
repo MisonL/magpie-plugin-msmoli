@@ -68,8 +68,10 @@ const DAY_END = DAY_START + DAY_MS - 1
 // (Measured with a controlled clock: a read that crossed midnight answered
 // the next day, and plan() called a 23:59 target not due, while the run's
 // fixtures said the earlier day. With the anchor all three stay on the load
-// day.) The budget clock freezes with the plugin's reads at the boundary,
-// which only matters in the minute this bound exists for.
+// day.) Past real midnight the plugin's reads stay clamped at the day's last
+// millisecond for the rest of the run, and the budget clock stops descending
+// with them — only a run that crosses midnight ever sees this, which is the
+// case this bound exists for.
 const ticked = () => {
   const real = Math.min(RealDate.now(), DAY_END)
   if (!fromTest()) return real

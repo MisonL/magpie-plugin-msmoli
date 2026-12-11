@@ -12,8 +12,10 @@ other way round), so the plugin works out each account's site from its token:
    those say nothing about which site holds the token. The same is true of a
    *remembered* site that times out or answers with nothing usable (a 4xx as
    well as a 5xx): it is not the only site tried, the other one is asked
-   within the same request budget. When nothing else answers, the first
-   answer is the one reported.
+   within the same request budget. When both sites answer, a ModelScope-shaped
+   403 (risk control) outranks every other failure however the sites were
+   ordered; otherwise, when nothing else answers, the first answer is the one
+   reported.
 3. The answer is remembered for the rest of the process (the last 64 tokens
    seen, oldest evicted first), and an international
    one is also kept on the sign-in (`site`), so a restarted host goes straight

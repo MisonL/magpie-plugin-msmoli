@@ -81,7 +81,8 @@ All notable changes to this project are documented here. The format follows
   back to the morning default, claiming at a time the user never named.
 - `--status` exits 1 when the plan would run (or is refused) and 0 when
   there is nothing to do, so a script can ask without parsing the text; a
-  bare run without a direction still exits 0 — it only reports.
+  bare run without a direction only reports — exit 0 when the plan is
+  runnable or there is nothing to do, and 1 when the plan is refused.
 - `engines.node` is now `>=18.19` (was `>=18.13`): 18.13/18.14's TAP reader
   throws on a test name with Chinese in it, and 18.15–18.18's runner does not
   exit past a referenced `setInterval` — both reproduced on the 18.x line,
@@ -585,6 +586,14 @@ All notable changes to this project are documented here. The format follows
   out on the next ask (the window reads as off, never as the morning
   default), and the code comment now says so instead of promising the
   opposite.
+- The check-in guide's window table now says an end at or before the start
+  is unusable — a hand-written equal pair like `["09:00", "09:00"]` falls
+  back to the default window (write a single bound for one minute) — and
+  the one-bound row no longer reads as "the next minute": the claim lands
+  on the host's first ask at or after that minute.
+- The accounts guide's probe section names the one ranking rule between
+  two answering sites: a ModelScope-shaped 403 (risk control) outranks
+  every other failure however the sites were ordered.
 
 ## [0.3.0] - 2026-11-12
 
