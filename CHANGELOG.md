@@ -594,6 +594,17 @@ All notable changes to this project are documented here. The format follows
 - The accounts guide's probe section names the one ranking rule between
   two answering sites: a ModelScope-shaped 403 (risk control) outranks
   every other failure however the sites were ordered.
+- A cancelled usage poll and a sign-in that outlived the hook's budget now
+  carry `signIn: ""` like the hook's other error exits (their shapes had no
+  key at all).
+- `--magpie` that names a folder is refused in every mode — `--status` and a
+  bare run included; before, the report modes fed the folder into
+  config-directory inference while the write path refused it.
+- The argument parser's refusals now all end with the `--help` pointer (a
+  missing value or a repeated flag named no next step), a whitespace-only
+  argument shows as （空参数） instead of a blank, a child's failure lines
+  are indented like its success output, and the token read-back's wrapper
+  advice appears once instead of twice.
 
 ## [0.3.0] - 2026-11-12
 
