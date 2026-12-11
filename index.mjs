@@ -1019,9 +1019,10 @@ function minuteOf(text) {
 // is reachable for tests through `testables` below, which is an object and so
 // not a plugin entry.
 // windowIn is the window as the config file names it. A file that is there
-// and cannot be read is not "no window configured": the claim is off until the
-// file can be read, because moving it to a time the user never wrote — with
-// nothing said, on every ask — is the worse of the two.
+// and cannot be read is not "no window configured" and not the morning default
+// either: it reads as no window — the claim goes out on the next ask — because
+// inventing a time the user never wrote, with nothing said on every ask, is
+// the worse of the two silent directions. docs/checkin.md carries the same row.
 const windowIn = (dir) => {
   const cfg = configOf(dir)
   return cfg === undefined ? null : windowOf(cfg)
@@ -6885,26 +6886,39 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
   // Only the international site is worth keeping: a probe tries the domestic
   // one first, so recording it saves no request and costs a locked write.
   const site = learned?.profile?.site === INTL.site ? INTL.site : ""
-  let wantSite = !!site && base?.site !== site
-  // A sign-in that names a site but the probe found the account on the
-  // domestic one is stale — the key was replaced under it. Left alone, every
-  // restart would pay a 401 against the site it names, so it is dropped. The
-  // probe has to have actually found the domestic site for this to mean
-  // anything: after a failed read, `learned.profile` is null, the site was
-  // simply not reached, and clearing it would be an own-goal on a blip.
-  let wantClear =
-    !site &&
-    learned?.probeDone &&
-    typeof base?.site === "string" &&
-    base.site !== ""
   const at = named.get(token)
   const cooling = at !== undefined && Date.now() - at < NAME_AGAIN_MS
-  // an account the user has named keeps that name: writing the nickname over
-  // it would re-key their alias to a label the account no longer has. A
-  // providers.json that can't be read says the same thing — don't write over
-  // a state we can't see.
-  let wantName =
-    !!name && base?.accountId !== name && !cooling && aliasOf(ID, dir, labelOf(base, token)) === ""
+  let wantSite
+  let wantClear
+  let wantName
+  try {
+    wantSite = !!site && base?.site !== site
+    // A sign-in that names a site but the probe found the account on the
+    // domestic one is stale — the key was replaced under it. Left alone, every
+    // restart would pay a 401 against the site it names, so it is dropped. The
+    // probe has to have actually found the domestic site for this to mean
+    // anything: after a failed read, `learned.profile` is null, the site was
+    // simply not reached, and clearing it would be an own-goal on a blip.
+    wantClear =
+      !site &&
+      learned?.probeDone &&
+      typeof base?.site === "string" &&
+      base.site !== ""
+    // an account the user has named keeps that name: writing the nickname over
+    // it would re-key their alias to a label the account no longer has. A
+    // providers.json that can't be read says the same thing — don't write over
+    // a state we can't see.
+    wantName =
+      !!name && base?.accountId !== name && !cooling && aliasOf(ID, dir, labelOf(base, token)) === ""
+  } catch (e) {
+    // the sign-in is the host's own object and a getter on it can throw
+    // (keptSiteOf documents the same hazard on `site`); a read that throws
+    // leaves the write undecided, and the empty catch at the call site would
+    // drop it without a line. Report it like any failed write: one warn,
+    // nothing written, and the next ask decides again.
+    onWriteFailed(e, client, token, true)
+    return
+  }
   if (!wantName && !wantSite && !wantClear) return
   // the last read before the write: a key replaced since the read above is
   // not this token's account any more, and nothing is written over it
@@ -6916,15 +6930,22 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
     // seconds old, and a user naming the account in that window (or a write
     // of theirs landing) was written over with the nickname.
     base = fresh
-    if (wantName) {
-      wantName = !!name && base?.accountId !== name && !cooling && aliasOf(ID, dir, labelOf(base, token)) === ""
+    try {
+      if (wantName) {
+        wantName = !!name && base?.accountId !== name && !cooling && aliasOf(ID, dir, labelOf(base, token)) === ""
+      }
+      // the site fields are re-decided on the fresh copy too: a site written by
+      // another session between the two reads is not written again, and an entry
+      // that already says everything the write would say is not locked for
+      // nothing
+      wantSite = wantSite && base?.site !== site
+      wantClear = wantClear && typeof base?.site === "string" && base.site !== ""
+    } catch (e) {
+      // same hostile-getter path as the first read, on the fresh copy: report
+      // it and leave the fields for the next ask
+      onWriteFailed(e, client, token, true)
+      return
     }
-    // the site fields are re-decided on the fresh copy too: a site written by
-    // another session between the two reads is not written again, and an entry
-    // that already says everything the write would say is not locked for
-    // nothing
-    wantSite = wantSite && base?.site !== site
-    wantClear = wantClear && typeof base?.site === "string" && base.site !== ""
     if (!wantName && !wantSite && !wantClear) return
   }
   // The caller cannot see a cancel that lands inside this function: both
@@ -8670,7 +8691,7 @@ export async function MsmoliPlugin(input) {
             // whether the check-in's own grant credited today: the hint below
             // is about that grant, and neither a promotion nor a bind bonus is
             // one (the bind bonus counts in 领, but the claim is still ahead —
-            // checkin.md says the hint stays until the check-in's own grant lands)
+            // checkin.md says only the check-in's own grant counts)
             let dailySeen = false
             for (const r of walked.all) {
               // Only the two kinds that go into the card's numbers need an

@@ -11,7 +11,10 @@
 // clock by a second, so that shape fails every time instead of one run in a
 // thousand. Reads from index.mjs keep real time: drifting the plugin's own
 // clock would move `todayCN()` across a Beijing midnight on a long run and
-// redden unrelated tests for a reason that is not theirs.
+// redden unrelated tests for a reason that is not theirs. Every read is
+// bounded to the Beijing day the shim loaded in (see the two bounds below),
+// so the plugin's real time and the files' tick name the same day even when
+// the run crosses midnight.
 //
 //   node --import ./tools/ticking-clock.mjs --test
 //
@@ -46,29 +49,33 @@ const fromTest = () => {
 //     time there (the earlier trade) made two reads in the last minute before
 //     midnight equal, and the counting tests — and the gate's own probe, which
 //     reads the clock twice and asserts they differ — failed inside exactly
-//     that minute. Backwards stays in the day and still moves.
+//     that minute. Backwards stays in the day and still moves. The day is
+//     anchored at the shim's load, not re-derived per read: see below.
 
 const RealDate = Date
 let ticks = 0
-
-
-// The tick is applied modulo the Beijing day: advancing past midnight wraps
-// to the start of the SAME day instead of being refused. Before, the last
-// minute before midnight ticked backwards, and the first minute after it had
-// no direction left inside the day — there the clock fell back to real time,
-// and two reads inside that minute came out equal. The gate's twice-read
-// probe and any counting test then failed on a tree that works (measured: the
-// ticking run red at 00:03, green at 23:49). A modulo keeps the value inside
-// the day at every moment and still moves by `off` (off is 1–59 s and the day
-// is 86,400 s, so the wrap never lands on the same millisecond).
 const DAY_MS = 86_400_000
+const DAY_START = Math.floor((RealDate.now() + 8 * 3600e3) / DAY_MS) * DAY_MS - 8 * 3600e3
+const DAY_END = DAY_START + DAY_MS - 1
+
+// Every read stays inside the Beijing day the shim loaded in. The tick is
+// applied modulo that day: a tick that would land on another day wraps
+// backwards instead of forwards, and the plugin's own reads — real time —
+// are clamped at the day's last millisecond. Deriving the day from the
+// *current* real time on every read meant a run crossing real Beijing
+// midnight left the files ticking in the next day and index.mjs filtering
+// rows by it too, against fixtures stamped with the day they loaded in.
+// (Measured with a controlled clock: a read that crossed midnight answered
+// the next day, and plan() called a 23:59 target not due, while the run's
+// fixtures said the earlier day. With the anchor all three stay on the load
+// day.) The budget clock freezes with the plugin's reads at the boundary,
+// which only matters in the minute this bound exists for.
 const ticked = () => {
-  const real = RealDate.now()
+  const real = Math.min(RealDate.now(), DAY_END)
   if (!fromTest()) return real
   const off = (++ticks % 60) * 1000
   if (off === 0) return real
-  const dayStart = Math.floor((real + 8 * 3600e3) / DAY_MS) * DAY_MS - 8 * 3600e3
-  return dayStart + ((real - dayStart + off) % DAY_MS)
+  return DAY_START + ((real - DAY_START + off) % DAY_MS)
 }
 
 class TickingDate extends RealDate {

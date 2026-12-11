@@ -119,7 +119,7 @@ for (const m of modes) {
   const out = `${r.stdout ?? ""}${r.stderr ?? ""}`
   process.stdout.write(out)
   if (m.optional && runnerMissing(r, shellUsed)) {
-    process.stdout.write(`SKIPPED: ${m.name}: ${m.cmd} is not installed; CI covers this mode.\n`)
+    process.stdout.write(`SKIPPED: ${m.name}: ${m.cmd} is not installed or not runnable; CI covers this mode.\n`)
     continue
   }
   // the summary is parsed before every failure branch below: the plain run's

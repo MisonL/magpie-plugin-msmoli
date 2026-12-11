@@ -2618,7 +2618,7 @@ test("the window is read from the folder magpie reports, not a guessed one", asy
   }
 })
 
-test("a config that is there but cannot be read keeps the claim off, not on a made-up window", async (t) => {
+test("a config that is there but cannot be read claims now, not on a made-up window", async (t) => {
   // `checkinWindow: false` is the user saying "claim whenever". The read
   // failure path was a catch-all `{}`, so a file whose permission was wrong
   // read as "no setting", and the claim moved to the default 08:30-10:00 —
@@ -3044,7 +3044,7 @@ test("a day whose only credit is a bind bonus still says when the check-in will 
   // the hint is about the check-in's own daily grant; a bind bonus is a daily
   // rule in the ledger aggregation (it counts toward 领), but it is not the
   // claim's grant, and a day whose only credit is one still has its claim
-  // ahead — checkin.md says the hint stays until the check-in's own grant lands
+  // ahead — checkin.md says only the check-in's own grant counts
   const bind = { gmt_created: today, type: "EARN", rule_key: "aliyun_bindlogin", title: "绑定阿里云账号", total_amount: 50 }
   await withWindow(["08:30", "10:00"], `${today} 07:30:00`, async () => {
     await withFetch(
@@ -3680,6 +3680,54 @@ test("a write-back failure is retried later, and never logs the token", async ()
         assert.equal(attempts, 2, "a failed write must be retried on the next ask")
       },
     )
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("a sign-in whose getter throws reports the skipped write-back instead of vanishing", async () => {
+  // the sign-in is the host's own object, and a getter on it can throw —
+  // keptSiteOf documents the same hazard on `site`. The write-back's own
+  // field reads were bare (`base?.site`, `base?.accountId`, labelOf), so a
+  // throw escaped into the hooks' empty catch: no auth.set, no warn line,
+  // while onWriteFailed exists to leave one for every failed write. The
+  // throw now reads as a failed write: one report, nothing written.
+  const dir = tmpDir("msmoli-getter-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  try {
+    const token = "ms-getter-0000-0000-0000-000000000014"
+    const logs = []
+    let writes = 0
+    const withClient = await MsmoliPlugin({
+      directory: dir,
+      client: {
+        auth: { set: async () => { writes += 1 } },
+        app: { log: (entry) => logs.push(entry) },
+      },
+    })
+    const hostileStore = () => ({
+      type: "api",
+      key: token,
+      get site() {
+        throw new TypeError("sign-in site getter is hostile")
+      },
+    })
+    await withFetch(
+      {
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "Mison" } } },
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+      },
+      async () => {
+        const r = await withClient.auth.checkin(async () => hostileStore())
+        assert.match(r.message, /登录已触达/, `a hostile store must not fail the check-in: ${JSON.stringify(r)}`)
+      },
+    )
+    const logged = logs.map((l) => l.body?.message ?? "").join("\n")
+    assert.match(logged, /account facts not written back/, `the vanished write-back is reported: ${JSON.stringify(logs)}`)
+    assert.equal(writes, 0, "nothing may be written over a store whose fields cannot be read")
   } finally {
     if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
     else process.env.MAGPIE_MSMOLI_CONFIG = saved
