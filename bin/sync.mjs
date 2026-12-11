@@ -6616,6 +6616,7 @@ export async function main({
   home = homedir(),
   os = platform(),
   exists = existsSync,
+  stat = (p) => statSync(p),
   spawn = spawnSync,
   log = (s) => process.stdout.write(`${s}\n`),
 } = {}) {
@@ -6654,10 +6655,11 @@ export async function main({
   const bin = args.magpie || findMagpieBin({ env, os, exists, home })
   // a folder is not a program, and the same malformed value must be refused
   // whichever mode asked: left below the report-mode returns, a folder fed
-  // config-directory inference in --status and bare runs while the write
-  // path refused it, and the write guards would otherwise infer a config
-  // folder from the folder's parent and describe a write that can never
-  // happen, hiding the real mistake
+  // config-directory inference in every report — --status, a bare run, and
+  // the noop/refuse plans that return above the write path without running —
+  // while the write path refused it, and the write guards would otherwise
+  // infer a config folder from the folder's parent and describe a write that
+  // can never happen, hiding the real mistake
   // exists() and statSync() are two looks at a path something else may be
   // changing under us (a package upgrade swapping the symlink): the second
   // look can fail where the first succeeded, and the raw ENOENT then reached
@@ -6665,12 +6667,15 @@ export async function main({
   // spawn later names the real problem.
   let binIsDir = false
   try {
-    binIsDir = Boolean(bin) && exists(bin) && statSync(bin).isDirectory()
+    binIsDir = Boolean(bin) && exists(bin) && stat(bin).isDirectory()
   } catch {
     binIsDir = false
   }
   if (binIsDir) {
-    log(`✗ --magpie 指向的是目录（${arg(bin)}），不是 magpie 程序。`)
+    // the folder may be the one findMagpieBin picked, not a --magpie the user
+    // gave: the discovery candidates are existence-checked only, so naming
+    // --magpie at them would blame a flag that was never typed
+    log(args.magpie ? `✗ --magpie 指向的是目录（${arg(bin)}），不是 magpie 程序。` : `✗ 自动找到的 magpie 路径是目录（${arg(bin)}），不是 magpie 程序。`)
     log(`  请指到那个可执行文件（macOS 在 magpie.app/Contents/MacOS/magpie，便携版在程序旁的 magpie.exe / magpie）。`)
     return 1
   }
@@ -6942,7 +6947,9 @@ export async function main({
     // they reach the terminal unindented while the success path indents the
     // child's own output two spaces
     log(`✗ ${e.message}`.split("\n").map((line, i) => (i === 0 ? line : `  ${line}`)).join("\n"))
-    if (e.recover) log(e.recover)
+    // the recovery note is part of the same output block: indented with the
+    // child's own lines it reads as one block, not as a line that jumped left
+    if (e.recover) log(`  ${e.recover}`)
     return 1
   }
   if (args.dryRun) {

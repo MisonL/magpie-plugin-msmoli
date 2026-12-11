@@ -765,6 +765,7 @@ test("parse errors are refused on stderr, with one exit code and a pointer to --
   // none of them exits 0.
   for (const [bad, want] of [
     [["--dir"], /缺少值/],
+    [["--dir="], /缺少值/],
     [["--dir", "a", "--dir", "b"], /只能给一次/],
     [["--to-plugin", "--to-preset"], /只能给一个/],
     [["--force=1"], /不认识的参数/],
@@ -824,6 +825,26 @@ test("a --magpie that names a folder is refused in report modes too", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("a directory discovery picked is not blamed on a --magpie nobody typed", async () => {
+  // the check runs after `args.magpie || findMagpieBin(...)` and the discovery
+  // candidates are existence-checked only: a directory at one of them was
+  // refused with " --magpie 指向的是目录" over a flag the user never gave
+  const out = []
+  const code = await main({
+    argv: ["--status"],
+    os: "linux",
+    env: {},
+    home: "/nonexistent-home",
+    exists: (p) => p === "/usr/local/bin/magpie",
+    stat: () => ({ isDirectory: () => true }),
+    log: (s) => out.push(s),
+  })
+  assert.equal(code, 1, out.join("\n"))
+  const text = out.join("\n")
+  assert.match(text, /自动找到的 magpie 路径是目录/, text)
+  assert.doesNotMatch(text, /--magpie 指向的是目录/, text)
 })
 
 test("a key typed as wipe-unknown-argument is masked in every spelling", () => {
@@ -1157,6 +1178,9 @@ test("a failed login after a successful logout says how to recover", async () =>
     const text = out.join("\n")
     assert.match(text, /已被登出/)
     assert.match(text, /重新运行/, "the user has to be told the account is now signed out")
+    // the recovery note follows the child's failure lines in the same block,
+    // indented with them (it used to jump back to the left margin there)
+    assert.match(text, /\n  注意：/, "the recovery note keeps the block's indent")
     assert.equal(readFileSync(join(dir, "plugin-auth.json"), "utf8"), "{}", "the account is gone, as the fixture says")
 
     // the recovery really is the same command again: no account is left, so
@@ -2828,6 +2852,38 @@ test("a launcher whose exec target's own folder is the one named runs, and one i
     assert.equal(code2, 1)
     assert.equal(spawned2, false, "an unfollowable launcher must not reach the write")
     assert.match(out2.join("\n"), /包装脚本/, out2.join("\n"))
+  } finally {
+    rmSync(real, { recursive: true, force: true })
+    rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("a readable launcher that did not write the token is noted once", async () => {
+  // The read-back's "did not find the token" line used to carry the wrapper
+  // note inside it, and the follow-up line said the same thing again. The
+  // copy is gone; this pins the count, so folding it back in turns red. The
+  // fixture is the shape that reaches both: a launcher that resolves (the
+  // guard lets the run through) whose child exits 0 without writing.
+  const real = mkdtempSync(join(tmpdir(), "msmoli-readonce-real-"))
+  const shim = mkdtempSync(join(tmpdir(), "msmoli-readonce-own-"))
+  try {
+    mkdirSync(join(real, "bin", "data"), { recursive: true })
+    writeFileSync(join(real, "bin", "magpie"), "binary")
+    writeFileSync(join(real, "bin", "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(real, "bin", "data", "plugin-auth.json"), JSON.stringify({}))
+    writeFileSync(join(shim, "magpie"), `#!/bin/sh\nexec ${join(real, "bin", "magpie")} "$@"\n`, { mode: 0o755 })
+    const out = []
+    const code = await main({
+      argv: ["--dir", join(real, "bin", "data"), "--to-plugin", "--force", "--magpie", join(shim, "magpie")],
+      env: {},
+      home: shim,
+      log: (s) => out.push(s),
+      spawn: () => ({ status: 0, stdout: "✓ signed in", stderr: "" }),
+    })
+    assert.equal(code, 1, out.join("\n"))
+    const text = out.join("\n")
+    assert.match(text, /写入后回读没找到目标令牌/, text)
+    assert.equal([...text.matchAll(/包装脚本/g)].length, 1, `the wrapper note should be said once: ${text}`)
   } finally {
     rmSync(real, { recursive: true, force: true })
     rmSync(shim, { recursive: true, force: true })
