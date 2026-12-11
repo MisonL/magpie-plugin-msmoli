@@ -98,7 +98,7 @@ function parseArgs(argv) {
     const v = argv[i]
     // A single "-h" or "-x" is a flag too: `--dir -h` must not put "-h" in
     // the folder position and silently look there.
-    if (v === undefined || v.trim() === "" || v.startsWith("-")) throw new Error(`缺少值：${flag} 后面要跟一个参数`)
+    if (v === undefined || v.trim() === "" || v.startsWith("-")) throw new Error(`缺少值：${flag} 后面要跟一个参数（--help 看用法）`)
     return v
   }
   // A value flag given twice is refused, as the two directions are: the
@@ -112,7 +112,7 @@ function parseArgs(argv) {
   const isValue = (k) => Object.hasOwn(VALUE, k)
   const seen = new Set()
   const set = (flag, v) => {
-    if (seen.has(flag)) throw new Error(`${flag} 只能给一次`)
+    if (seen.has(flag)) throw new Error(`${flag} 只能给一次（--help 看用法）`)
     seen.add(flag)
     out[VALUE[flag]] = v
   }
@@ -122,14 +122,14 @@ function parseArgs(argv) {
     const flag = eq > 0 ? a.slice(0, eq) : ""
     if (flag && isValue(flag)) {
       const v = a.slice(eq + 1)
-      if (v.trim() === "" || v.startsWith("-")) throw new Error(`缺少值：${flag}= 后面要跟一个参数`)
+      if (v.trim() === "" || v.startsWith("-")) throw new Error(`缺少值：${flag}= 后面要跟一个参数（--help 看用法）`)
       set(flag, v)
     } else if (isValue(a)) set(a, take(++i, a))
     else if (a === "--to-plugin" || a === "--to-preset") {
       // When both directions are given, the later one silently wins and the
       // earlier is quietly dropped: saying so is better than picking one
       const want = a === "--to-plugin" ? "plugin" : "preset"
-      if (out.to && out.to !== want) throw new Error("--to-plugin 与 --to-preset 只能给一个")
+      if (out.to && out.to !== want) throw new Error("--to-plugin 与 --to-preset 只能给一个（--help 看用法）")
       out.to = want
     }
     else if (a === "--force") out.force = true
@@ -141,7 +141,8 @@ function parseArgs(argv) {
       // top-level catch's scrub — scrub joins "ms-access" with the prose
       // around it and masks a product name this path deliberately leaves as
       // written (pinned by "a two-space gap ends the key run")
-      throw Object.assign(new Error(`不认识的参数：${arg(a) || "（空参数）"}（--help 看用法）`), { gated: true })
+      const shown = arg(a)
+      throw Object.assign(new Error(`不认识的参数：${shown.trim() ? shown : "（空参数）"}（--help 看用法）`), { gated: true })
     }
   }
   return out
@@ -6651,6 +6652,28 @@ export async function main({
     return 1
   }
   const bin = args.magpie || findMagpieBin({ env, os, exists, home })
+  // a folder is not a program, and the same malformed value must be refused
+  // whichever mode asked: left below the report-mode returns, a folder fed
+  // config-directory inference in --status and bare runs while the write
+  // path refused it, and the write guards would otherwise infer a config
+  // folder from the folder's parent and describe a write that can never
+  // happen, hiding the real mistake
+  // exists() and statSync() are two looks at a path something else may be
+  // changing under us (a package upgrade swapping the symlink): the second
+  // look can fail where the first succeeded, and the raw ENOENT then reached
+  // the last-line catch. A vanished binary is "not a directory" here — the
+  // spawn later names the real problem.
+  let binIsDir = false
+  try {
+    binIsDir = Boolean(bin) && exists(bin) && statSync(bin).isDirectory()
+  } catch {
+    binIsDir = false
+  }
+  if (binIsDir) {
+    log(`✗ --magpie 指向的是目录（${arg(bin)}），不是 magpie 程序。`)
+    log(`  请指到那个可执行文件（macOS 在 magpie.app/Contents/MacOS/magpie，便携版在程序旁的 magpie.exe / magpie）。`)
+    return 1
+  }
   // The folder is the one the binary that actually runs keeps its config in:
   // for a launcher script that is the exec target, not the script's own folder.
   const dir = args.dir || findConfigDir({ env, home, os, exists, binPath: wrapperTarget(bin) || bin })
@@ -6874,25 +6897,6 @@ export async function main({
   // folder be inferred writes just the same, and an unnameable launcher may
   // write anywhere — the folder it was inferred from is the script's, and the
   // script is not what runs.
-  // a folder is not a program: the mismatch guard below would otherwise infer
-  // a config folder from the folder's parent and describe a write that can
-  // never happen, hiding the real mistake
-  // exists() and statSync() are two looks at a path something else may be
-  // changing under us (a package upgrade swapping the symlink): the second
-  // look can fail where the first succeeded, and the raw ENOENT then reached
-  // the last-line catch. A vanished binary is "not a directory" here — the
-  // spawn later names the real problem.
-  let binIsDir = false
-  try {
-    binIsDir = Boolean(bin) && exists(bin) && statSync(bin).isDirectory()
-  } catch {
-    binIsDir = false
-  }
-  if (binIsDir) {
-    log(`✗ --magpie 指向的是目录（${arg(bin)}），不是 magpie 程序。`)
-    log(`  请指到那个可执行文件（macOS 在 magpie.app/Contents/MacOS/magpie，便携版在程序旁的 magpie.exe / magpie）。`)
-    return 1
-  }
   if (!args.dryRun && bin && runnable(bin, os, exists) && isWrapper(bin) && !wrapperTarget(bin)) {
     log(`✗ --magpie 是包装脚本（${arg(bin)}），但看不出它最终启动哪个 magpie，写入会落在它自己的目录里——那可能不是这里读的目录。`)
     log(`  读的是：${arg(dir)}`)
@@ -6934,7 +6938,10 @@ export async function main({
   try {
     await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn })
   } catch (e) {
-    log(`✗ ${e.message}`)
+    // a child's last lines ride inside the message; printed as one string
+    // they reach the terminal unindented while the success path indents the
+    // child's own output two spaces
+    log(`✗ ${e.message}`.split("\n").map((line, i) => (i === 0 ? line : `  ${line}`)).join("\n"))
     if (e.recover) log(e.recover)
     return 1
   }
@@ -7008,7 +7015,7 @@ export async function main({
         return 1
       }
       if (!after.some((a) => a.token === want)) {
-        log(`✗ 写入后回读没找到目标令牌（${mask(want)}）——检查 magpie 是否正在正常运行${wrapperReadback(bin)}。`)
+        log(`✗ 写入后回读没找到目标令牌（${mask(want)}）——检查 magpie 是否正在正常运行。`)
         // a wrapper that resolves statically can still change the child's
         // environment: the guard checked the folder it can see, the launcher
         // exported another XDG_CONFIG_HOME, and the write landed there (the
