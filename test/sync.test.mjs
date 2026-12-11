@@ -7074,6 +7074,12 @@ test("--to-preset refuses an international-site token", () => {
   // pass, including the .ai provider remedy this branch must not give
   assert.ok(odd.lines.join("\n").includes("plugin-auth.json"), "the fallback advice names the file to inspect")
   assert.ok(odd.lines.join("\n").includes("site 记录"), "the fallback advice names the site record")
+  // and the promise the line makes: the old wording said the plugin would
+  // rewrite the record on the next probe — it never writes one for a domestic
+  // account — so "re-judges" is pinned whole, and a revert of the wording
+  // cannot pass
+  assert.ok(odd.lines.join("\n").includes("重新判断站点"), "the fallback advice says the next probe re-judges the site")
+  assert.ok(!odd.lines.join("\n").includes("会重写"), "the fallback advice does not promise a rewrite")
   assert.ok(!odd.lines.join("\n").includes("api-inference.modelscope.ai"), "the fallback advice does not point at the .ai provider")
 })
 

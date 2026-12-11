@@ -3734,6 +3734,72 @@ test("a sign-in whose getter throws reports the skipped write-back instead of va
   }
 })
 
+test("a hostile fresh read reports too, and nothing is written over it", async () => {
+  // the write-back reads the sign-in twice: once at its start and once more
+  // just before the write (readBase, the freshest copy). The first read's
+  // guard has its own test above; this one covers the second — the first two
+  // reads are clean and carry a stale international site on a token the probe
+  // found on the domestic one, so the re-decision on the fresh copy has to
+  // read `site`, and the hostile getter fires inside the second guard: one
+  // report, nothing written. (Without the guard the throw escapes into the
+  // checkin hook's catch and the write vanishes with no line — this test goes
+  // red on that, measured by removing the second try/catch.)
+  testables.sites.clear()
+  const dir = tmpDir("msmoli-freshgetter-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  try {
+    const token = "ms-getter-0000-0000-0000-000000000015"
+    const logs = []
+    const writes = []
+    const p = await MsmoliPlugin({
+      directory: dir,
+      client: {
+        auth: { set: async (o) => writes.push(o) },
+        app: { log: (entry) => logs.push(entry) },
+      },
+    })
+    // call 1 is the hook's own first read, call 2 the write-back's first
+    // read; the fresh read before the write is call 3 and later
+    let reads = 0
+    const signIn = async () => {
+      reads += 1
+      if (reads <= 2) return { type: "api", key: token, site: INTL_ORIGIN }
+      return {
+        type: "api",
+        key: token,
+        get site() {
+          throw new TypeError("fresh sign-in site getter is hostile")
+        },
+      }
+    }
+    await withUrlFetch(
+      {
+        [TX_PATH]: bySite(
+          { body: { success: true, data: { records: [], total: 0 } } },
+          { status: 401, body: {} },
+        ),
+        "/api/v1/users/login/info": bySite(
+          { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+          { status: 401, body: {} },
+        ),
+      },
+      async () => {
+        const r = await p.auth.checkin(signIn)
+        assert.match(r.message, /登录已触达/, `a hostile fresh read must not fail the check-in: ${JSON.stringify(r)}`)
+      },
+    )
+    assert.ok(reads >= 3, `the fresh read must have happened: reads=${reads}`)
+    const warned = logs.map((l) => l.body?.message ?? "").filter((m) => m.includes("account facts not written back"))
+    assert.equal(warned.length, 1, `the skipped write-back is reported once: ${JSON.stringify(logs)}`)
+    assert.equal(writes.length, 0, "nothing may be written when the fresh copy cannot be read")
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
 test("a write that outlasts its cap is reported as a failed write, and retried", { timeout: 30_000 }, async () => {
   // auth.set can block on plugin-auth.json's lock; the hook waits
   // WRITE_WAIT_MS (3 s) at most, and a write still pending when the cap
