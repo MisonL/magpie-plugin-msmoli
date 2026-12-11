@@ -7052,6 +7052,10 @@ test("--to-preset refuses an international-site token", () => {
     // the remedy for an .ai token is its own provider; the site-record advice
     // belongs to the hand-edited branch below
     assert.ok(p.lines.join("\n").includes("api-inference.modelscope.ai"), `force=${force}: the plan does not name the provider remedy`)
+    // and the .ai branch must not also carry the site-record advice: an
+    // appended line passed the old shape, sending the user to edit a file
+    // that holds nothing wrong
+    assert.ok(!p.lines.join("\n").includes("plugin-auth.json"), `force=${force}: the .ai advice must not send the user to the site record`)
   }
   // a domestic account is unaffected, and a site left off is not evidence of
   // the international one: only a probe-confirmed .ai account refuses
@@ -10519,7 +10523,7 @@ test("a key the display cut into path segments is masked on the terminal", () =>
       assert.ok(out.startsWith(lead), `${sink} took the folders into the mask: ${JSON.stringify(out)}`)
     }
   }
-  // ordinary paths and privacy.md's own example keep their shape
+  // ordinary paths and install.md's own example keep their shape
   for (const [v, want] of [
     ["/Users/mison/Documents/Newproject/file.txt", "/Users/mison/Documents/Newproject/file.txt"],
     ["/var/log/App2024/Backup2023", "/var/log/App2024/Backup2023"],

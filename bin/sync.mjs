@@ -5513,7 +5513,7 @@ const argWords = (x) =>
     // key's own span starts at the vendor front and runs over key characters:
     // it is masked whole when it is long enough to be a key, and the word keeps
     // its shape around it, as a path keeps the folder.
-    // a path keeps its shape (privacy.md, and the /tmp/ghp_16C7… case): a value
+    // a path keeps its shape (install.md, and the /tmp/ghp_16C7… case): a value
     // that starts like a path, or whose slashes cut it into path segments, is
     // left to the run reading. Only a word that is not path-shaped reaches here
     // a URL is not a folder: "https://h/v1?token=xoxb-…" and
@@ -5521,7 +5521,7 @@ const argWords = (x) =>
     // their key segment is a value, not a folder the user meant to see
     const urlShaped = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//.test(w) || /[?#]/.test(w)
     const pathShaped = !urlShaped && /[\\/]/.test(w) && (PATHY.test(w) || w.split(/[\\/]/).filter((seg) => seg.length >= 4).length >= 3)
-    // a path keeps its shape (privacy.md, and the /tmp/ghp_16C7… case): only a
+    // a path keeps its shape (install.md, and the /tmp/ghp_16C7… case): only a
     // vendor front that starts its own path segment and carries four letters
     // of its own is read there — its own letters plus the four the mask keeps
     // already make eight after folding ("glpat-AbCd…" folds to "glpatabcd"),
@@ -5844,7 +5844,7 @@ export function planToPreset({ preset, accounts, force }) {
       lines.push(`  国际站账号请在 magpie 里单独加一个 provider（chat 指向 api-inference.modelscope.ai）。`)
     } else {
       lines.push(`✗ 插件主账号的站点记录不是国内站（${arg(main.site)}），内置预设只对国内站有效，写进去聊天会 401。`)
-      lines.push(`  先检查 plugin-auth.json 里 ${ID} 的 site 记录（可以删掉它，插件下次探测时会重写），再重跑。`)
+      lines.push(`  先检查 plugin-auth.json 里 ${ID} 的 site 记录（可以删掉它，插件下次探测会重新判断站点），再重跑。`)
     }
     return { action: "refuse", lines, cmds: [] }
   }
