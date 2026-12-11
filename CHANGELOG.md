@@ -605,6 +605,23 @@ All notable changes to this project are documented here. The format follows
   argument shows as （空参数） instead of a blank, a child's failure lines
   are indented like its success output, and the token read-back's wrapper
   advice appears once instead of twice.
+- A ledger page whose printed total contradicts its own rows is a floor, not
+  a proven day: the walk dropped the page and answered as if the numbers were
+  whole, so a grant sitting on it went uncounted and unmentioned. And a
+  printed total the rows in hand already exceed no longer counts as
+  "accounted for" when a later page fails — the page cap cutting that same
+  walk has always said 数字偏低, and the two endings now read alike.
+- A check-in whose first ledger page is full and whose printed total merely
+  equals that page's rows reads one page more before it answers `inactive`:
+  the total has been measured lagging the ledger, and a grant on the page
+  behind it is still the day's claim (it settled a claimed day as unclaimed,
+  with a re-check time, while the usage card beside it showed the amount).
+  The extra page is asked once, and only when the day's grant is not already
+  in hand — a claimed day costs what it cost before; if the page cannot be
+  read, the day is `failed` (which the host retries), not settled.
+- A magpie folder found by auto-discovery is named as that (自动找到的
+  magpie 路径是目录), not blamed on a `--magpie` nobody typed; and the CLI's
+  recovery note is indented with the child's failure lines it follows.
 
 ## [0.3.0] - 2026-11-12
 
