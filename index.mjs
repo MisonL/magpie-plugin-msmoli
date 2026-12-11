@@ -7385,17 +7385,34 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       const s = dayOf(r)
       return isDay(s) && s < yesterday
     })
+  // whether the day's own check-in grant is among the rows in hand. The
+  // check-in asks this question of the walk (`claimed`), and the numbers'
+  // proof does not answer it: see the extra page below.
+  const dailyInHand = () =>
+    all.some((r) => r?.type === "EARN" && onDay(r?.gmt_created, day) && r?.rule_key === "daily_active")
+  // the check-in's extra page is owed: while it is, the total a page printed
+  // is no proof that today's grant is absent (0 = never asked, 1 = asked)
+  let claimOpen = 0
   // the day is complete when the walk stops on a page it could not read only
   // if its numbers were proven at that point: a page older than the day, or a
-  // total the rows in hand account for that no later page has refuted. A total
-  // that grew after the day was "proven" (`totalGrew`) is a walk that already
-  // knows its number was wrong, and a failure behind it leaves the day open
-  // (round 13: 50 rows / total 50, then 10 rows / total 60, then a failed
-  // page — the day was called whole with rows still promised)
+  // total the rows in hand account for exactly, which no later page has
+  // refuted. A total that grew after the day was "proven" (`totalGrew`) is a
+  // walk that already knows its number was wrong, and a failure behind it
+  // leaves the day open (round 13: 50 rows / total 50, then 10 rows / total
+  // 60, then a failed page — the day was called whole with rows still
+  // promised). Rows PAST the printed number refute it the same way, and the
+  // proof has to read like the one the page cap already makes
+  // (`totalUnreliable`'s `!==`): two pages of 50 beside a total of 50 settled
+  // a day whose third page failed, its rows uncounted and nothing said
+  // (round 16, measured). A missing total is no proof on its own either — a
+  // walk that was proven without a printed number was proven by `endedByOlder`
+  // or by stopping on a page with room to spare, and neither reads another
+  // page after that, so nothing reaches this test with `total` null and the
+  // day proven save through `endedByOlder`.
   const dayProven = () =>
     dayDone &&
-    (endedByOlder ||
-      (!contradicted && !totalGrew && (total === null || all.length + firstDupes >= total)))
+    !claimOpen &&
+    (endedByOlder || (!contradicted && !totalGrew && total !== null && all.length + firstDupes === total))
   for (;;) {
     const older = rows.some((r) => {
       const s = dayOf(r)
@@ -7469,7 +7486,31 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
         const s = dayOf(r)
         return isDay(s) && s < yesterday
       }) && ((endedByOlder && !provedEnd) || fullPage || totalUnreliable)
-      if (!expiry || !reached || pages > DAY_PAGES || deadline <= monoNow()) {
+      // (round 16) the check-in asks a second question the numbers' proof does
+      // not answer: whether today's grant is anywhere in the ledger. A FULL
+      // page whose only proof is the total it printed is the exact shape this
+      // walk measures that total lagging in (the note below), and the check-in
+      // stopped there without ever asking the next page: a day whose grant sat
+      // behind it settled `inactive` with a claim time while the usage card
+      // beside it showed the amount (measured: 50 rows / total 50 on page 1,
+      // the 200 on page 2). One page more answers the question — asked at most
+      // once per walk, and only while the grant is not already in hand, so a
+      // claimed day costs exactly what it cost before. If that page cannot be
+      // read, the printed total no longer proves the grant absent either:
+      // `claimOpen` keeps the day a floor, which is what the host's next ask
+      // is for. The countdown's own scan needs none of this: it reads on
+      // already, for the same reason.
+      const claimDue =
+        !expiry &&
+        claimOpen === 0 &&
+        !dailyInHand() &&
+        fullPage &&
+        accounted &&
+        !endedByOlder &&
+        pages <= DAY_PAGES &&
+        deadline > monoNow()
+      if (claimDue) claimOpen = 1
+      if (!claimDue && (!expiry || !reached || pages > DAY_PAGES || deadline <= monoNow())) {
         // a cut while the total still promises rows leaves the day's numbers
         // open too; only the countdown's floor is recorded. A row older than
         // the day is proof on its own: everything the unread pages can hold
@@ -7567,7 +7608,14 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       break
     }
     if (pageTotal.contradicted) {
-      if (dayProven()) complete = true
+      // the page refutes its own number: it proves nothing, and its rows are
+      // dropped with it. Only a page older than the day ends the walk whole
+      // from here — the same ruling the branch below makes for a number that
+      // fell below the rows already read. Reading the first page's account as
+      // still proven settled a day whose grant sat on the page just dropped
+      // (round 16: 50 rows / total 50, then two rows beside a total of 1 —
+      // the card showed the day's 200 as nothing, and said nothing about it)
+      if (endedByOlder) complete = true
       break
     }
     // the page's own `total` is the ledger's count as the server sees it now;
@@ -7675,6 +7723,9 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // ending above (an empty or repeated page is the end of the ledger).
     rows = raw
     all.push(...fresh)
+    // the grant the check-in's extra page was asked for is in hand: the claim
+    // question is answered, and the walk's own proofs decide the day again
+    if (claimOpen && dailyInHand()) claimOpen = 0
   }
   // `last` is the page the walk stopped on, for a following page-reader to
   // recognise as already read. It is handed over only when the walk stopped
@@ -8442,7 +8493,13 @@ export async function MsmoliPlugin(input) {
             const shown = credit === null ? null : Math.max(0, credit)
             // the touch re-read failed after the claim was proven: the claim
             // is still the answer, but the failure has its own words
-            // (after.reason), and they belong on the card beside it
+            // (after.reason), and they belong on the card beside it. The usage
+            // card's line below says the reason only when the numbers are a
+            // floor (`!complete`) — the two are deliberately different: this
+            // branch just wrote and is settling a claim, so the read that did
+            // not finish is part of what it is telling; the usage card is a
+            // poll whose numbers stood, and the failed scan page is not news
+            // about the day (round 16, noted, not changed)
             const afterWhy = after?.reason ? `；补读账单未读完（${after.reason}）` : ""
             // The streak is read from the page **before** the touch here too:
             // the touch grants nothing new for an account already claimed, so
@@ -8917,6 +8974,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, stateMax: STATE_MAX }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, stateMax: STATE_MAX }
 
 export default MsmoliPlugin

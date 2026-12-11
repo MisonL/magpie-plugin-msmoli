@@ -59,8 +59,12 @@ The ordering is what makes the first page enough in the common case: today's
 rows always come first. A live account shows 3–7 rows a day, so a page reaches
 back about a fortnight. A single day with more than 50 rows is followed onto
 the next page (up to `DAY_PAGES` extra pages), and a walk that cannot finish is
-answered with the numbers it saw and marked `未读完`. Asking for a bigger page
-doesn't help: the server answers `page_size=200` with 50.
+answered with the numbers it saw and marked `未读完`. A check-in whose first
+page is full and whose printed total merely equals that page's rows reads one
+more page when the day's grant is not yet in hand — the total has been seen to
+lag the ledger, and a grant on the page behind it is still the day's claim — so
+a lagging total cannot settle a claimed day as `inactive`. Asking for a bigger
+page doesn't help: the server answers `page_size=200` with 50.
 
 </details>
 

@@ -1550,6 +1550,36 @@ test("an exactly full page with no total reads one more page to learn it was who
   }
 })
 
+test("a claimed full page costs no extra read", async () => {
+  // The check-in's extra page (a full page whose total is its own row count
+  // and no grant in hand) exists for the unclaimed day. A full page that
+  // already carries the day's grant answers the question: reading the next
+  // page would be a request on every claimed heavy day for an answer the
+  // rows in hand already gave.
+  const records = [day(), ...Array.from({ length: 49 }, (_, i) => spend(1, i + 1))]
+  const real = globalThis.fetch
+  let ledgerReads = 0
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    ledgerReads += 1
+    if (u.searchParams.get("page") === "2") return reply({ body: { success: true, data: { records: [] } } })
+    return reply({ body: { success: true, data: { total: 50, records } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-claimedfull-0000-0000-0000-000000000055" }))
+    assert.equal(r.outcome, "done", JSON.stringify(r))
+    assert.equal(r.credit, 200, JSON.stringify(r))
+    // the baseline, and the confirmation read after the name's own login —
+    // no third: the claim question was answered by the page in hand
+    assert.equal(ledgerReads, 2, `a claimed day needs no extra page: ${ledgerReads}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
 test("a later page whose shape is unreadable stops the walk, it does not fail the hook", async () => {
   // records() throwing on page 2 (no data, records not a list) escaped dayRows
   // and failed the whole check-in with its sentence, throwing away the first
@@ -14657,6 +14687,192 @@ test("a printed total below the rows already read is not believed", async () => 
   assert.ok(!urls.some((u) => u.includes("page=3")), `the walk read on past the contradiction: ${urls.join(", ")}`)
 })
 
+test("a later page that refutes its own total leaves the day a floor", async () => {
+  // The page whose total fell below the rows ALREADY READ was made a floor in
+  // round 14 (the test above); the page that refutes its own number — total 1
+  // beside its two rows — reached the same evidence by the other door and was
+  // still run through dayProven: the walk dropped that page's rows and called
+  // the day whole, so a grant sitting on it left the card unmentioned
+  // (measured: "今日用 0 / 领 0 · 余额 7" over a page carrying the day's 200).
+  // Same evidence, same ruling: only a page older than the day proves the end.
+  const page1 = Array.from({ length: 50 }, (_, i) => spend(1, i + 1, today))
+  const { r } = await withUrlFetch(
+    {
+      [BALANCE_PATH]: { body: { success: true, data: { available_balance: 7 } } },
+      [TX_PATH]: { body: { success: true, data: { total: 50, records: page1 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { total: 1, records: [day(), spend(3)] } } },
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true } },
+    },
+    async () => ({ r: await auth.usage(async () => ({ type: "api", key: "ms-selfrefute-0000-0000-0000-000000000048" })) }),
+  )
+  assert.ok(!r.error, r.error)
+  assert.match(r.windows[0].display, /数字偏低/, `a refuted page settled the day silently: ${r.windows[0].display}`)
+})
+
+test("rows past the printed total, then a failed page, leave the day a floor too", async () => {
+  // Two pages of 50 beside a printed total of 50: the server's number refuted
+  // by its own rows. The page cap already reads that as a floor ("账单未读完"
+  // below); a page that FAILED instead went through dayProven, whose account
+  // proof took "more rows than the number" for "the number is accounted for"
+  // and settled the day with the failed page's rows uncounted (measured:
+  // "今日用 0 / 领 0 · 余额 7" and no softener over a page 3 that timed out).
+  // The two endings have to read the same way: only the exact account proves.
+  const page1 = Array.from({ length: 50 }, (_, i) => spend(1, i + 1, today))
+  const page2 = Array.from({ length: 50 }, (_, i) => spend(2, i + 1, today))
+  const { r, urls } = await withUrlFetch(
+    {
+      [BALANCE_PATH]: { body: { success: true, data: { available_balance: 7 } } },
+      [TX_PATH]: { body: { success: true, data: { total: 50, records: page1 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { total: 50, records: page2 } } },
+      "/openapi/v1/magicubes/transactions?page=3&page_size=50": { status: 500, body: { success: false } },
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true } },
+    },
+    async (u) => ({ r: await auth.usage(async () => ({ type: "api", key: "ms-rowspast-0000-0000-0000-000000000049" })), urls: u.slice() }),
+  )
+  assert.ok(!r.error, r.error)
+  assert.ok(urls.some((u) => u.includes("page=3")), `the walk never reached the failed page: ${urls.join(", ")}`)
+  assert.match(r.windows[0].display, /数字偏低/, `a failed page behind a refuted total settled the day: ${r.windows[0].display}`)
+})
+
+test("the same refuted total cut by the page cap already says the number is low", async () => {
+  // the contrast anchor for the two tests above: rows past the printed total,
+  // cut by the page cap instead of a failure, has said "数字偏低" all along
+  // (the walk stops as a floor, complete = endedByOlder || !totalUnreliable).
+  // The totals grow page by page (51, 101, 151…) so the number never falls
+  // below the rows already read — a flat total would stop the walk at the
+  // "total below the rows read" branch on page 3 and pin that one instead
+  // of the cap (measured with a forced `complete = true`: the flat fixture
+  // stayed green, this one goes red).
+  const fill = (n, i) => ({ gmt_created: today, type: "SPEND_CONFIRM", rule_key: `fill_${n}_${i}`, title: `t${i}`, total_amount: 1, count: 1 })
+  const responses = {
+    [BALANCE_PATH]: { body: { success: true, data: { available_balance: 7 } } },
+    "/api/v1/users/login/info": { body: { Code: 200, Success: true } },
+  }
+  responses[TX_PATH] = { body: { success: true, data: { total: 50, records: Array.from({ length: 50 }, (_, i) => fill(1, i)) } } }
+  for (let n = 2; n <= 8; n += 1) responses[`/openapi/v1/magicubes/transactions?page=${n}&page_size=50`] = { body: { success: true, data: { total: 50 * (n - 1) + 1, records: Array.from({ length: 50 }, (_, i) => fill(n, i)) } } }
+  const { r, urls } = await withUrlFetch(responses, async (u) => ({
+    r: await auth.usage(async () => ({ type: "api", key: "ms-rowspastcap-0000-0000-0000-000000000050" })),
+    urls: u.slice(),
+  }))
+  assert.ok(!r.error, r.error)
+  assert.equal(urls.filter((u) => u.includes("/transactions")).length, 5, `the walk should stop at the cap: ${urls.join(", ")}`)
+  assert.match(r.windows[0].display, /数字偏低/, `the cap cut should be a floor: ${r.windows[0].display}`)
+})
+
+test("a full page whose only proof is its own total is read once more before the day is called unclaimed", async () => {
+  // The check-in stopped at a full page whose printed total merely equalled
+  // its rows. The file itself measures that total lagging (a grant sitting on
+  // the next page it did not count), and the usage walk reads on for exactly
+  // that shape. When the lagging total met a day whose grant sat on page 2,
+  // the check-in settled `inactive` with a claim time, magpie recorded no
+  // grant for the day, and the usage card beside it showed the 200. One page
+  // more answers the claim question; it is asked only when today's grant is
+  // not already in hand, so a claimed day costs what it always cost (pinned
+  // by "a page whose total is its own row count is the whole ledger").
+  const page1 = Array.from({ length: 50 }, (_, i) => spend(1, i + 1, today))
+  const { r, urls } = await withUrlFetch(
+    {
+      [TX_PATH]: { body: { success: true, data: { total: 50, records: page1 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { total: 51, records: [day()] } } },
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+    },
+    async (u) => ({ r: await auth.checkin(async () => ({ type: "api", key: "ms-claimpage-0000-0000-0000-000000000051" })), urls: u.slice() }),
+  )
+  assert.ok(urls.some((u) => u.includes("page=2")), `the claim question never read the next page: ${urls.join(", ")}`)
+  assert.notEqual(r.outcome, "inactive", `a grant on the unread page settled the day unclaimed: ${JSON.stringify(r)}`)
+  assert.equal(r.outcome, "done", `the day was already claimed: ${JSON.stringify(r)}`)
+  assert.equal(r.credit, 200, `the grant's amount is the day's: ${JSON.stringify(r)}`)
+})
+
+test("when that extra page cannot be read, the day stays open instead of settling unclaimed", async () => {
+  // The extra read exists because the printed total is not proof that today's
+  // grant is absent. When it fails, that uncertainty stands: `inactive` would
+  // settle a day the walk could not check, and the host would not re-ask
+  // before the claim window. `failed` is the one outcome it retries.
+  const page1 = Array.from({ length: 50 }, (_, i) => spend(1, i + 1, today))
+  const { r } = await withUrlFetch(
+    {
+      [TX_PATH]: { body: { success: true, data: { total: 50, records: page1 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { status: 500, body: { success: false } },
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+    },
+    async () => ({ r: await auth.checkin(async () => ({ type: "api", key: "ms-claimopen-0000-0000-0000-000000000052" })) }),
+  )
+  assert.equal(r.outcome, "failed", `an unread courtesy page settled the day: ${JSON.stringify(r)}`)
+  assert.match(r.message, /账单读取不完整/, r.message)
+})
+
+test("a budget spent mid-walk stops the walk before the next page", async () => {
+  // The walk's own budget arms (a full page with no total, and a day not yet
+  // proven) had only the pre-request check pinned. Here the first page's read
+  // itself eats the budget: the next page must not be sent, and the day is a
+  // floor. The clean break is what is pinned, not merely "no second request":
+  // with the arms gone, json() still refuses the send, but its throw reaches
+  // the card as a reason (数字偏低（预算已用完…）) and leaves the scan an
+  // unproven floor. The arm breaks without that reason — a spent budget is
+  // the walk's own cost, not a failed read.
+  const realNow = Date.now
+  const fill = (n, i) => ({ gmt_created: today, type: "SPEND_CONFIRM", rule_key: `fill_${n}_${i}`, title: `t${i}`, total_amount: 1, count: 1 })
+  try {
+    for (const [tag, total] of [["no total", undefined], ["a total ahead", 200]]) {
+      let at = Date.parse(`${today}T10:00:00+08:00`)
+      Date.now = () => at
+      const responses = {
+        [BALANCE_PATH]: { body: { success: true, data: { available_balance: 7 } } },
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true } },
+      }
+      const first = total === undefined ? Array.from({ length: 50 }, (_, i) => fill(1, i)) : Array.from({ length: 50 }, (_, i) => fill(1, i))
+      responses[TX_PATH] = { body: { success: true, data: { ...(total === undefined ? {} : { total }), records: first } } }
+      for (let n = 2; n <= 4; n += 1) responses[`/openapi/v1/magicubes/transactions?page=${n}&page_size=50`] = { body: { success: true, data: { records: Array.from({ length: 50 }, (_, i) => fill(n, i)) } } }
+      const urls = []
+      const real = globalThis.fetch
+      globalThis.fetch = async (url) => {
+        urls.push(String(url))
+        const u = new URL(url)
+        const key = u.pathname + u.search
+        if (u.pathname === "/openapi/v1/magicubes/transactions") at += 19000
+        const hit = responses[key]
+        return hit ? reply(hit) : reply({ status: 404, raw: "404 page not found" })
+      }
+      try {
+        const r = await auth.usage(async () => ({ type: "api", key: `ms-midbudget-${tag.replace(/ /g, "-")}-000000000053` }))
+        assert.ok(!r.error, `${tag}: ${r.error}`)
+        const tx = urls.filter((u) => u.includes("/transactions"))
+        assert.equal(tx.length, 1, `${tag}: the next page was sent on a spent budget: ${tx.join(", ")}`)
+        assert.match(r.windows[0].display, /数字偏低/, `${tag}: a budget cut is a floor: ${r.windows[0].display}`)
+        assert.doesNotMatch(r.windows[0].display, /预算已用完/, `${tag}: the walk's own arm should break before json has to: ${r.windows[0].display}`)
+      } finally {
+        globalThis.fetch = real
+      }
+    }
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test("a total that is not a whole number is the ledger contradicting itself", async () => {
+  // "60" and 5.5 are numbers the server did not stand behind: neither an end
+  // nor an ordinary missing total (which a short page answers for itself).
+  // The proof of account must never fire, and the walk stops as a floor at
+  // the cap rather than ending on the short page beside the refuted number.
+  const fill = (n, i) => ({ gmt_created: today, type: "SPEND_CONFIRM", rule_key: `fill_${n}_${i}`, title: `t${i}`, total_amount: 1, count: 1 })
+  for (const weird of ["60", 5.5]) {
+    const responses = {
+      [BALANCE_PATH]: { body: { success: true, data: { available_balance: 7 } } },
+      [TX_PATH]: { body: { success: true, data: { total: weird, records: [spend(1, 1), spend(2, 2)] } } },
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true } },
+    }
+    for (let n = 2; n <= 5; n += 1) responses[`/openapi/v1/magicubes/transactions?page=${n}&page_size=50`] = { body: { success: true, data: { records: Array.from({ length: 50 }, (_, i) => fill(n, i)) } } }
+    const { r, urls } = await withUrlFetch(responses, async (u) => ({
+      r: await auth.usage(async () => ({ type: "api", key: `ms-badint-${String(weird).replace(".", "-")}-000-000000000054` })),
+      urls: u.slice(),
+    }))
+    assert.ok(!r.error, `${weird}: ${r.error}`)
+    assert.equal(urls.filter((u) => u.includes("/transactions")).length, 5, `${weird}: the walk should stop at the cap: ${urls.join(", ")}`)
+    assert.match(r.windows[0].display, /数字偏低/, `${weird}: a refuted total is a floor: ${r.windows[0].display}`)
+  }
+})
+
 test("a touch whose confirming re-read cannot finish answers failed, not inactive", async () => {
   // after the touch, the last ledger read is what settles the day: if it
   // cannot be finished, `inactive` would stand on a walk that may have
@@ -18854,6 +19070,22 @@ test("a row id that is not a string or a finite number is not a merge key", asyn
     else process.env.MAGPIE_MSMOLI_CONFIG = saved
     rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test("an id that names nothing never merges two rows", async () => {
+  // idOf keeps a string id and a finite number id apart (`s:`/`n:`), and an
+  // id of any other shape names nothing to merge on: the row keeps its own
+  // place. Pinned whole, because every branch is one comparison away from
+  // folding distinct rows into one (the String(id) collapse test above).
+  const { idOf } = testables
+  assert.equal(idOf({ id: 7 }), "n:7")
+  assert.equal(idOf({ id: "7" }), "s:7")
+  assert.equal(idOf({ id: "a" }), "s:a")
+  for (const nothing of [{}, [], "", null, undefined, true, NaN, Infinity, -Infinity]) {
+    assert.equal(idOf({ id: nothing }), "", `an id of ${String(nothing)} names no row`)
+  }
+  assert.equal(idOf({}), "", "a row with no id names none")
+  assert.equal(idOf(null), "", "a non-row names none")
 })
 
 test("a 401 whose body is a JSON array is the path answering, not the token", async () => {
