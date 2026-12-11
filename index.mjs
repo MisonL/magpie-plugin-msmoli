@@ -7907,6 +7907,9 @@ const AGAIN_MS = 30 * 60 * 1000
 // still settle. The moment is kept so an ask that arrives early — a manual
 // "Check in now" — repeats the promise instead of spending it.
 const deferred = new Map()
+// one message for both arms below — the first deferral and the early re-ask
+// repeat the same promise, and two literals drift apart on the next edit
+const UNTIL_MESSAGE = "登录已触达，账本里还没有今天的签到奖励；半小时后再核对一次"
 
 // blankOf is a field that carries no number in it at all: absent, null, or
 // nothing but whitespace. The empty string was already refused at both
@@ -8523,7 +8526,7 @@ export async function MsmoliPlugin(input) {
             // which counts every EARN in 今日领取
             return {
               outcome: "inactive",
-              message: "登录已触达，账本里还没有今天的签到奖励；半小时后再核对一次",
+              message: UNTIL_MESSAGE,
 
               until: new Date(untilAt).toISOString(),
               ...(marks.expired ? { signIn: "expired" } : {}),
@@ -8532,7 +8535,7 @@ export async function MsmoliPlugin(input) {
           if (hourCN >= SURE_HOUR && deferredToday && Date.now() < deferral.until) {
             return {
               outcome: "inactive",
-              message: "登录已触达，账本里还没有今天的签到奖励；半小时后再核对一次",
+              message: UNTIL_MESSAGE,
               until: new Date(deferral.until).toISOString(),
               ...(marks.expired ? { signIn: "expired" } : {}),
             }
@@ -8914,6 +8917,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, stateMax: STATE_MAX }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, stateMax: STATE_MAX }
 
 export default MsmoliPlugin
