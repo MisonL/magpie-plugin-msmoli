@@ -3344,6 +3344,44 @@ test("the check-in budget is 25 seconds: one fewer still has a millisecond left"
   }
 })
 
+test("the usage budget is 18 seconds: one fewer still sends the read", async () => {
+  // the check-in's twin: a spend of exactly 18 s leaves nothing and the read
+  // is refused before it goes out; one millisecond short, it goes. Only a
+  // boundary this tight tells 18 000 from 17 999 — or from a budget nudged
+  // down by accident, which a one-sided tick(18_001) could not.
+  for (const [spend, wantRead] of [
+    [17_999, true],
+    [18_000, false],
+  ]) {
+    const realNow = Date.now
+    const realFetch = globalThis.fetch
+    let clock = Date.parse(`${today}T10:30:00+08:00`)
+    Date.now = () => clock
+    const asked = []
+    globalThis.fetch = async (url) => {
+      asked.push(new URL(url).pathname)
+      return reply({ body: { success: true, data: { available_balance: 5, records: [] } } })
+    }
+    try {
+      const u = await auth.usage(async () => {
+        clock += spend
+        return { type: "api", key: "ms-test" }
+      })
+      if (wantRead) {
+        assert.ok(asked.length > 0, `spending ${spend}ms of an 18s budget must still send the read`)
+        assert.equal(u.error, undefined, `${spend}: ${JSON.stringify(u)}`)
+      } else {
+        assert.equal(asked.length, 0, `spending ${spend}ms of an 18s budget must send nothing`)
+        assert.match(u.error, /预算已用完/, `${spend}: ${JSON.stringify(u)}`)
+        assert.equal(u.signIn, "", "the budget card carries the empty signIn like the other error exits")
+      }
+    } finally {
+      Date.now = realNow
+      globalThis.fetch = realFetch
+    }
+  }
+})
+
 // ── Window parsing: read windowOf directly, not the day's hash ────────
 // The target instant is the hash of "day + account"; an end-to-end test of
 // the LAST truncation only bites on days whose hash lands past 23:00
@@ -14625,7 +14663,7 @@ test("a touch whose confirming re-read cannot finish answers failed, not inactiv
   // missed a grant written a moment ago, and `claimed`/`done` would settle
   // it too. The answer is `failed` — the one outcome the host re-asks.
   // Each walk here reads a full page 1 whose printed total promises more,
-  // then page 2: the baseline's answers, the fresh read's and the confirming
+  // then page 2: the baseline's answers; the fresh read's and the confirming
   // read's fail — the confirming one is the walk that decides.
   const dir = tmpDir("msmoli-touchincomplete-")
   writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))

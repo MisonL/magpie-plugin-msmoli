@@ -758,6 +758,74 @@ test("--version answers the package's own version, beside a stray argument too",
   assert.match(run(["--help"]).stdout, /--version/, "the usage page names the flag")
 })
 
+test("parse errors are refused on stderr, with one exit code and a pointer to --help", () => {
+  // the parser's refusals used to leave the user without a next step: only
+  // the unknown-argument line named --help. All of them are argument
+  // mistakes, so all of them point at the page, on stderr like --nope, and
+  // none of them exits 0.
+  for (const [bad, want] of [
+    [["--dir"], /缺少值/],
+    [["--dir", "a", "--dir", "b"], /只能给一次/],
+    [["--to-plugin", "--to-preset"], /只能给一个/],
+    [["--force=1"], /不认识的参数/],
+    [["--help=x"], /不认识的参数/],
+  ]) {
+    const r = run(bad)
+    assert.equal(r.status, 1, `${bad.join(" ")}: ${r.stderr}`)
+    assert.match(r.stderr, want, `${bad.join(" ")}: the refusal names the mistake: ${r.stderr}`)
+    assert.match(r.stderr, /（--help 看用法）/, `${bad.join(" ")}: the refusal points at --help: ${r.stderr}`)
+  }
+})
+
+test("--help wins over --version, and both win over stray arguments", () => {
+  const help = run(["--help", "--version"])
+  assert.equal(help.status, 0, help.stderr)
+  assert.match(help.stdout, /用法：/, "help must win over version")
+  const version = run(["--dir", "--version"])
+  assert.equal(version.status, 0, version.stderr)
+  assert.match(version.stdout, /^magpie-plugin-msmoli \d/, "version wins over the missing value beside it")
+})
+
+test("the usage page names every flag the parser accepts", () => {
+  const r = run(["--help"])
+  assert.equal(r.status, 0, r.stderr)
+  for (const flag of ["--to-plugin", "--to-preset", "--force", "--from", "--dir", "--magpie", "--status", "--dry-run", "-h", "--help", "-v", "--version"]) {
+    assert.ok(r.stdout.includes(flag), `--help does not name ${flag}`)
+  }
+})
+
+test("a bare run over a refused plan exits 1", () => {
+  // CHANGELOG documents the bare run's verdict: 0 when the plan is runnable
+  // or there is nothing to do, 1 when it is refused. Only the 0 side had a
+  // test; this is the other one.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-barerefuse-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const r = run(["--dir", dir])
+    assert.equal(r.status, 1, `a refused bare run must exit 1: ${r.stdout}${r.stderr}`)
+    assert.match(r.stdout, /✗/, "the refusal is on stdout, in its own words")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a --magpie that names a folder is refused in report modes too", () => {
+  // the folder check sat below the --status and bare-run returns: the same
+  // malformed value was refused when it would write and accepted when it
+  // only reported — and the folder then fed config-directory inference
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-magpiedir-"))
+  try {
+    for (const args of [["--status", "--magpie", dir], ["--magpie", dir], ["--to-plugin", "--dry-run", "--magpie", dir]]) {
+      const r = run(args)
+      assert.equal(r.status, 1, `${args.join(" ")}: ${r.stdout}${r.stderr}`)
+      assert.match(r.stdout, /指向的是目录/, `${args.join(" ")}: the folder is named as the problem`)
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a key typed as wipe-unknown-argument is masked in every spelling", () => {
   // The final review typed the key into a position the parser does not know.
   // The error prints the value through arg(), and the value has no job here:
@@ -4146,7 +4214,7 @@ test("a child's output is trimmed at its edges before it is echoed or quoted", a
       spawn: () => ({ status: 1, stdout: "", stderr: "\n  \nboom\n" }),
     })
     const text = failOut.join("\n")
-    assert.match(text, /：\nboom$/, `the quoted failure is trimmed at both ends: ${JSON.stringify(text)}`)
+    assert.match(text, /：\n  boom$/, `the quoted failure is trimmed at both ends, and its lines sit indented under it: ${JSON.stringify(text)}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -4908,7 +4976,7 @@ test("an echo with a letter dropped in between its pieces is masked, and the wor
           log: (s) => out.push(s),
           spawn: () => ({ status: 7, stdout: where === "stdout" ? line : "", stderr: where === "stderr" ? line : "" }),
         })
-        const shown = out.join("\n").split("\n").filter((l) => l.startsWith(line.slice(0, 4))).pop() ?? ""
+        const shown = out.join("\n").split("\n").map((l) => l.trimStart()).filter((l) => l.startsWith(line.slice(0, 4))).pop() ?? ""
         assert.match(shown, want, `${name} (${where}): 一行输出被读成了 ${JSON.stringify(shown)}，原文 ${JSON.stringify(out.join("\n"))}`)
         for (const piece of body.match(/.{10}/g)) {
           assert.ok(!shown.includes(piece), `${name} (${where}): 一段 key 漏了: ${piece}\n${shown}`)
@@ -5043,7 +5111,7 @@ test("a secret echoed with an invisible character inside it is masked whole", as
     const text = out.join("\n")
     assert.ok(!text.includes(A.slice(0, 11)), `令牌前段上了终端:\n${text}`)
     assert.match(text, /key ms-a…5555 rejected/, `整串该掩成一处:\n${text}`)
-    assert.match(text, /\nnext line/, `换行仍然分行，不被跨过:\n${text}`)
+    assert.match(text, /\n  next line/, `换行仍然分行，不被跨过:\n${text}`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
