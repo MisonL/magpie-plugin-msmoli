@@ -551,10 +551,11 @@ All notable changes to this project are documented here. The format follows
   had.
 - `--to-preset`'s refusal for a site record that is neither site now gives
   advice that fits it: it points at the `site` record in `plugin-auth.json`
-  (it can be deleted; the plugin writes it again on the next probe) instead
-  of the international site's provider recipe, which sent a hand-edited
-  domestic spelling after the wrong fix. The .ai branch keeps that recipe,
-  and both branches' advice lines are pinned whole.
+  (it can be deleted; the plugin's next probe re-judges the site — a
+  domestic account records none) instead of the international site's
+  provider recipe, which sent a hand-edited domestic spelling after the
+  wrong fix. The .ai branch keeps that recipe, and both branches' advice
+  lines are pinned against the other's remedy.
 - The prepublish gate skips the optional bun mode loudly on Windows again
   when bun is not installed: the mode spawns through a shell there (a
   PATH-resolved `.cmd` wrapper is EINVAL otherwise), and a shell answers a
@@ -569,6 +570,21 @@ All notable changes to this project are documented here. The format follows
   the count depending on how long the run took to get there). The offset
   the gate ships (08:00) is bit-identical, and a plain run that begins
   inside the last moment of a Beijing day is covered the same way.
+- The ticking clock shim is anchored the same way: every read is bounded to
+  the Beijing day the run started in — the tick wraps inside it, and the
+  plugin's real-time reads clamp at its last millisecond — so a run that
+  crosses real midnight no longer has the test files ticking in the next
+  day while `index.mjs` filters rows by it, against fixtures stamped with
+  the day they loaded in (a controlled-clock probe: the crossing answered
+  the next day, and `plan()` called a 23:59 target not due).
+- A sign-in whose getter throws no longer makes the nickname/site
+  write-back vanish: its field reads are guarded, and a throw goes through
+  the same one-warn-line report as a failed write (nothing is written over
+  a store whose fields cannot be read; the next ask decides again).
+- An unreadable `msmoli.json` is described by what it does: the claim goes
+  out on the next ask (the window reads as off, never as the morning
+  default), and the code comment now says so instead of promising the
+  opposite.
 
 ## [0.3.0] - 2026-11-12
 
