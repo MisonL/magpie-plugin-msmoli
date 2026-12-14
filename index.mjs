@@ -7252,9 +7252,11 @@ const DAY_PAGES = 4
 // that is not JSON), a budget already gone, or a `total` still ahead of the
 // rows stops the walk with `complete` false — the numbers are a floor, and
 // the check-in must not read "no grant today" into a ledger it could not
-// finish. `pages` is the highest page read, so the streak walk resumes after
-// it instead of asking for a page twice (the second read counted its rows
-// again and made the ledger look finished one page early).
+// finish. `pages` is the highest page whose rows were counted — a dropped
+// page is rolled back below — so the streak walk resumes after the last page
+// the day is counted on, and asks a dropped page again on purpose: its rows
+// were never counted, and asking a counted page twice appended them a second
+// time and made the ledger look finished one page early.
 // stable is a value's identity with its object keys sorted: JSON.stringify
 // keeps insertion order, so the same rows with their fields in another order
 // read as a different page and were summed twice. `deep` bounds the recursion:
@@ -7780,8 +7782,10 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // a following page-reader as a second net: the reader is also seeded with
   // every page stamp in `seenPages`, which covers it, but a caller that hands
   // no page set still gets that page recognised. It is null when the walk
-  // proved the end (nothing follows it) or the last page was empty (the
-  // ledger ended whatever `total` said).
+  // proved the end (nothing follows it) or the last page read was empty —
+  // there are no rows to seed, and whether that page ended the ledger is
+  // `complete`'s answer, not this field's (a first page empty with a total
+  // still ahead is a walk that did not finish).
   return {
     all,
     pages,
@@ -7936,14 +7940,16 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0) {
 }
 
 // ledgerReader hands streakOf one page at a time, past the pages the check-in
-// already read. `from` is the highest page that read reached: asking for page
-// 2 again would append its rows a second time, and the doubled count made the
-// ledger look finished one page early. It gives up — null, which leaves the
-// streak unsaid — when STREAK_PAGES is spent in all, when a page cannot be
-// read (a 403, a budget already gone), or when the ledger answers with a page
-// that is not a list. A page error must not fail the check-in: the claim has
-// already happened, and the answer it deserves is the one already computed,
-// not a failure the host retries half an hour later.
+// already read. `from` is the highest page whose rows that read counted (a
+// page the day walk dropped is rolled back, and is asked again here on
+// purpose: its rows were never counted). The reader starts after it: asking a
+// counted page again would append its rows a second time, and the doubled
+// count made the ledger look finished one page early. It gives up — null,
+// which leaves the streak unsaid — when STREAK_PAGES is spent in all, when a
+// page cannot be read (a 403, a budget already gone), or when the ledger
+// answers with a page that is not a list. A page error must not fail the
+// check-in: the claim has already happened, and the answer it deserves is the
+// one already computed, not a failure the host retries half an hour later.
 const ledgerReader = (profile, token, deadline, from = 1, first = null, seenPages = null, seenRows = null, marks = null) => {
   let page = from
   let left = Math.max(0, STREAK_PAGES - from)
@@ -7985,8 +7991,13 @@ const ledgerReader = (profile, token, deadline, from = 1, first = null, seenPage
       // grew since the first page ("total":100 → 101) was invisible to the
       // walk, which then stopped one row early and told a 4-day streak as 3.
       // `said` is the number the server printed; a short page's own row count
-      // is not evidence about the pages after it
-      fresh.said = totalOf(body, rows).said
+      // is not evidence about the pages after it. A total below the rows
+      // already counted is the number the day walk just refuted — the walk
+      // rolls `pages` back and this reader asks that page again, and adopting
+      // its refuted total ended the streak on a count the walk itself had
+      // thrown away (round 19, measured: streak 3 where the ledger held 4).
+      const said = totalOf(body, rows).said
+      fresh.said = said !== null && said < counted.size ? null : said
       return fresh
     } catch (e) {
       // a 401 the gate confirmed is the token refused; the walk still gives up

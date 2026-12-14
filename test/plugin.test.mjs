@@ -1766,6 +1766,7 @@ test("a full page with no total is read on until a page can say the ledger ended
     },
     async () => {
       const r = await auth.checkin(async () => ({ type: "api", key: "ms-streak-0000-0000-0000-000000000041" }))
+      assert.equal(r.outcome, "done", JSON.stringify(r))
       assert.equal(r.streak, 50, `an empty page says the first was whole: ${JSON.stringify(r)}`)
     },
   )
@@ -1776,6 +1777,7 @@ test("a full page with no total is read on until a page can say the ledger ended
     },
     async () => {
       const r = await auth.checkin(async () => ({ type: "api", key: "ms-streak-0000-0000-0000-000000000063" }))
+      assert.equal(r.outcome, "done", JSON.stringify(r))
       assert.equal(r.streak, undefined, `a page that cannot be read leaves the run unsaid: ${JSON.stringify(r)}`)
     },
   )
@@ -1826,10 +1828,40 @@ test("a page dropped for a contradicted total is read again by the streak walk",
       const r = await auth.checkin(async () => ({ type: "api", key: `ms-droppedpage-0000-0000-0000-0000000000${tag === "contradicted" ? "62" : "64"}` }))
       assert.equal(r.outcome, "done", `${tag}: ${JSON.stringify(r)}`)
       assert.equal(r.streak, 3, `${tag}: the run continues on the page that was re-read: ${JSON.stringify(r)}`)
-      assert.ok(pages.includes("3"), `${tag}: the walk went on past the re-read: ${pages}`)
+      // two day walks (before and after the touch) each ask for page 2, and
+      // the streak walk asks for it once more — the read the old code skipped
+      assert.equal(pages.filter((p) => p === "2").length, 3, `${tag}: the dropped page is asked for again: ${pages}`)
     } finally {
       globalThis.fetch = real
     }
+  }
+})
+
+test("a dropped page's refuted total is not adopted by the streak walk", async () => {
+  // The streak walk asks for the dropped page again (round 18). That page's
+  // total is the one the day walk just refuted — below the rows already read
+  // — and handing it back to streakOf would end the run there: a definite
+  // short streak. The reader drops a `said` the rows in hand already pass.
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => spend(1, i + 1))]
+  const dropped = [day({ gmt_created: daysBack(1) }), day({ gmt_created: daysBack(2) }), spend(1, 60, daysBack(1))]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, total: 30, records: dropped } } })
+    if (page === "3") return reply({ body: { success: true, data: { page: 3, page_size: 50, records: [day({ gmt_created: daysBack(3) })] } } })
+    if (page === "4") return reply({ body: { success: true, data: { page: 4, page_size: 50, records: [] } } })
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-refutedsaid-0000-0000-0000-000000000065" }))
+    assert.equal(r.outcome, "done", JSON.stringify(r))
+    assert.equal(r.streak, 4, `the run continues past the refuted total: ${JSON.stringify(r)}`)
+  } finally {
+    globalThis.fetch = real
   }
 })
 
