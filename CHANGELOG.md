@@ -95,6 +95,26 @@ All notable changes to this project are documented here. The format follows
   counted, and the dropped page — which may hold yesterday's grant — is asked
   for again. Before, the run stopped at that page boundary and a definite,
   short `N-day streak` was printed (measured: 1 where the ledger held 3).
+- The streak walk no longer adopts the refuted total a dropped page still
+  carries: the reader asks that page again on purpose, and its total — below
+  the rows already counted, the very number the day walk refused — ended the
+  streak on a count the walk had thrown away (measured: a 4-day streak
+  printed as 3).
+- `--to-preset` re-reads `providers.json` immediately before it writes, the
+  same last read `--to-plugin` already had: the row `provider key` replaces
+  is a premise, and a plan made before an edit (the row deleted, its key
+  changed, a second row now answering to the id, a keyless row filled) is
+  refused with one line and exit 1. A keyless preset — the row `--to-preset`
+  fills — is still a candidate, not `那一项不见了`.
+- The `--to-preset` read-back no longer answers ✓ when the host added the
+  new key as a second row beside the old one: it reports the count and says
+  to delete the extra row. That was exactly the state the tool's own
+  `--status` refuses as several candidates, with chat still on the old key.
+- A `--dir` that names a file says it is not a folder, instead of
+  `里没有 magpie 的配置文件`.
+- The interrupt note (SIGTERM/SIGINT) now says `--status` shows whether the
+  two sides already match, so a run interrupted after its step wrote is not
+  read as "nothing happened".
 - The ledger walk reads a row's day only from a string stamp: `String()` on
   an array (`["2025-01-01"]`) spelled a day the row never carried, the walk
   read it as an old row and stopped, and the check-in settled `inactive`
