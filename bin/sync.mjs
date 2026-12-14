@@ -5967,7 +5967,9 @@ export function stalePlan(to, plan, auth, providers, presetId) {
       // answered by two rows — is not the premise the user consented to, the
       // same stale check the login direction gets on providers.json
       if (providers === undefined || providers === null || !Array.isArray(providers)) {
-        return `计划之后 providers.json 读不出来了——没有执行：这次写是按计划时读到的那一行做的。请重跑同一条命令，按现在的状态重新计划。`
+        // {} or {"providers": null} reads fine and has no list: the message
+        // says the file moved, not that it could not be read
+        return `计划之后 providers.json 变了（读不出来，或里面已经没有 provider 列表）——没有执行：这次写是按计划时读到的那一行做的。请重跑同一条命令，按现在的状态重新计划。`
       }
       // keyed=false: a preset with no key is a destination --to-preset fills,
       // and the plan read that empty row — asking for a keyed row here would
@@ -5980,10 +5982,16 @@ export function stalePlan(to, plan, auth, providers, presetId) {
       // the command's `also` is the key the plan read in that row (what the
       // write replaces); `secret` is the new key it writes, which is not in
       // the file yet. An empty `also` is the keyless row --to-preset fills,
-      // and mask("") would print "（不可用）" as if the plan's own read failed
-      if (cands[0].key !== cmd.also) {
+      // and mask("") would print "（不可用）" as if the plan's own read failed.
+      // A value of another type in that slot (keyRaw) is not the empty slot
+      // the plan read: the consent was to fill a hole, not to overwrite a
+      // value this tool cannot read — the same rule planToPreset refuses at
+      // plan time. A row with no key at all carries keyRaw: undefined and is
+      // still the slot the plan fills.
+      if (cands[0].keyRaw !== undefined || cands[0].key !== cmd.also) {
         const was = cmd.also ? ` ${mask(cmd.also)}` : "空的（那一行还没有 key）"
-        return `计划之后内置预设那一项的 key 变了（计划时是${was}）——没有执行：这一步替换的是计划时读到的 key，现在对不上。请重跑同一条命令，按现在的状态重新计划。`
+        const now = cands[0].keyRaw !== undefined ? "现在那格不是字符串（读不出来）——" : ""
+        return `计划之后内置预设那一项的 key 变了（计划时是${was}）——${now}没有执行：这一步替换的是计划时读到的 key，现在对不上。请重跑同一条命令，按现在的状态重新计划。`
       }
       return null
     }
@@ -6726,8 +6734,11 @@ export async function main({
   let notDir = false
   try {
     notDir = !stat(dir).isDirectory()
-  } catch {
-    notDir = false
+  } catch (e) {
+    // a file with a trailing slash ("plugin-auth.json/") stats ENOTDIR: it is
+    // still a file, and a shell completes a directory that way. Any other
+    // failure (a path swapped under us) leaves the old answer.
+    notDir = e?.code === "ENOTDIR"
   }
   if (notDir) {
     log(`✗ ${arg(dir)} 不是目录——--dir 要给 magpie 的配置目录（一个文件夹）。`)
@@ -7018,14 +7029,18 @@ export async function main({
         return 1
       }
       const after = presetCandidates(raw?.providers, preset.id)
-      // `provider key` replaces the row it names by id; a second row answering
-      // to the same preset after the write is not a replace. The old key is
-      // still there beside the new one, and the "some row holds the token"
-      // check used to answer ✓ over exactly the state this tool's own --status
-      // refuses as several candidates — chat kept using the old key (round 19,
-      // measured: append then rc 0 ✓, same file refused by --status).
-      if (after.length > 1) {
-        log(`✗ 写入后回读：内置预设现在有 ${after.length} 个候选——magpie 可能把新 key 追加成了一行，而不是替换旧行，旧 key 还在。`)
+      // the set --status would count for this run: every row that answers to
+      // the preset (a --from run already picked among several, so its id is
+      // the filter). A second row beside the plan's is not a replace — the
+      // old key is still there and chat resolves the preset ambiguously —
+      // yet the read-back looked only at rows with the plan's id and could
+      // answer ✓ over exactly the file --status refuses as several candidates
+      // (round 19 measured the append with the same id; round 20 the one with
+      // a new id beside the replaced row).
+      const candidates = presetCandidates(raw?.providers, args.from, false)
+      if (after.length > 1 || candidates.length > 1) {
+        const count = Math.max(after.length, candidates.length)
+        log(`✗ 写入后回读：内置预设现在有 ${count} 个候选——magpie 可能把新 key 追加成了一行，而不是替换旧行，旧 key 还在。`)
         log(`  这不是一次成功的替换：请在 magpie 里删掉多余的那一行后重试（--status 也会把这一项报成多个候选）。`)
         return 1
       }

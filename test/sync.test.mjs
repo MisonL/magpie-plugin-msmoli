@@ -305,8 +305,14 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
   const fill = planToPreset({ preset: presetOf(""), accounts: [{ name: "msmoli", token: B }], force: false })
   assert.equal(fill.action, "run", "an empty preset is filled without --force")
   assert.match(stalePlan("preset", fill, one(B), provs(A), "modelscope"), /那一项的 key 变了（计划时是空的/, "a row filled since the plan is not the keyless row it read")
+  // a value this tool cannot read in the slot the plan fills: the consent was
+  // "fill an empty slot", not "overwrite something unreadable" — the same
+  // rule planToPreset refuses at plan time
+  assert.match(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope", key: 1234 }], "modelscope"), /那一项的 key 变了/, "a number in the keyless slot is not the empty slot the plan read")
+  assert.match(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope", key: null }], "modelscope"), /那一项的 key 变了/, "a null key in the window is not the empty slot")
+  assert.equal(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope" }], "modelscope"), null, "a row that never had a key is still the slot the plan fills")
   assert.match(stalePlan("preset", preset, one(B), [], "modelscope"), /那一项不见了/, "a row deleted since the plan is not the row it named")
-  assert.match(stalePlan("preset", preset, one(B), undefined, "modelscope"), /providers.json 读不出来了/, "a providers.json that vanished since the plan refuses the write")
+  assert.match(stalePlan("preset", preset, one(B), undefined, "modelscope"), /providers.json 变了/, "a providers.json that vanished since the plan refuses the write")
 })
 
 test("main() re-reads the store through stalePlan before it spawns", () => {
@@ -1124,6 +1130,17 @@ test("a --dir that names a file is not a folder with nothing in it", async () =>
     assert.match(text, /不是目录/, text)
     assert.doesNotMatch(text, /没有 magpie 的配置文件/, `a file is not a folder that lacks files: ${text}`)
     assert.equal(spawned, false, "nothing is run for a --dir that is not a folder")
+    // a shell completes a directory with a trailing slash: the same file with
+    // one is still a file, not a folder with nothing in it (stat answers
+    // ENOTDIR, which the old catch read as "cannot tell")
+    const out2 = []
+    const code2 = await main({
+      argv: ["--dir", file + "/", "--status", "--magpie", "/nonexistent"],
+      log: (s) => out2.push(s),
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code2, 1, out2.join("\n"))
+    assert.match(out2.join("\n"), /不是目录/, out2.join("\n"))
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -1825,6 +1842,68 @@ test("a read-back that finds the preset added as a second row is not a success",
     })
     assert.equal(code2, 1)
     assert.match(out2.join("\n"), /个候选/, out2.join("\n"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a read-back that finds a second preset row beside the plan's is not a success", async () => {
+  // the plan's row is replaced, but the store now also holds another row that
+  // answers to the same preset under a different id: chat resolves the preset
+  // ambiguously, and the tool's own --status refuses this file as two
+  // candidates. The read-back looked only at rows with the plan's id and
+  // answered ✓ — the same file, two verdicts.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-rbcross-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-preset", "--force", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: () => {
+        writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(B), { id: "modelscope-2", preset: "modelscope", key: A }] }))
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.equal(code, 1, `two preset rows is not a success: ${text}`)
+    assert.doesNotMatch(text, /✓ 完成/, text)
+    assert.match(text, /候选/, text)
+    // the same file the tool's own status refuses
+    const out2 = []
+    const code2 = await main({
+      argv: ["--dir", dir, "--status", "--magpie", "/nonexistent"],
+      log: (s) => out2.push(s),
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code2, 1, out2.join("\n"))
+    assert.match(out2.join("\n"), /个候选/, out2.join("\n"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a --from plan beside another preset row still succeeds", async () => {
+  // --from names the row, so a second preset row is not ambiguity for this
+  // run: the read-back must judge the candidate set the plan did, or a
+  // legitimate --from write is refused after it has already happened.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-rbfrom-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A), { id: "modelscope-alt", preset: "modelscope", key: C }] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-preset", "--force", "--from", "modelscope", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: () => {
+        writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(B), { id: "modelscope-alt", preset: "modelscope", key: C }] }))
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.equal(code, 0, text)
+    assert.match(text, /✓ 完成/, text)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
