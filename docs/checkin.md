@@ -27,8 +27,10 @@ flowchart LR
 | `failed` | nothing was claimed, including "not yet time" (see below) |
 
 When the touch went through but the ledger still shows nothing, the plugin
-asks magpie to look again half an hour later (`until`), once. Before Beijing
-noon magpie's own 30-minute re-ask already covers it.
+asks magpie to look again half an hour later (`until`), once per account per
+Beijing day — the promises are kept per account, at most 64 at a time (the
+oldest dropped), and one given yesterday is not one given today. Before
+Beijing noon magpie's own 30-minute re-ask already covers it.
 
 A `done` or `claimed` also carries the streak: how many Beijing days in a row
 the ledger shows a daily grant, today included. magpie prints it as
@@ -63,8 +65,20 @@ answered with the numbers it saw and marked `未读完`. A check-in whose first
 page is full and whose printed total merely equals that page's rows reads one
 more page when the day's grant is not yet in hand — the total has been seen to
 lag the ledger, and a grant on the page behind it is still the day's claim — so
-a lagging total cannot settle a claimed day as `inactive`. Asking for a bigger
-page doesn't help: the server answers `page_size=200` with 50.
+a lagging total cannot settle a claimed day as `inactive`. The extra page is
+read at most once per check-in read, and a page that answers it with itself
+(the same rows again, or the same rows in another order) answers nothing: the
+day stays open and the answer is `failed`, the outcome magpie retries. A grant
+already on the first page is the answer itself, and costs no extra read.
+Asking for a bigger page doesn't help: the server answers `page_size=200`
+with 50.
+
+The ledger's own constants matter too: the 24 hours above are the server's
+`expire_days: 1` on each grant, and the plugin's countdown scan reads
+"yesterday" as that window — a grant older than that cannot still be running.
+A row counts as the day's check-in grant by `rule_key` (`daily_active`, plus
+`aliyun_bindlogin` in `DAILY_RULES`); other `EARN` rules (promotions, binds)
+are credit the card counts but never the claim.
 
 </details>
 

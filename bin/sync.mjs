@@ -6660,11 +6660,12 @@ export async function main({
   // while the write path refused it, and the write guards would otherwise
   // infer a config folder from the folder's parent and describe a write that
   // can never happen, hiding the real mistake
-  // exists() and statSync() are two looks at a path something else may be
-  // changing under us (a package upgrade swapping the symlink): the second
-  // look can fail where the first succeeded, and the raw ENOENT then reached
-  // the last-line catch. A vanished binary is "not a directory" here — the
-  // spawn later names the real problem.
+  // exists() and the injected stat() are two looks at a path something else
+  // may be changing under us (a package upgrade swapping the symlink): the
+  // second look can fail where the first succeeded, and the raw ENOENT then
+  // reached the last-line catch. A vanished binary is "not a directory" here
+  // — the spawn later names the real problem. (findConfigDir takes its own
+  // `stat`, defaulting to statSync; the seam injected here is not its.)
   let binIsDir = false
   try {
     binIsDir = Boolean(bin) && exists(bin) && stat(bin).isDirectory()

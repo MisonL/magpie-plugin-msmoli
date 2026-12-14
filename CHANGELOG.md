@@ -90,6 +90,30 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The ledger walk reads a row's day only from a string stamp: `String()` on
+  an array (`["2025-01-01"]`) spelled a day the row never carried, the walk
+  read it as an old row and stopped, and the check-in settled `inactive`
+  over a grant on the page it never read.
+- The evening check-in reads the clock once: the hour and the day came from
+  two `Date.now()` reads, and an answer straddling Beijing midnight kept the
+  hour side's afternoon branch with the new day's name — the `until` promise
+  was stored under the new day, half an hour past midnight, and the new
+  day's first noon answer found it spent and settled the day with no
+  `until` at all.
+- The check-in's extra page answers its question or the day stays a floor:
+  a page that repeated the page before it, or one whose rows were all
+  already counted, called the day whole while the grant question was still
+  open, and the check-in settled `inactive` on it. Both now leave the day
+  open and answer `failed`, which magpie retries.
+- A short page whose rows account for a total that grew is the ledger's
+  end: the day was read to its end and still answered `failed`, because a
+  total that grew kept the walk "open" past the page that proved it.
+- `cnTime` refuses a stamp that is not a plain string (an array wrapping the
+  stamp read as an expiry time) and a year below 1000, which `Date.UTC`
+  reads under a different calendar.
+- `--dry-run --magpie <folder>` is documented as refused like every other
+  mode; the install manual said the folder check does not run there.
+
 - The hook-side readers of `msmoli.json` / `providers.json` open first and
   read through the descriptor they asked about (`O_NONBLOCK`), as the CLI's
   do: a stat in front of the read left a window where a regular file
