@@ -115,6 +115,36 @@ All notable changes to this project are documented here. The format follows
 - The interrupt note (SIGTERM/SIGINT) now says `--status` shows whether the
   two sides already match, so a run interrupted after its step wrote is not
   read as "nothing happened".
+- The streak walk follows a full page whose total it accounts for instead of
+  trusting the number: the server's total has been seen to lag a full page,
+  and ending on it printed the run short (measured: 1 where the ledger held
+  2). It reads one more page — an empty one confirms the number, a grant
+  after it carries the run on — and a total below the rows in hand is
+  treated as refuted rather than as an end. The extra request happens only
+  when the ledger is exactly a full page.
+- A page that answered with the page before it is asked again for the
+  streak: it counted nothing, yet the reader started after it and the real
+  page behind it — holding yesterday's grant — was never read (measured: 1
+  where the ledger held 2). A server that keeps repeating the page still
+  ends the run unsaid instead of counting the same rows twice.
+- The streak's count includes rows a later page merged into one already in
+  hand (same id, new numbers): the server counted them in `total`, and the
+  deduped rows fell one short, so a finished ledger read as one the walk
+  could not follow and the streak was dropped.
+- A malformed time after a valid date (`2026-12-13Tgarbage`) no longer
+  counts as that day in the streak: `onDay` has refused it since round 13,
+  while the streak's day readers took the first ten characters. Both share
+  one judgment now (`stampDay`), which also refuses an impossible calendar
+  day.
+- `--to-preset`'s read-back judges the same candidate set `--status` does
+  (honouring `--from`): a replaced row beside a second preset row used to
+  print ✓ over exactly the file `--status` refuses as two candidates.
+- The `--to-preset` premise check refuses a keyless fill whose slot has
+  turned into a value that is not a string — the plan was "fill an empty
+  slot", not "overwrite something this tool cannot read".
+- A `--dir` that names a file with a trailing slash says it is not a folder,
+  and a `providers.json` that turned into `{}` between the plan and the run
+  is reported as changed, not as unreadable.
 - The ledger walk reads a row's day only from a string stamp: `String()` on
   an array (`["2025-01-01"]`) spelled a day the row never carried, the walk
   read it as an old row and stopped, and the check-in settled `inactive`
