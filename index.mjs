@@ -784,8 +784,8 @@ const recordsOf = (body) => {
   return records
 }
 
-function todayCN() {
-  return new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10)
+function todayCN(now = Date.now()) {
+  return new Date(now + 8 * 3600e3).toISOString().slice(0, 10)
 }
 
 // onDay says whether a ledger row was recorded on the Beijing day `day`.
@@ -849,7 +849,10 @@ function cnTime(value) {
   // exactly that. A reply that grew a zone ("…T00:00:24Z", "…+00:00") would
   // match the first 19 characters and then have its zone ignored, moving the
   // card's countdown a full 8 hours; failing to a "" is the honest answer.
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*$/.exec(String(value ?? ""))
+  // a stamp is a string: String() on an array (["2026-10-26 09:13:40"])
+  // spelled the whole stamp and read an expiry the row never carried
+  if (typeof value !== "string") return ""
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*$/.exec(value)
   if (!m) return ""
   const [, y, mo, d, h, mi, s] = m
   // Date.UTC normalizes rather than rejects: month 13 becomes January of the
@@ -859,7 +862,10 @@ function cnTime(value) {
   // asking the date that came out: a real calendar day is the one that comes
   // back. (+8h undoes the Beijing shift below, so the check is on the date
   // the server wrote, not the UTC one it maps to.)
-  if (+mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59 || +s > 59) return ""
+  // a year below 1000 is not a stamp ModelScope writes, and Date.UTC reads
+  // those years with a different calendar (two-digit years are 19xx), so the
+  // card would count down to a moment the server never said
+  if (+y < 1000 || +mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59 || +s > 59) return ""
   const at = Date.UTC(+y, +mo - 1, +d, +h - 8, +mi, +s)
   const back = new Date(at + 8 * 3600e3)
   if (back.getUTCMonth() !== +mo - 1 || back.getUTCDate() !== +d) return ""
@@ -7354,7 +7360,10 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // the page cap and the budget — for that scan alone, and a page that fails
   // there ends the scan without touching the numbers: a 401 met after the
   // claim still does not undo the claim.
-  const dayOf = (r) => String(r?.gmt_created ?? "").slice(0, 10)
+  // a stamp is a string: String() on an array (["2025-01-01"]) spelled a day
+  // the row never carried, the walk read it as an old row and ended there —
+  // the same trap onDay refuses for the day's own rows
+  const dayOf = (r) => (typeof r?.gmt_created === "string" ? r.gmt_created.slice(0, 10) : "")
   const yesterday = new Date(Date.parse(`${day}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10)
   let dayDone = false
   // whether the countdown's scan reached the point where no running grant can
@@ -7515,7 +7524,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
         // open too; only the countdown's floor is recorded. A row older than
         // the day is proof on its own: everything the unread pages can hold
         // is older still, and the day's numbers are whole.
-        complete = endedByOlder || !totalUnreliable
+        // a short page whose rows account for the newest total is the end by
+        // pagination as well as by number: a total that grew on the way
+        // (totalGrew) refutes the *old* number, not this one, and reading the
+        // walk as open failed a day it had fully read
+        complete = endedByOlder || provedEnd || !totalUnreliable
         scanDone = !expiry || !reached
         break
       }
@@ -7614,7 +7627,10 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // fell below the rows already read. Reading the first page's account as
       // still proven settled a day whose grant sat on the page just dropped
       // (round 16: 50 rows / total 50, then two rows beside a total of 1 —
-      // the card showed the day's 200 as nothing, and said nothing about it)
+      // the card showed the day's 200 as nothing, and said nothing about it).
+      // The dropped page's own older rows cannot be that proof either: they
+      // are not in `all`, and reading them as rows the day is counted on
+      // would count a page the walk threw away.
       if (endedByOlder) complete = true
       break
     }
@@ -7659,7 +7675,14 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // being ignored, and summing it again would inflate the day's numbers.
     const stamp = stable(raw)
     if (!raw.length || seenPages.has(stamp)) {
-      complete = dayDone || (!raw.length && total === null ? true : total !== null && all.length + firstDupes >= total)
+      // a repeated page answered with the page before it, so it answers
+      // nothing about the grant the check-in's extra page was read for:
+      // `claimOpen` keeps the day a floor there, the way a failed extra page
+      // does. An empty page *is* the ledger's end — no grant can follow it —
+      // so that proof stands whatever was owed.
+      complete = !raw.length
+        ? dayDone || (!raw.length && total === null ? true : total !== null && all.length + firstDupes >= total)
+        : !claimOpen && (dayDone || (total !== null && all.length + firstDupes >= total))
       // an empty page is the end of the ledger: no running grant can follow it.
       // A repeated page is the server ignoring the page number — the rows are
       // the ones already read, and a grant older than them (which runs 24 hours
@@ -7712,8 +7735,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // and reading on would not change the numbers. That is a fact about the
       // numbers, not about the window: another page can still hold a running
       // grant, so the countdown's scan is cut here unless it was asked not to
-      // scan at all (a cut scan is a floor, and the card says so)
-      complete = dayDone || (total !== null && all.length + firstDupes >= total)
+      // scan at all (a cut scan is a floor, and the card says so). It is not
+      // the answer to the check-in's extra page either — a window that
+      // shifted under the walk shows rows it has, not a ledger with no grant
+      // in it — so `claimOpen` keeps the day a floor here too.
+      complete = !claimOpen && (dayDone || (total !== null && all.length + firstDupes >= total))
       break
     }
     // the page-end proof asks the page that the server sent, not the rows this
@@ -8546,7 +8572,14 @@ export async function MsmoliPlugin(input) {
           if (!again.complete) {
             return { outcome: "failed", message: "账单读取不完整，稍后自动重试" + (again.reason ? `（${again.reason}）` : ""), ...(marks.expired ? { signIn: "expired" } : {}) }
           }
-          const hourCN = Math.floor(minuteCN() / 60)
+          // one clock read for the hour, the day and the promise: two reads
+          // could straddle Beijing midnight — the hour said 23 (the afternoon
+          // branch, which promises `until`) while the day said the new one,
+          // and the promise was stored under a day that had not had its
+          // afternoon yet (the new day's noon then found it spent and settled
+          // the day with no `until` at all)
+          const atMs = Date.now()
+          const hourCN = Math.floor(minuteCN(atMs) / 60)
           // Before noon the host re-asks a provisional answer every half hour,
           // so an `inactive` here is safe: a grant that is simply late is read
           // again, and the repeat past noon gets the `until` below. From noon
@@ -8561,7 +8594,7 @@ export async function MsmoliPlugin(input) {
           // ledger across midnight would otherwise write yesterday's day into
           // the flag (and prune against it), and the new day's first afternoon
           // answer would carry no `until`
-          const dayNow = todayCN()
+          const dayNow = todayCN(atMs)
           // the deferral is bound to the moment it promises: after noon the
           // host does not re-ask on its own, so an ask that arrives early (a
           // manual "Check in now" a few minutes later) is answered with the
@@ -8571,7 +8604,7 @@ export async function MsmoliPlugin(input) {
           const deferredToday = deferral && deferral.day === dayNow
           if (hourCN >= SURE_HOUR && !deferredToday) {
             for (const [k, d] of deferred) if (d.day !== dayNow) deferred.delete(k)
-            const untilAt = Date.now() + AGAIN_MS
+            const untilAt = atMs + AGAIN_MS
             deferred.set(token, { day: dayNow, until: untilAt })
             // a long-lived host sees tokens come and go; the day's stale
             // entries are pruned above, and this bounds a single day's (a
@@ -8974,6 +9007,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, stateMax: STATE_MAX }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, stateMax: STATE_MAX }
 
 export default MsmoliPlugin

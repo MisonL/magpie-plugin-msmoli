@@ -3268,6 +3268,10 @@ test("a ledger with a refund in it never shows a negative day", async () => {
       assert.equal(w.amount, 0, `spend must not go negative, got ${w.amount}`)
       assert.equal(w.used, 0)
       assert.doesNotMatch(u.windows[0].display, /-/, "no minus sign in the day's line")
+      // resetsAt is the host's window reset, and the day's numbers are not a
+      // window: the key must not come back (round 42 sent it as the earliest
+      // expiry and the host read the window as expired)
+      assert.equal("resetsAt" in w, false, `no resetsAt on a daily window: ${JSON.stringify(w)}`)
     },
   )
 })
@@ -9384,6 +9388,9 @@ test("an afternoon inactive asks once more in half an hour, then settles", async
     const first = await withFetch(empty, () => auth.checkin(async () => ({ type: "api", key: "ms-afternoon-0001" })))
     assert.equal(first.outcome, "inactive")
     assert.equal(Date.parse(first.until), at + 30 * 60 * 1000, `until is half an hour on: ${first.until}`)
+    // the shape the host parses: an ISO instant with milliseconds and Z (a
+    // plain local string or one missing the zone reads differently there)
+    assert.match(first.until, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/, first.until)
     assert.match(first.message, /半小时后再核对/)
     // an ask before the promised half hour — a manual "Check in now" — gets
     // the same promise, not the day's settlement: after noon the host stops
@@ -19837,4 +19844,243 @@ test("a long vendor front inside a path is masked with its body on the card", ()
     ["cardText", testables.cardText("/keys/" + sg, 200)],
   ])
     assert.equal(leakOfKey(out, sg), "", `${tag} left key material: ${JSON.stringify(out)}`)
+})
+
+test("a ledger row whose date is not a string is no day at all, and does not end the walk", async () => {
+  // dayOf ran String() over gmt_created: a row whose stamp came back as
+  // ["2025-01-01"] named a day it never carried, the walk read it as older
+  // than today and stopped there — today's grant sat on page 2 unread and the
+  // check-in settled the day `inactive`. onDay already refuses a non-string
+  // stamp for the same reason; dayOf has to read the same way.
+  const first = Array.from({ length: 49 }, (_, i) => spend(1, i + 1))
+  first.push({ ...spend(1, 50), gmt_created: [daysBack(30)] })
+  const real = globalThis.fetch
+  const pages = []
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    pages.push(page)
+    if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, records: [day()] } } })
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-arraystamp-0000-0000-0000-000000000056" }))
+    assert.equal(r.outcome, "done", `the grant on page 2 is found: ${JSON.stringify(r)}`)
+    assert.equal(r.credit, 200, JSON.stringify(r))
+    assert.ok(pages.includes("2"), `page 2 was read: ${pages}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a check-in answered across Beijing midnight still gives the new day its until", async () => {
+  // minuteCN() and todayCN() each read Date.now() on their own: a check-in
+  // landing in that gap read the hour as 23 (the afternoon branch that
+  // promises `until`) and the day as the new one, storing the promise under
+  // the new day with an until half an hour past midnight — spent before the
+  // new day's afternoon ever came. The new day's first noon answer then found
+  // a stale promise and settled the day with no until at all. One clock read
+  // for all three keeps them about the same instant.
+  const realNow = Date.now
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 1, records: [spend(1)] } } })
+  }
+  const midnight = Date.parse(`${tomorrow}T00:00:00+08:00`)
+  const noon = Date.parse(`${tomorrow}T12:00:00+08:00`)
+  try {
+    // Sweep the alignment instead of pinning one call order: the two readings
+    // sat a few Date.now() calls apart, so every millisecond offset has to be
+    // covered for the crossing to be hit wherever it falls.
+    for (let k = 0; k < 200; k++) {
+      let calls = 0
+      const start = midnight - 200 + k
+      Date.now = () => start + calls++
+      const key = `ms-midnight-${String(k).padStart(4, "0")}-0000-0000-0000-00000000`
+      await auth.checkin(async () => ({ type: "api", key }))
+      Date.now = () => noon
+      const r = await auth.checkin(async () => ({ type: "api", key }))
+      assert.equal(r.outcome, "inactive", `k=${k}: ${JSON.stringify(r)}`)
+      assert.ok(r.until, `k=${k}: the new day's noon still carries until: ${JSON.stringify(r)}`)
+      assert.ok(Date.parse(r.until) > noon, `k=${k}: ${r.until}`)
+    }
+  } finally {
+    Date.now = realNow
+    globalThis.fetch = real
+  }
+})
+
+test("a page that repeats the one before it does not settle the day the extra page was asking about", async () => {
+  // The check-in's extra page asks whether today's grant sits behind page 1.
+  // A server that ignores the page number answered with page 1 again, and the
+  // repeat exit called the day complete — the question the read was made for
+  // was never answered, and the check-in settled `inactive` on it.
+  const first = Array.from({ length: 50 }, (_, i) => spend(1, i + 1))
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    return reply({ body: { success: true, data: { page: Number(u.searchParams.get("page")), page_size: 50, total: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-repeatpage-0000-0000-0000-000000000057" }))
+    assert.equal(r.outcome, "failed", `a repeated page answers nothing: ${JSON.stringify(r)}`)
+    assert.match(r.message, /账单读取不完整/, r.message)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a page of rows already counted leaves the extra page's question unanswered", async () => {
+  // A window that shifted is not a repeated page: the same rows in another
+  // order read as a page the walk had not seen, and none of them is new. The
+  // exit said "the numbers stopped growing, so the day is whole" — the same
+  // unanswered question as a repeated page.
+  const first = Array.from({ length: 50 }, (_, i) => spend(1, i + 1))
+  const shifted = [...first].reverse()
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    return reply({ body: { success: true, data: { page: Number(page), page_size: 50, total: 50, records: page === "2" ? shifted : first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-shiftpage-0000-0000-0000-000000000058" }))
+    assert.equal(r.outcome, "failed", JSON.stringify(r))
+    assert.match(r.message, /账单读取不完整/, r.message)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a short page that accounts for a total that grew is the ledger's end", async () => {
+  // Page 1 printed 50 beside its 50 rows; the next read printed 52 with the
+  // two rows that make it. A grown total says the first number was not the
+  // end, and the walk kept the day open even though the ledger clearly ended
+  // here — a page with room to spare whose rows account for the newest total.
+  // The check-in then failed a day it had fully read.
+  const first = Array.from({ length: 50 }, (_, i) => spend(1, i + 1))
+  const second = [spend(1, 51), spend(1, 52)]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, total: 52, records: second } } })
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-growtotal-0000-0000-0000-000000000059" }))
+    assert.equal(r.outcome, "inactive", `the walk saw the ledger's end: ${JSON.stringify(r)}`)
+    assert.doesNotMatch(r.message, /账单读取不完整/, r.message)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a page that ends on a yesterday row owes no extra page", async () => {
+  // The extra page is asked for only when the page did not reach past the
+  // day. A yesterday row does reach past it: the rows are newest-first, so
+  // everything the next page can hold is older still, and today's grant
+  // cannot be there — the read would be a request that can only say no. The
+  // fixture puts a grant behind it anyway, to prove the walk does not go and
+  // look.
+  const first = Array.from({ length: 49 }, (_, i) => spend(1, i + 1))
+  first.push(spend(1, 50, daysBack(1)))
+  const real = globalThis.fetch
+  const pages = []
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    pages.push(page)
+    if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, total: 51, records: [day()] } } })
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-yesterrow-0000-0000-0000-000000000060" }))
+    assert.equal(r.outcome, "inactive", `no grant on the page that was read: ${JSON.stringify(r)}`)
+    assert.ok(!pages.includes("2"), `a page past yesterday proves nothing new: ${pages}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("the check-in's extra page is read at most once per walk", async () => {
+  // claimOpen is what bounds the extra read: it is set when the page is owed
+  // and only cleared by the grant landing in hand. A second full accounted
+  // page with no grant must not ask a third page — the walk would keep
+  // walking one page for every full page of a heavy ledger, on every poll.
+  const first = Array.from({ length: 50 }, (_, i) => spend(1, i + 1))
+  const second = Array.from({ length: 50 }, (_, i) => spend(1, 51 + i))
+  const real = globalThis.fetch
+  const pages = []
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+      return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    }
+    const page = u.searchParams.get("page")
+    pages.push(page)
+    if (page === "3") return reply({ status: 500, body: { message: "not asked" } })
+    if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, total: 100, records: second } } })
+    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 50, records: first } } })
+  }
+  try {
+    const r = await auth.checkin(async () => ({ type: "api", key: "ms-atmostone-0000-0000-0000-000000000061" }))
+    assert.equal(r.outcome, "failed", JSON.stringify(r))
+    assert.equal(pages.filter((p) => p === "3").length, 0, `no second extra page: ${pages}`)
+    assert.equal(pages.filter((p) => p === "2").length, 1, `the extra page is read once, not once per full page: ${pages}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("isDay and prevDay keep their edges", () => {
+  const { isDay, prevDay } = testables
+  for (const [stamp, want] of [
+    ["2026-12-14", true],
+    ["2024-02-29", true],
+    ["2026-02-29", false],
+    ["2026-02-30", false],
+    ["2026-00-00", false],
+    ["2026-13-01", false],
+    ["2026-1-05", false],
+    ["2026-12-14 09:13:40", false],
+    [20261214, false],
+    [["2026-12-14"], false],
+    [null, false],
+    [undefined, false],
+  ]) {
+    assert.equal(isDay(stamp), want, `${JSON.stringify(stamp)}`)
+  }
+  assert.equal(prevDay("2026-03-01"), "2026-02-28")
+  assert.equal(prevDay("2024-03-01"), "2024-02-29")
+  assert.equal(prevDay("2026-01-01"), "2025-12-31")
+})
+
+test("cnTime reads only a plain stamp", () => {
+  assert.equal(testables.cnTime("2026-12-14 09:13:40"), "2026-12-14T01:13:40.000Z")
+  // an array of one stamp stringifies to the stamp itself; the shape is not a
+  // stamp the server writes, and reading it as one invents an expiry time
+  assert.equal(testables.cnTime(["2026-12-14 09:13:40"]), "")
+  // a year below 1000 is not a ModelScope date, and Date reads it in a way
+  // the card's countdown would not expect
+  assert.equal(testables.cnTime("0999-12-14 09:13:40"), "")
 })
