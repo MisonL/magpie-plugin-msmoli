@@ -73,9 +73,10 @@ already on the first page is the answer itself, and costs no extra read.
 Asking for a bigger page doesn't help: the server answers `page_size=200`
 with 50.
 
-The ledger's own constants matter too: the 24 hours above are the server's
-`expire_days: 1` on each grant, and the plugin's countdown scan reads
-"yesterday" as that window — a grant older than that cannot still be running.
+The ledger's own constants matter too: a grant's expiry is the `expire_at`
+each row carries, and the plugin reads that field (never `expire_days`). The
+countdown scan reads yesterday as the window a still-running grant can come
+from: a grant from the day before yesterday has expired.
 A row counts as the day's check-in grant by `rule_key` (`daily_active`, plus
 `aliyun_bindlogin` in `DAILY_RULES`); other `EARN` rules (promotions, binds)
 are credit the card counts but never the claim.

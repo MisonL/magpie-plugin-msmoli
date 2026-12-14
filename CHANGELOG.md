@@ -90,6 +90,11 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A ledger page the day walk drops for a contradicted total no longer counts
+  as read: the streak walk continues from the last page whose rows were
+  counted, and the dropped page — which may hold yesterday's grant — is asked
+  for again. Before, the run stopped at that page boundary and a definite,
+  short `N-day streak` was printed (measured: 1 where the ledger held 3).
 - The ledger walk reads a row's day only from a string stamp: `String()` on
   an array (`["2025-01-01"]`) spelled a day the row never carried, the walk
   read it as an old row and stopped, and the check-in settled `inactive`
@@ -109,8 +114,8 @@ All notable changes to this project are documented here. The format follows
   end: the day was read to its end and still answered `failed`, because a
   total that grew kept the walk "open" past the page that proved it.
 - `cnTime` refuses a stamp that is not a plain string (an array wrapping the
-  stamp read as an expiry time) and a year below 1000, which `Date.UTC`
-  reads under a different calendar.
+  stamp read as an expiry time) and a year below 1000 (`Date.UTC` reads 0-99
+  as 19xx).
 - `--dry-run --magpie <folder>` is documented as refused like every other
   mode; the install manual said the folder check does not run there.
 
