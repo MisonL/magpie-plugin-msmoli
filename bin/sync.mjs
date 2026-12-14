@@ -5893,9 +5893,10 @@ export function planToPreset({ preset, accounts, force }) {
 // plan time — a key edited since would be replaced by the one read earlier.
 // `auth` is the fresh plugin-auth.json read (an object, undefined when the
 // file is gone, null when unreadable); `providers` is the fresh providers.json
-// providers array, read only for the plugin direction; `presetId` is the
-// preset the plan picked. The answer is a refusal line, or null when the plan
-// still holds.
+// providers array, read for both directions — the login step sends the
+// preset's key, and `provider key` replaces the preset's row; `presetId` is
+// the preset the plan picked. The answer is a refusal line, or null when the
+// plan still holds.
 export function stalePlan(to, plan, auth, providers, presetId) {
   const cmd = plan.cmds[0]
   // an array (or any other non-object) where the store should be is a store
@@ -5959,6 +5960,30 @@ export function stalePlan(to, plan, auth, providers, presetId) {
         // spelling, a trailing slash) is named for what it says
         const where = live.site === INTL_SITE ? "变成了国际站" : "的站点不是国内站"
         return `计划之后插件里的账号${where}（${arg(live.site)}）——内置预设写的是国内站地址，这把令牌写进去不会工作，没有执行。请重跑同一条命令。`
+      }
+      // `provider key` replaces the preset's row by id, and the plan line
+      // named the key it was about to replace. A providers.json that moved
+      // since — read away, the row deleted, its key edited, or the id now
+      // answered by two rows — is not the premise the user consented to, the
+      // same stale check the login direction gets on providers.json
+      if (providers === undefined || providers === null || !Array.isArray(providers)) {
+        return `计划之后 providers.json 读不出来了——没有执行：这次写是按计划时读到的那一行做的。请重跑同一条命令，按现在的状态重新计划。`
+      }
+      // keyed=false: a preset with no key is a destination --to-preset fills,
+      // and the plan read that empty row — asking for a keyed row here would
+      // call every keyless fill "那一项不见了"
+      const cands = presetCandidates(providers, presetId, false)
+      if (cands.length !== 1) {
+        const what = cands.length === 0 ? "那一项不见了" : `现在有 ${cands.length} 个候选`
+        return `计划之后内置预设那边变了（${what}）——没有执行：这一步会整条替换计划时读到的那一行。请重跑同一条命令，按现在的状态重新计划。`
+      }
+      // the command's `also` is the key the plan read in that row (what the
+      // write replaces); `secret` is the new key it writes, which is not in
+      // the file yet. An empty `also` is the keyless row --to-preset fills,
+      // and mask("") would print "（不可用）" as if the plan's own read failed
+      if (cands[0].key !== cmd.also) {
+        const was = cmd.also ? ` ${mask(cmd.also)}` : "空的（那一行还没有 key）"
+        return `计划之后内置预设那一项的 key 变了（计划时是${was}）——没有执行：这一步替换的是计划时读到的 key，现在对不上。请重跑同一条命令，按现在的状态重新计划。`
       }
       return null
     }
@@ -6693,6 +6718,22 @@ export async function main({
     statusNote()
     return 1
   }
+  // a file is not a folder that happens to hold no magpie files: readdirSync
+  // answered ENOTDIR and the "里没有 magpie 的配置文件" line sent the user
+  // looking for files inside something that is itself a file. A stat that
+  // fails under us (a path swapped since the arg was read) stays the old
+  // answer — there is nothing to be sure of.
+  let notDir = false
+  try {
+    notDir = !stat(dir).isDirectory()
+  } catch {
+    notDir = false
+  }
+  if (notDir) {
+    log(`✗ ${arg(dir)} 不是目录——--dir 要给 magpie 的配置目录（一个文件夹）。`)
+    statusNote()
+    return 1
+  }
   if (!looksLikeMagpie(dir, exists)) {
     // existsSync answers false for a folder we may not read into, so "no
     // config files" sent a permission problem to the wrong diagnosis
@@ -6935,7 +6976,7 @@ export async function main({
   // under it since (see stalePlan) — refuse rather than act on a premise that
   // no longer holds
   if (!args.dryRun) {
-    const raced = stalePlan(args.to, plan, readJson(join(dir, "plugin-auth.json"), exists), args.to === "plugin" ? readJson(join(dir, "providers.json"), exists)?.providers : undefined, preset?.id)
+    const raced = stalePlan(args.to, plan, readJson(join(dir, "plugin-auth.json"), exists), readJson(join(dir, "providers.json"), exists)?.providers, preset?.id)
     if (raced) {
       log(`✗ ${raced}`)
       return 1
@@ -6977,6 +7018,17 @@ export async function main({
         return 1
       }
       const after = presetCandidates(raw?.providers, preset.id)
+      // `provider key` replaces the row it names by id; a second row answering
+      // to the same preset after the write is not a replace. The old key is
+      // still there beside the new one, and the "some row holds the token"
+      // check used to answer ✓ over exactly the state this tool's own --status
+      // refuses as several candidates — chat kept using the old key (round 19,
+      // measured: append then rc 0 ✓, same file refused by --status).
+      if (after.length > 1) {
+        log(`✗ 写入后回读：内置预设现在有 ${after.length} 个候选——magpie 可能把新 key 追加成了一行，而不是替换旧行，旧 key 还在。`)
+        log(`  这不是一次成功的替换：请在 magpie 里删掉多余的那一行后重试（--status 也会把这一项报成多个候选）。`)
+        return 1
+      }
       if (!after.some((p) => p.key === want)) {
         log(`✗ 写入后回读没找到目标 key（${mask(want)}）——检查 magpie 是否在正常运行${wrapperReadback(bin)}。`)
         return 1
@@ -7130,8 +7182,8 @@ if (isMain()) {
   for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     process.on(sig, () => {
       const note = logoutRan
-        ? `\nmagpie-plugin-msmoli: 被 ${sig} 中断。如果正在 --force 的登出→登录之间，现有登录可能已被登出；\n${RECOVER}\n`
-        : `\nmagpie-plugin-msmoli: 被 ${sig} 中断。命令可能没有执行完；\n重新运行同一条命令即可，它会按现状重新检查。\n`
+        ? `\nmagpie-plugin-msmoli: 被 ${sig} 中断。如果正在 --force 的登出→登录之间，现有登录可能已被登出；\n${RECOVER}\n若命令其实已经执行完，--status 会显示两边一致（${sig} 只表示这次运行被打断）。\n`
+        : `\nmagpie-plugin-msmoli: 被 ${sig} 中断。命令可能没有执行完；\n重新运行同一条命令即可，它会按现状重新检查。\n若命令其实已经执行完，--status 会显示两边一致（${sig} 只表示这次运行被打断）。\n`
       // written synchronously, before the exit: a pipe's asynchronous write
       // can be dropped by process.exit() (the stdout comment below tells the
       // same story), and this is the one note the user must not lose. A

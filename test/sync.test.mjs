@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
 import { test } from "node:test"
@@ -28,6 +28,7 @@ import {
 // Fake token: the shape is right, but it is obviously not real (the sample in the README has the same shape)
 const A = "ms-aaaa1111-bbbb-2222-cccc-333344445555"
 const B = "ms-bbbb1111-cccc-2222-dddd-333344445555"
+const C = "ms-cccc1111-dddd-2222-eeee-333344445555"
 
 const presetOf = (key = A, id = "modelscope") => ({ id, preset: "modelscope", key })
 
@@ -270,7 +271,9 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
   )
   assert.match(stalePlan("plugin", login, {}, provs(B), "modelscope"), /内置预设变了/, "with no account in the store, a moved preset key still refuses the login")
   const preset = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli", token: B }], force: true })
-  assert.equal(stalePlan("preset", preset, one(B)), null, "the snapshot token is still signed in")
+  // the preset direction reads providers.json too: the row it replaces is a
+  // premise, and every arm that expects to pass the auth check supplies it
+  assert.equal(stalePlan("preset", preset, one(B), provs(A), "modelscope"), null, "the snapshot token is still signed in")
   assert.match(stalePlan("preset", preset, one(A)), /令牌变了/, "a re-login makes the snapshot token dead")
   assert.match(stalePlan("preset", preset, null), /读不出来/, "an unreadable store refuses the write")
   assert.match(
@@ -290,8 +293,20 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
     /国际站/,
     "the fallback wording does not use the international-site name",
   )
-  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn" } }), null, "the same account re-probed as domestic is still the plan's account")
-  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "" } }), null, "an account never probed carries no site, which proves nothing either way")
+  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "https://modelscope.cn" } }, provs(A), "modelscope"), null, "the same account re-probed as domestic is still the plan's account")
+  assert.equal(stalePlan("preset", preset, { msmoli: { type: "api", key: B, site: "" } }, provs(A), "modelscope"), null, "an account never probed carries no site, which proves nothing either way")
+  // the preset side is the user's file too, and this plan replaces the row it
+  // read: a row that moved since the snapshot is not the row the plan named
+  assert.equal(stalePlan("preset", preset, one(B), provs(A), "modelscope"), null, "the preset row still holds the key the plan replaces")
+  assert.match(stalePlan("preset", preset, one(B), provs(C), "modelscope"), /那一项的 key 变了/, "a preset key edited since the plan is not the row it named")
+  // a keyless preset the plan fills: the row moved on to a key the plan never
+  // read, and the message must say what the plan saw — mask("") reads as an
+  // unreadable value, which would describe the plan's own read as broken
+  const fill = planToPreset({ preset: presetOf(""), accounts: [{ name: "msmoli", token: B }], force: false })
+  assert.equal(fill.action, "run", "an empty preset is filled without --force")
+  assert.match(stalePlan("preset", fill, one(B), provs(A), "modelscope"), /那一项的 key 变了（计划时是空的/, "a row filled since the plan is not the keyless row it read")
+  assert.match(stalePlan("preset", preset, one(B), [], "modelscope"), /那一项不见了/, "a row deleted since the plan is not the row it named")
+  assert.match(stalePlan("preset", preset, one(B), undefined, "modelscope"), /providers.json 读不出来了/, "a providers.json that vanished since the plan refuses the write")
 })
 
 test("main() re-reads the store through stalePlan before it spawns", () => {
@@ -306,6 +321,40 @@ test("main() re-reads the store through stalePlan before it spawns", () => {
   assert.ok(call > 0, "main() no longer re-reads the store before the run")
   assert.ok(run > 0, "the run call moved or was renamed; this pin needs updating with it")
   assert.ok(call < run, "the re-read must happen before the spawns, not after")
+})
+
+test("a preset key edited between the plan and the run is refused, not replaced", async () => {
+  // the plan line names the old key it is about to replace, and that row is
+  // what the user consented to. The preset side gets the same last read the
+  // store does, so an edit landing in the window between the plan and the
+  // commands is refused instead of being overwritten unconsented. The edit is
+  // made from the log hook — the plan is read and printed, the commands have
+  // not run — which is the outside writer's window.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-movedpreset-"))
+  try {
+    const providers = join(dir, "providers.json")
+    writeFileSync(providers, JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    let spawned = false
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-preset", "--force", "--magpie", "/nonexistent"],
+      log: (s) => {
+        out.push(s)
+        if (/将执行 magpie provider key/.test(s)) writeFileSync(providers, JSON.stringify({ providers: [presetOf(C)] }))
+      },
+      spawn: () => {
+        spawned = true
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.equal(spawned, false, `the moved premise must stop the write: ${text}`)
+    assert.equal(code, 1, text)
+    assert.match(text, /内置预设那一项的 key 变了/, text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // ---- detection
@@ -1051,6 +1100,35 @@ test("says so, rather than guessing, when there is no magpie config", () => {
   }
 })
 
+test("a --dir that names a file is not a folder with nothing in it", async () => {
+  // a file named plugin-auth.json got the "里没有 magpie 的配置文件" answer:
+  // the user was told the folder lacks files when what they named is not a
+  // folder at all. The permission refusal already tells its own case apart;
+  // this does the same for a file, before the folder's contents are guessed at.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-dirfile-"))
+  try {
+    const file = join(dir, "plugin-auth.json")
+    writeFileSync(file, "{}")
+    const out = []
+    let spawned = false
+    const code = await main({
+      argv: ["--dir", file, "--status", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: () => {
+        spawned = true
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.equal(code, 1, text)
+    assert.match(text, /不是目录/, text)
+    assert.doesNotMatch(text, /没有 magpie 的配置文件/, `a file is not a folder that lacks files: ${text}`)
+    assert.equal(spawned, false, "nothing is run for a --dir that is not a folder")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a bare run reports the plan and writes nothing", async () => {
   const dir = mkdtempSync(join(tmpdir(), "msmoli-bare-"))
   try {
@@ -1715,6 +1793,43 @@ test("two candidates stop the run and ask which, rather than picking one", async
   }
 })
 
+test("a read-back that finds the preset added as a second row is not a success", async () => {
+  // a host that appends the new key instead of replacing leaves the old row
+  // in the store. The read-back used to look for "some row holds the token"
+  // and answered ✓ over a state its own --status refuses as two candidates —
+  // the old key still there for chat to use.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-rbdup-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-preset", "--force", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      // the append a buggy (or concurrent) host would leave behind
+      spawn: () => {
+        writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A), presetOf(B)] }))
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.equal(code, 1, `two rows is not a success: ${text}`)
+    assert.doesNotMatch(text, /✓ 完成/, text)
+    assert.match(text, /候选|追加|一行/, text)
+    // the same file the tool's own status refuses
+    const out2 = []
+    const code2 = await main({
+      argv: ["--dir", dir, "--status", "--magpie", "/nonexistent"],
+      log: (s) => out2.push(s),
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code2, 1)
+    assert.match(out2.join("\n"), /个候选/, out2.join("\n"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a magpie that exits 0 without writing is caught by the read-back", async () => {
   // the CLI can report success and leave the file untouched (a stale daemon,
   // a no-op shim). The read-back is what tells the difference.
@@ -1766,6 +1881,33 @@ test("the preset direction's read-back checks the preset, not the plugin", async
     })
     assert.equal(code2, 0, out2.join("\n"))
     assert.match(out2.join("\n"), /完成/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("the CLI writes nothing of its own into the config folder", async () => {
+  // bin/sync.mjs has no file-write path of its own: every write goes through
+  // the magpie binary, and the config files are only ever read. A later
+  // "helpful" lock file, backup or temp write would show up here as a new
+  // entry in the folder, and a rewrite of either file would change its bytes.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-nowrite-"))
+  try {
+    const providers = join(dir, "providers.json")
+    writeFileSync(providers, JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const before = readdirSync(dir).sort()
+    const providersBefore = readFileSync(providers, "utf8")
+    const code = await main({
+      argv: ["--dir", dir, "--to-preset", "--force", "--magpie", "/nonexistent"],
+      log: () => {},
+      // exits 0 and writes nothing: the read-back refuses it, but by then
+      // every write this run would ever make has had its chance
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code, 1, "the fake wrote nothing; the read-back refuses it")
+    assert.deepEqual(readdirSync(dir).sort(), before, "the tool added a file to the config folder")
+    assert.equal(readFileSync(providers, "utf8"), providersBefore, "the tool rewrote a file it only reads")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -10077,6 +10219,49 @@ test("a SIGTERM with stderr already closed still exits 143", { timeout: 40_000 }
       assert.fail("the CLI ignored SIGTERM and never exited")
     }
     assert.equal(race.code, 143, `a closed stderr turned the 143 into ${JSON.stringify(race)}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a SIGTERM after a step wrote says --status can prove what happened", { timeout: 40_000 }, async (t) => {
+  // spawnSync blocks the loop, so a TERM lands only after the child exits —
+  // and the child may have written the store before that (the fake does).
+  // The note said "命令可能没有执行完", which reads as "nothing was written";
+  // the user's actual next question is answered by --status, which compares
+  // the two sides of the file the step just changed.
+  if (process.platform === "win32") return t.skip("a shell script and a delivered SIGTERM need a POSIX runner")
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-sigwrite-"))
+  const data = join(dir, "data")
+  mkdirSync(data)
+  const fake = join(dir, "magpie")
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s' '{"msmoli":{"type":"api","key":"${B}"}}' > '${join(data, "plugin-auth.json")}'\nsleep 3\nexit 0\n`)
+  chmodSync(fake, 0o755)
+  writeFileSync(join(data, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+  writeFileSync(join(data, "plugin-auth.json"), "{}")
+  writeFileSync(join(data, "plugins.json"), "{}")
+  try {
+    const child = spawn(process.execPath, [BIN_PATH, "--dir", data, "--magpie", fake, "--to-plugin"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let err = ""
+    child.stderr.on("data", (c) => (err += c))
+    const started = await Promise.race([
+      new Promise((r) => child.stdout.once("data", () => r(true))),
+      new Promise((r) => setTimeout(() => r(false), 8000)),
+    ])
+    assert.ok(started, "the CLI never printed its plan; the child never reached the commands")
+    const done = new Promise((r) => child.once("exit", (code, sig) => r({ code, sig })))
+    child.kill("SIGTERM")
+    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 12000))])
+    if (race === "PENDING") {
+      child.kill("SIGKILL")
+      assert.fail("the CLI ignored SIGTERM and never exited")
+    }
+    assert.equal(race.code, 143, `a TERM must exit 143, got ${JSON.stringify(race)} with stderr ${JSON.stringify(err)}`)
+    assert.match(err, /--status 会显示两边一致/, `the note must name what can prove the outcome: ${JSON.stringify(err)}`)
+    // the write really is in the folder — which is why the note is worth saying
+    assert.equal(JSON.parse(readFileSync(join(data, "plugin-auth.json"), "utf8")).msmoli.key, B)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
