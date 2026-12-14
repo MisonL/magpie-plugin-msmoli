@@ -924,15 +924,15 @@ test("a deferred day is bounded like the remembered sites", async () => {
 })
 
 test("a day written with a tail the contract does not name still reads as that day", () => {
-  // onDay compares the date PART of the stamp, and that looseness is the
-  // point: ModelScope writes Beijing local time with no zone ("2026-11-07"
-  // or "2026-11-07 09:13:40"). If the column ever grew a zone or a tail we
-  // do not name, the row still stands for the day it says. The other
-  // reading — "a shape I do not parse is not today" — empties the ledger,
-  // the check-in answers inactive, and inactive SETTLES the day: the
-  // comment at onDay says exactly this, and a row silently dropped is worse
-  // for the user than a day off by the shift. Pinned so a future tightening
-  // has to be a decision, not a refactor.
+  // onDay reads the date PART of the stamp, and that looseness is the point:
+  // ModelScope writes Beijing local time with no zone ("2026-11-07" or
+  // "2026-11-07 09:13:40"). If the column ever grew a zone or a tail we do
+  // not name, the row still stands for the day it says. The other reading —
+  // "a shape I do not parse is not today" — empties the ledger, the check-in
+  // answers inactive, and inactive SETTLES the day: a row silently dropped is
+  // worse for the user than a day off by the shift. What the tail may not do
+  // is contradict the date, run into it, or be a letter where prose is not:
+  // a malformed time is no stamp (rounds 13-14).
   const { onDay } = testables
   assert.equal(onDay("2026-11-07T16:00:00Z", "2026-11-07"), true, "a zone marker is read by its day part, not refused")
   assert.equal(onDay("2026-11-07T23:59:59+08:00", "2026-11-07"), true, "an offset likewise")
@@ -942,7 +942,11 @@ test("a day written with a tail the contract does not name still reads as that d
   // those are the shapes where the day part is a lie
   assert.equal(onDay("2026-11-0709:13:40", "2026-11-07"), false, "the day running into a digit is not a stamp")
   assert.equal(onDay("更新于 2026-11-07", "2026-11-07"), false, "a mention is not a stamp")
-  assert.equal(onDay("2026-13-07", "2026-13-07"), true, "onDay does not calendar-check the month")
+  // the date must exist: onDay and the streak's day readers share one
+  // judgment now (stampDay), and an impossible calendar day names no day for
+  // either. No caller passes such a `day` — it comes from the clock — so this
+  // only refuses a row whose own stamp is impossible.
+  assert.equal(onDay("2026-13-07", "2026-13-07"), false, "an impossible date names no day")
 })
 test("a malformed stamp is not read as today", () => {
   // The comparison is the date's first ten characters, so a stamp that runs
@@ -1498,9 +1502,13 @@ test("a run that continues past page 1 is followed onto page 2", async () => {
   }
 })
 
-test("a page whose total is its own row count is the whole ledger, and no second page is asked for", async () => {
+test("a page whose total is its own row count is the whole ledger, and the streak reads one more to see it", async () => {
   // 50 rows in the ledger, 50 on the page: the run really does end at the
-  // oldest row, and the streak is exact — no extra request to prove it.
+  // oldest row, and the streak is exact. The page is read once more to prove
+  // it — a total that equals a full page's row count is the shape the server
+  // has been seen to lag on (the day walk reads that page for the claim
+  // question too), and the empty page costs one request only when the ledger
+  // is exactly a full page.
   const records = Array.from({ length: 50 }, (_, i) => day({ gmt_created: daysBack(i) }))
   const real = globalThis.fetch
   let ledgerReads = 0
@@ -1510,14 +1518,16 @@ test("a page whose total is its own row count is the whole ledger, and no second
       return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
     }
     ledgerReads += 1
-    return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 50, records } } })
+    const n = Number(u.searchParams.get("page") ?? 1)
+    // a page past the end is empty: that is what proves the first was whole
+    return reply({ body: { success: true, data: { page: n, page_size: 50, total: 50, records: n === 1 ? records : [] } } })
   }
   try {
     const r = await auth.checkin(async () => ({ type: "api", key: "ms-streak-0000-0000-0000-000000000035" }))
     assert.equal(r.streak, 50, `a complete ledger gives an exact run: ${JSON.stringify(r)}`)
-    // the baseline and the read after the touch on the first ask: the touch ran
-    // for the name, and a grant can land with it
-    assert.equal(ledgerReads, 2, "a complete page needs no second page")
+    // the baseline, the read after the touch on the first ask, and one page
+    // more to prove the end under the streak
+    assert.equal(ledgerReads, 3, "one page more proves the end")
   } finally {
     globalThis.fetch = real
   }
@@ -1550,12 +1560,13 @@ test("an exactly full page with no total reads one more page to learn it was who
   }
 })
 
-test("a claimed full page costs no extra read", async () => {
+test("a claimed full page whose total it accounts for reads one more page for the streak", async () => {
   // The check-in's extra page (a full page whose total is its own row count
   // and no grant in hand) exists for the unclaimed day. A full page that
-  // already carries the day's grant answers the question: reading the next
-  // page would be a request on every claimed heavy day for an answer the
-  // rows in hand already gave.
+  // already carries the day's grant answers the claim question — but not the
+  // streak's: a total that equals a full page's rows is the shape the server
+  // has been seen to lag on, so the streak reads one more page to prove the
+  // end. That costs one request only when the ledger is exactly a full page.
   const records = [day(), ...Array.from({ length: 49 }, (_, i) => spend(1, i + 1))]
   const real = globalThis.fetch
   let ledgerReads = 0
@@ -1572,9 +1583,13 @@ test("a claimed full page costs no extra read", async () => {
     const r = await auth.checkin(async () => ({ type: "api", key: "ms-claimedfull-0000-0000-0000-000000000055" }))
     assert.equal(r.outcome, "done", JSON.stringify(r))
     assert.equal(r.credit, 200, JSON.stringify(r))
-    // the baseline, and the confirmation read after the name's own login —
-    // no third: the claim question was answered by the page in hand
-    assert.equal(ledgerReads, 2, `a claimed day needs no extra page: ${ledgerReads}`)
+    // one grant in the rows: the run is today alone, and the page read past
+    // the full one is what proves it
+    assert.equal(r.streak, 1, `the page one more still ends the run: ${JSON.stringify(r)}`)
+    // the baseline, the confirmation read after the name's own login, and one
+    // page more to prove the streak's end: the claim question was answered by
+    // the page in hand
+    assert.equal(ledgerReads, 3, `one page more for the streak: ${ledgerReads}`)
   } finally {
     globalThis.fetch = real
   }
@@ -11635,6 +11650,119 @@ test("an invalid date stamp cannot end the streak walk", async () => {
   try {
     const c = await auth.checkin(async () => ({ type: "api", key: token }))
     assert.equal(c.streak, 3, `a blank stamp ended the run: ${JSON.stringify(c)}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a full page whose total it accounts for reads one more page for the streak", async () => {
+  // 50 rows with a printed total of 50 usually means the ledger ends there,
+  // but the server's total has been seen to lag a full page — the day walk
+  // reads one more page for the claim question on exactly this shape. The
+  // streak walk trusted the number and printed the run short (measured: 1
+  // where the ledger held 2). It reads the page too: an empty one confirms
+  // the total, a grant after it carries the run on.
+  const token = "ms-streakfull-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, () => spend(1, 1, today))]
+  const second = [day({ gmt_created: daysBack(1) })]
+  const pages = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    pages.push(n)
+    return reply({ body: { success: true, data: { total: n === 1 ? 50 : 51, records: n === 1 ? first : n === 2 ? second : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 2, `the lagging total cut the run short: ${JSON.stringify(c)}`)
+    assert.ok(pages.includes(2), `the run was not followed past the full page: ${pages.join(", ")}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a page that answered with the page before it is asked again for the streak", async () => {
+  // the server ignores the page number once: page 2 answers page 1's rows,
+  // and the walk stops there. The streak reader starts after the last page
+  // whose rows were counted — a repeated page counts nothing, so it used to
+  // be skipped and the real page 2, holding yesterday's grant, was never
+  // asked (measured: 1 where the ledger held 2). The repeat is asked again;
+  // the reader's own page set still stops the same rows being counted twice.
+  const token = "ms-reaskdup-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, () => spend(1, 1, today))]
+  const second = [day({ gmt_created: daysBack(1) })]
+  const older = [spend(1, 1, daysBack(40))]
+  let walk = 0
+  let p2 = 0
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    if (n === 1) walk += 1
+    let records = first
+    if (n === 2) {
+      p2 += 1
+      // the first page-2 read of the first walk ignores the number; every
+      // read after it answers the real page
+      records = walk === 1 && p2 === 1 ? first : second
+    } else if (n > 2) records = older
+    return reply({ body: { success: true, data: { total: 100, records } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 2, `the repeated page swallowed the run: ${JSON.stringify(c)}`)
+    assert.ok(p2 >= 2, `page 2 was asked ${p2} time(s); the repeated answer must be asked again`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a row rewritten across pages still lets the server's total end the run", async () => {
+  // the ledger recounted an aggregate between two page reads (same id, new
+  // numbers): the day walk keeps the newer row in place of the older one, so
+  // its rows fall one short of the total the server printed. The streak walk
+  // compared the deduped rows against the number, read the finished ledger
+  // as one it could not follow, and left the streak unsaid. A merged row is
+  // still a row the server counted — the streak's own count adds it the way
+  // it adds page one's repeats.
+  const token = "ms-mergedrow-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` }))]
+  const second = [day({ gmt_created: daysBack(1) }), { ...spend(5, 1, daysBack(1)), id: "s48" }]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    return reply({ body: { success: true, data: { total: 52, records: n === 1 ? first : n === 2 ? second : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 2, `a recounted row lost the run: ${JSON.stringify(c)}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a stamp with a valid day but a broken time is not a day the run counts", async () => {
+  // onDay has refused "…Tgarbage" and "…T9garbage" since rounds 13–14; the
+  // streak's own day readers looked only at the first ten characters, so the
+  // same row the check-in would not call today still bridged a gap in the
+  // run (measured: streak 2 where only today carried a grant).
+  const token = "ms-brokentime-1111-2222-3333-444444444444"
+  const rows = [day(), day({ gmt_created: daysBack(1) + "Tgarbage" })]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    return reply({ body: { success: true, data: { total: 2, records: n === 1 ? rows : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 1, `a malformed time bridged the gap: ${JSON.stringify(c)}`)
   } finally {
     globalThis.fetch = real
   }

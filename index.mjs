@@ -795,50 +795,7 @@ function todayCN(now = Date.now()) {
 // read as empty, the check-in would answer `inactive`, and `inactive` settles
 // the day with "the account may not be in the campaign". Comparing the date
 // part is right for both spellings and wrong for neither.
-const onDay = (stamp, day) => {
-  // a stamp is a string: String() on an array (["2026-11-28"]) spelled a day
-  // the row never carried, and settled the check-in on it
-  if (typeof stamp !== "string") return false
-  if (stamp.slice(0, 10) !== day) return false
-  if (!/^\d{4}-\d{2}-\d{2}/.test(stamp)) return false
-  const next = stamp[10]
-  // a digit glued to the day is no separator, and a letter is part of the
-  // value ("2026-03-17oops" is no stamp) — the zone marker "T" is the one
-  // letter a real stamp writes there, and a real one is followed by the
-  // time's first digit (measured: "2026-11-29Tgarbage" was read as today,
-  // and the check-in answered a malformed row as the day's claim)
-  if (next === undefined) return true
-  // ...and the whole time, not its first digit: "2026-12-02T9garbage" passed
-  // the one-character test and a malformed row settled the check-in (Codex,
-  // round 13). A time is two digits, a colon and four digits (with optional
-  // seconds and fraction); a zone suffix ("Z", "+08:00") may follow
-  if (next === "T") {
-    const rest = stamp.slice(10)
-    const m = /^T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?/.exec(rest)
-    if (!m) return false
-    // the digits have to be a time: two digits and a colon are not enough
-    // ("T24:99" is the next day and "T99:99" is no time at all, and both
-    // settled the day's claim — round 14)
-    const hh = +m[1]
-    const mi = +m[2]
-    const ss = m[3] === undefined ? 0 : +m[3]
-    if (hh > 23 || mi > 59 || ss > 59) return false
-    // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800")
-    return /^(?:Z|[+-]\d{2}:?\d{2})?$/.test(rest.slice(m[0].length))
-  }
-  // the site's own spelling is "2026-10-22 15:35:35" (see cnTime): a digit
-  // behind blanks is a time and the whole time has to be there — "… 9garbage"
-  // was read as today while "…T9garbage" was refused. Punctuation or prose
-  // after the date ("2026-12-02 expired") is still the date itself
-  if (/^[ \t\u00a0\u3000]+\d/.test(stamp.slice(10))) {
-    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(stamp.slice(10))
-    if (!m) return false
-    const mi = +m[2]
-    const ss = m[3] === undefined ? 0 : +m[3]
-    return +m[1] <= 23 && mi <= 59 && ss <= 59
-  }
-  return !/[0-9A-Za-z]/.test(next)
-}
+const onDay = (stamp, day) => stampDay(stamp) === day
 
 // cnTime turns ModelScope's "2026-10-22 15:35:35" (Beijing time, no zone) into
 // RFC 3339. Handed to new Date() as is, it would be read in the host's own
@@ -7210,7 +7167,7 @@ async function todayEarn(token, deadline, opts = {}) {
   gate(profile, res, body, parsed, token, "账单查询失败")
   const day = todayCN()
   const first = recordsOf(body)
-  const { all, pages, complete, scanComplete, last, seenPages, seenRows, total, firstDupes, refused, reason } = await dayRows(profile, token, day, first, deadline, body, opts)
+  const { all, pages, complete, scanComplete, last, seenPages, seenRows, total, firstDupes, merged, lastPageRows, refused, reason } = await dayRows(profile, token, day, first, deadline, body, opts)
   return {
     profile,
     day,
@@ -7228,6 +7185,11 @@ async function todayEarn(token, deadline, opts = {}) {
     // the streak's next page is worth reading
     total,
     firstDupes,
+    // rows merged into one already in hand after page one, and the last
+    // counted page's size: the streak's count adds the merges (the server
+    // counted them), and its end rule asks the size
+    merged,
+    lastPageRows,
     rows: all.filter((r) => r?.type === "EARN" && onDay(r?.gmt_created, day)),
   }
 }
@@ -7331,6 +7293,16 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // The later pages pass `raw` for the same reason.
   let rows = first
   let pages = 1
+  // the last page whose rows were counted, as it was sent: a full page whose
+  // total the rows account for can still hide a lagging total, and the streak
+  // walk asks whether the page it ended on had room to spare. A dropped or
+  // repeated page adds nothing and leaves the last counted page standing; an
+  // empty page is the ledger's end, and counts as room to spare (zero rows).
+  let lastPageRows = first.length
+  // rows merged into a row already in hand across pages: the server's `total`
+  // counts them, the deduped rows do not — page one's repeats are
+  // `firstDupes`, and these are the same count for the pages after it
+  let merged = 0
   // A page seen before is the page number being ignored, and a row seen before
   // is the server shifting its window between reads: the same grant then sits
   // at the bottom of one page and the top of the next, and summing both
@@ -7366,7 +7338,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // a stamp is a string: String() on an array (["2025-01-01"]) spelled a day
   // the row never carried, the walk read it as an old row and ended there —
   // the same trap onDay refuses for the day's own rows
-  const dayOf = (r) => (typeof r?.gmt_created === "string" ? r.gmt_created.slice(0, 10) : "")
+  const dayOf = (r) => stampDay(r?.gmt_created) ?? ""
   const yesterday = new Date(Date.parse(`${day}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10)
   let dayDone = false
   // whether the countdown's scan reached the point where no running grant can
@@ -7708,6 +7680,8 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // and can expire sooner) may sit on a page the walk never reached, so the
       // countdown stays a floor there.
       scanDone = !raw.length
+      if (!raw.length) lastPageRows = 0
+      else pages -= 1
       break
     }
     // (a page past the ledger's end is expected to be empty — the check-in's
@@ -7717,6 +7691,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // clamping has not been seen, and a page that is not the one asked for
     // cannot be read as the answer anyway.)
     seenPages.add(stamp)
+    lastPageRows = raw.length
     // a row seen before is skipped; the same aggregate with new numbers is not
     // "fresh" — it is the row in hand, updated
     const fresh = []
@@ -7744,6 +7719,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
         else all[slot] = r
         added.push(k)
         changed = true
+        merged += 1
         continue
       }
       if (id) byId.set(id, all.length + fresh.length)
@@ -7800,6 +7776,8 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // streak walk adds them before it compares its own count against that
     // number (the deduped rows alone made a finished ledger look short)
     firstDupes,
+    merged,
+    lastPageRows,
     last: complete || !rows.length ? null : rows,
     seenPages,
     seenRows,
@@ -7850,6 +7828,51 @@ const isDay = (s) => {
   const d = new Date(`${s}T00:00:00Z`)
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s
 }
+// stampDay is the Beijing day a ledger stamp names, or null. The first ten
+// characters have to be a day that exists, and the rest has to be a time or
+// prose the site writes: a digit glued to the day is no separator, and a
+// letter is part of the value ("2026-03-17oops" is no stamp) — the zone
+// marker "T" is the one letter a real stamp writes there, and a real one is
+// followed by the whole time, not its first digit (measured: "2026-11-29T
+// garbage" settled a claim as today, and "2026-12-02T9garbage" passed the
+// one-character test). A time is two digits, a colon and four digits (with
+// optional seconds and fraction) and may carry a zone suffix; the site's own
+// spelling is "2026-10-22 15:35:35" (see cnTime), and punctuation or prose
+// after the date ("2026-12-02 expired") is still the date itself.
+// This is the one place a stamp is judged: onDay compares it to a day, and
+// the streak's day readers (daysWithGrant, the "older than" test, dayOf)
+// take the day it names — a row the check-in would not call today cannot
+// still count as a day of the run.
+const stampDay = (stamp) => {
+  // a stamp is a string: String() on an array (["2026-11-28"]) spelled a day
+  // the row never carried, and settled the check-in on it
+  if (typeof stamp !== "string") return null
+  const day = stamp.slice(0, 10)
+  if (!isDay(day)) return null
+  const next = stamp[10]
+  if (next === undefined) return day
+  if (next === "T") {
+    const rest = stamp.slice(10)
+    const m = /^T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?/.exec(rest)
+    if (!m) return null
+    // the digits have to be a time: two digits and a colon are not enough
+    // ("T24:99" is the next day and "T99:99" is no time at all)
+    const hh = +m[1]
+    const mi = +m[2]
+    const ss = m[3] === undefined ? 0 : +m[3]
+    if (hh > 23 || mi > 59 || ss > 59) return null
+    // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800")
+    return /^(?:Z|[+-]\d{2}:?\d{2})?$/.test(rest.slice(m[0].length)) ? day : null
+  }
+  if (/^[ \t 　]+\d/.test(stamp.slice(10))) {
+    const m = /^[ \t 　]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(stamp.slice(10))
+    if (!m) return null
+    const mi = +m[2]
+    const ss = m[3] === undefined ? 0 : +m[3]
+    return +m[1] <= 23 && mi <= 59 && ss <= 59 ? day : null
+  }
+  return !/[0-9A-Za-z]/.test(next) ? day : null
+}
 const prevDay = (day) => {
   const d = new Date(`${day}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() - 1)
@@ -7873,8 +7896,8 @@ const STREAK_PAGES = 8
 // and streakOf: an empty stamp sorted before every real day and ended a run.)
 const daysWithGrant = (rows, into = new Set()) => {
   for (const r of rows) {
-    const stamp = typeof r?.gmt_created === "string" ? r.gmt_created.slice(0, 10) : ""
-    if (isDay(stamp) && r?.type === "EARN" && DAILY_RULES.includes(r?.rule_key)) into.add(stamp)
+    const stamp = stampDay(r?.gmt_created)
+    if (stamp !== null && r?.type === "EARN" && DAILY_RULES.includes(r?.rule_key)) into.add(stamp)
   }
   return into
 }
@@ -7887,7 +7910,7 @@ const daysWithGrant = (rows, into = new Set()) => {
 // undefined when today's grant is not in the rows, and when the walk runs out
 // of pages first: magpie prints any number it is given, so a run it could not
 // see the end of is not told at all rather than told short.
-async function streakOf(records, day, total, readPage, deadline, dupes = 0) {
+async function streakOf(records, day, total, readPage, deadline, dupes = 0, lastRows = records.length) {
   const days = daysWithGrant(records)
   if (!days.has(day)) return undefined
   // the server's `total` counts rows as sent; page one's repeats were merged
@@ -7896,6 +7919,7 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0) {
   // that did not exist and dropped the streak (measured: a duplicated id and
   // total 2 answered done with no streak)
   let held = records.length + dupes
+  let lastLen = lastRows
   let n = 1
   let d = day
   for (;;) {
@@ -7914,28 +7938,34 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0) {
     // The date part is compared only when it is a date: an empty or malformed
     // stamp sorted before every real day and ended the run on the spot.
     const older = records.some((r) => {
-      const s = typeof r?.gmt_created === "string" ? r.gmt_created.slice(0, 10) : ""
-      return isDay(s) && s < prev
+      const s = stampDay(r?.gmt_created)
+      return s !== null && s < prev
     })
     if (older) return n
-    // The page's own total is trusted here even when the page was full, unlike
-    // the check-in's claim question (which reads one more page for exactly
-    // that shape): a run that fills a page boundary would cost a request on
-    // every ask, and the "no second page is asked for" tests pin this choice.
-    // A total that lagged would print the run short — revisit if one is ever
-    // seen here.
-    if (total !== null && held >= total) return n
+    // The total the server printed counts rows as sent. A number below the
+    // rows in hand is the ledger contradicting itself — the walk reads on
+    // rather than end on a number it just refuted. A number the rows account
+    // for exactly is the end only when the page it came with had room to
+    // spare: a full page's total has been seen to lag the ledger (round 16),
+    // and the check-in's claim question reads one more page for exactly that
+    // shape. The streak reads it too — an empty page confirms the number, a
+    // row after it carries the run on. The extra request only happens when
+    // the ledger is exactly a full page.
+    if (total !== null && held > total) total = null
+    if (total !== null && held === total && lastLen < PAGE_SIZE) return n
     if (!readPage || deadline <= monoNow()) return undefined
     const more = await readPage()
     if (more === null) return undefined
-    // An empty page settles it: with a known `total` still counting rows it is
-    // the ledger contradicting itself, and nothing after this can be trusted
-    // to be the end of the run; with no `total`, it is the end of the ledger.
-    if (!more.length) return total === null ? n : undefined
+    // An empty page settles it: with the rows accounting for the printed
+    // total (or with no trustworthy total left) it is the ledger's end; with
+    // a total still ahead of the rows, the ledger contradicts itself, and
+    // nothing after this can be trusted to be the end of the run.
+    if (!more.length) return total === null || held >= total ? n : undefined
     if (typeof more.said === "number" && more.said > (total ?? 0)) total = more.said
     daysWithGrant(more, days)
     records = more
     held += more.length
+    lastLen = more.length
   }
 }
 
@@ -8461,7 +8491,7 @@ export async function MsmoliPlugin(input) {
                 credit: bornToday.credit,
                 message: `领取 ${bornToday.credit} 魔粒：${bornToday.which}` + (before.complete ? "" : "；账单未读完，数字偏低" + (before.reason ? `（${before.reason}）` : "")),
                 ...(marks.expired ? { signIn: "expired" } : {}),
-              }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes), marks)
+              }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
             }
             if (!before.complete) {
               return { outcome: "failed", message: "账单读取不完整，稍后自动重试" + (before.reason ? `（${before.reason}）` : ""), ...(marks.expired ? { signIn: "expired" } : {}) }
@@ -8478,7 +8508,7 @@ export async function MsmoliPlugin(input) {
           // one place so a change to it cannot land in one branch only. (Declared
           // before the branches: the claimed one below answers through it too.)
           const claimedNow = async (page, gain) => {
-            const streak = await streakOf(page.all, page.day, page.total, ledgerReader(profile, token, deadline, page.pages, page.last, page.seenPages, page.seenRows, marks), deadline, page.firstDupes)
+            const streak = await streakOf(page.all, page.day, page.total, ledgerReader(profile, token, deadline, page.pages, page.last, page.seenPages, page.seenRows, marks), deadline, page.firstDupes + page.merged, page.lastPageRows)
             return withStreak({
               outcome: "claimed",
               credit: gain.credit,
@@ -8579,7 +8609,7 @@ export async function MsmoliPlugin(input) {
                 (shown === null ? "；到账金额读不出来，数字略过" : "") +
                 (before.complete ? "" : "；账单未读完，数字偏低" + (before.reason ? `（${before.reason}）` : "")) + afterWhy,
               ...(marks.expired ? { signIn: "expired" } : {}),
-            }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes), marks)
+            }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
           }
 
           const fresh = noted(await todayEarn(token, deadline, { expiry: false }))
