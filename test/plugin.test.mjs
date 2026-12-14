@@ -1748,19 +1748,35 @@ test("a gap inside a full page still ends the run, and the count is kept", async
   }
 })
 
-test("a full page that does not say how many rows the ledger holds leaves the run unsaid", async () => {
-  // `total` is what makes a full page's ending knowable. Without it, the page
-  // may be the whole ledger or its first 50 rows, and counting the rows seen
-  // would print a run that is shorter than the real one.
+test("a full page with no total is read on until a page can say the ledger ended", async () => {
+  // `total` is what makes a full page's ending knowable, and without it the
+  // next page is the only way to learn whether page one was the whole ledger.
+  // An empty page says it was, and the run in hand is counted (this test used
+  // to stop at "unsaid" by leaving page two unreadable, which is a different
+  // thing: a page that cannot be read leaves a shorter number unsaid rather
+  // than printed as exact).
   const records = Array.from({ length: 50 }, (_, i) => day({ gmt_created: daysBack(i) }))
+  const login = { body: { Code: 200, Success: true, Data: { NickName: "alice" } } }
+  const page1 = { body: { success: true, data: { records } } }
   await withFetch(
     {
-      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records } } },
-      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": page1,
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { records: [] } } },
+      "/api/v1/users/login/info": login,
     },
     async () => {
       const r = await auth.checkin(async () => ({ type: "api", key: "ms-streak-0000-0000-0000-000000000041" }))
-      assert.equal(r.streak, undefined, `a full page with no total is not a complete ledger: ${JSON.stringify(r)}`)
+      assert.equal(r.streak, 50, `an empty page says the first was whole: ${JSON.stringify(r)}`)
+    },
+  )
+  await withFetch(
+    {
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": page1,
+      "/api/v1/users/login/info": login,
+    },
+    async () => {
+      const r = await auth.checkin(async () => ({ type: "api", key: "ms-streak-0000-0000-0000-000000000063" }))
+      assert.equal(r.streak, undefined, `a page that cannot be read leaves the run unsaid: ${JSON.stringify(r)}`)
     },
   )
 })
@@ -1779,6 +1795,42 @@ test("a short page with no total is the whole ledger, and its run is counted", a
       assert.equal(r.streak, 2, `two rows in a page with room: ${JSON.stringify(r)}`)
     },
   )
+})
+
+test("a page dropped for a contradicted total is read again by the streak walk", async () => {
+  // The day walk throws away a page whose printed total its own rows refute.
+  // The page number must not move on with it: the streak walk continues from
+  // the last page whose rows were counted, and a dropped page counted as read
+  // is never asked again — the run stops where the dropped page began, and a
+  // definite short number is printed (round 18, measured: streak 1, real 3).
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => spend(1, i + 1))]
+  const dropped = [day({ gmt_created: daysBack(1) }), day({ gmt_created: daysBack(2) }), spend(1, 60, daysBack(1))]
+  const real = globalThis.fetch
+  // both ways a page's total is refuted: below its own rows (contradicted),
+  // and below the rows already read (said < all.length). Each has its own
+  // drop branch, and each has to give the page number back.
+  for (const [tag, page2Total] of [["contradicted", 1], ["fell-below", 30]]) {
+    const pages = []
+    globalThis.fetch = async (url) => {
+      const u = new URL(url)
+      if (u.pathname !== "/openapi/v1/magicubes/transactions") {
+        return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+      }
+      const page = u.searchParams.get("page")
+      pages.push(page)
+      if (page === "2") return reply({ body: { success: true, data: { page: 2, page_size: 50, total: page2Total, records: dropped } } })
+      if (page === "3") return reply({ body: { success: true, data: { page: 3, page_size: 50, records: [spend(1, 61, daysBack(10))] } } })
+      return reply({ body: { success: true, data: { page: 1, page_size: 50, total: 60, records: first } } })
+    }
+    try {
+      const r = await auth.checkin(async () => ({ type: "api", key: `ms-droppedpage-0000-0000-0000-0000000000${tag === "contradicted" ? "62" : "64"}` }))
+      assert.equal(r.outcome, "done", `${tag}: ${JSON.stringify(r)}`)
+      assert.equal(r.streak, 3, `${tag}: the run continues on the page that was re-read: ${JSON.stringify(r)}`)
+      assert.ok(pages.includes("3"), `${tag}: the walk went on past the re-read: ${pages}`)
+    } finally {
+      globalThis.fetch = real
+    }
+  }
 })
 
 test("only the daily rules count towards the run", async () => {

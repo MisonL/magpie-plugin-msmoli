@@ -863,8 +863,9 @@ function cnTime(value) {
   // back. (+8h undoes the Beijing shift below, so the check is on the date
   // the server wrote, not the UTC one it maps to.)
   // a year below 1000 is not a stamp ModelScope writes, and Date.UTC reads
-  // those years with a different calendar (two-digit years are 19xx), so the
-  // card would count down to a moment the server never said
+  // 0-99 as 19xx (a two-digit year), so the card could count down to a
+  // moment the server never said; 100-999 read literally, and are no date
+  // ModelScope writes either
   if (+y < 1000 || +mo < 1 || +mo > 12 || +d < 1 || +d > 31 || +h > 23 || +mi > 59 || +s > 59) return ""
   const at = Date.UTC(+y, +mo - 1, +d, +h - 8, +mi, +s)
   const back = new Date(at + 8 * 3600e3)
@@ -7418,6 +7419,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // or by stopping on a page with room to spare, and neither reads another
   // page after that, so nothing reaches this test with `total` null and the
   // day proven save through `endedByOlder`.
+  // `dayProven` answers the branches where a page *after* this one failed. A
+  // short page whose rows account for the newest total is decided by
+  // `provedEnd` at the cut instead (a grown total refutes the old number, not
+  // the newest), and that cut breaks before any later page can fail — the two
+  // never judge the same walk.
   const dayProven = () =>
     dayDone &&
     !claimOpen &&
@@ -7631,6 +7637,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // The dropped page's own older rows cannot be that proof either: they
       // are not in `all`, and reading them as rows the day is counted on
       // would count a page the walk threw away.
+      // the page number does not move on with it: `pages` is what a following
+      // page-reader continues from, and a dropped page counted as read was
+      // never asked again — a streak whose yesterday sat on it printed one
+      // day (round 18, measured)
+      pages -= 1
       if (endedByOlder) complete = true
       break
     }
@@ -7656,6 +7667,9 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
         // page just refuted and stays open (round 14: the same ledger finished
         // "数字偏低" or whole depending on whether this page failed or printed
         // a contradicted total)
+        // same as the branch above: the dropped page is not counted as read,
+        // so the streak walk asks for it again
+        pages -= 1
         if (endedByOlder) complete = true
         break
       }
@@ -7680,8 +7694,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // `claimOpen` keeps the day a floor there, the way a failed extra page
       // does. An empty page *is* the ledger's end — no grant can follow it —
       // so that proof stands whatever was owed.
+      // (the empty arm used to share this line with the repeated-page arm, and
+      // its `!raw.length` test was written for that shared context; inside the
+      // empty arm it is always true)
       complete = !raw.length
-        ? dayDone || (!raw.length && total === null ? true : total !== null && all.length + firstDupes >= total)
+        ? dayDone || total === null || (total !== null && all.length + firstDupes >= total)
         : !claimOpen && (dayDone || (total !== null && all.length + firstDupes >= total))
       // an empty page is the end of the ledger: no running grant can follow it.
       // A repeated page is the server ignoring the page number — the rows are
@@ -7691,6 +7708,12 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       scanDone = !raw.length
       break
     }
+    // (a page past the ledger's end is expected to be empty — the check-in's
+    // extra read relies on that. A server that clamped a too-large page back
+    // to page one would land in the repeated-page branch instead, and such a
+    // day would answer `failed` on every ask until the ledger changed;
+    // clamping has not been seen, and a page that is not the one asked for
+    // cannot be read as the answer anyway.)
     seenPages.add(stamp)
     // a row seen before is skipped; the same aggregate with new numbers is not
     // "fresh" — it is the row in hand, updated
@@ -7753,13 +7776,12 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // question is answered, and the walk's own proofs decide the day again
     if (claimOpen && dailyInHand()) claimOpen = 0
   }
-  // `last` is the page the walk stopped on, for a following page-reader to
-  // recognise as already read. It is handed over only when the walk stopped
-  // *without* proving the end (a failed page, a spent budget): there the next
-  // page is the same one again, and reading it twice is what inflated the day.
-  // A walk that proved the end has nothing after it, and an empty page is the
-  // end whatever `total` said — seeding either would make the ledger's next
-  // ask look like a repeat and silence a streak that was read to the last day.
+  // `last` is the rows of the last page whose rows the walk counted, handed to
+  // a following page-reader as a second net: the reader is also seeded with
+  // every page stamp in `seenPages`, which covers it, but a caller that hands
+  // no page set still gets that page recognised. It is null when the walk
+  // proved the end (nothing follows it) or the last page was empty (the
+  // ledger ended whatever `total` said).
   return {
     all,
     pages,
@@ -7892,6 +7914,12 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0) {
       return isDay(s) && s < prev
     })
     if (older) return n
+    // The page's own total is trusted here even when the page was full, unlike
+    // the check-in's claim question (which reads one more page for exactly
+    // that shape): a run that fills a page boundary would cost a request on
+    // every ask, and the "no second page is asked for" tests pin this choice.
+    // A total that lagged would print the run short — revisit if one is ever
+    // seen here.
     if (total !== null && held >= total) return n
     if (!readPage || deadline <= monoNow()) return undefined
     const more = await readPage()
