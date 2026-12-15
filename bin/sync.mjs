@@ -1891,7 +1891,15 @@ const UUID_ANY = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g
 // a base letter and its combining mark) are one interruption, and the old
 // single-character form left both in place because neither was between two key
 // characters on its own.
-const GLUE = new RegExp(String.raw`(?:(?<=[A-Za-z0-9+\/=_.-])${INV}+(?=[A-Za-z0-9+\/=_.-])|${INV}+(?=[A-Za-z0-9+\/=_.-]{8}))`, "gu")
+//
+// The head arm is anchored to the run's first character: without the
+// lookbehind, EVERY position inside a run that has nothing key-shaped after it
+// restarted the scan inside the lookahead's check, and 20,000 control
+// characters took 23.4 s of cpu in scrub -- quadratic in the run, on child
+// output this reader has no size cap of its own for. With the anchor the
+// engine starts once per run; the fields it matches are the same, measured
+// byte for byte.
+const GLUE = new RegExp(String.raw`(?:(?<=[A-Za-z0-9+\/=_.-])${INV}+(?=[A-Za-z0-9+\/=_.-])|(?<!${INV})(?:${INV}+)(?=[A-Za-z0-9+\/=_.-]{8}))`, "gu")
 // VENDOR and MASKED are index.mjs's, to the letter: a key's front that is no
 // key on its own, and the ellipsis a mask carries.
 const VENDOR = /^(?:sk-|sk_(?:live|test)_|gsk_|gh[pousr]_|xox[abposr]-|akia|asia|aida|aliyun|ssh-rsa|-----begin|sg\.|xapp-)/i
@@ -6540,7 +6548,11 @@ const wrapperTarget = (bin) => {
       // when the body is the only place one appears — a script whose sole exec
       // is inside a usage block starts something the text does not name, and
       // that is unresolved rather than guessed.
-      const lines = text.split("\n")
+      // CRLF is a line break too: a launcher saved on Windows ends every line
+      // with \r, and a here-document opened in one never matched its own end
+      // word — the exec line after it was swallowed as body text and the run
+      // was refused, where the same script in LF is followed.
+      const lines = text.split(/\r?\n/)
       const live = []
       let heredocExec = false
       for (let li = 0; li < lines.length; li += 1) {

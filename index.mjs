@@ -648,6 +648,11 @@ async function readBounded(res) {
   const declared = Number(res.headers?.get?.("content-length") ?? NaN)
   if (Number.isFinite(declared) && declared > MAX_BODY) throw new Error(`响应过大（${declared} 字节）`)
   if (!res.body) {
+    // a response object without text() is not one this reader can read (a host
+    // that injects its own fetch): the TypeError `await res.text()` threw said
+    // "res.text is not a function" in English, past every reader that
+    // classifies a failure
+    if (typeof res.text !== "function") throw new Error("响应无法读取")
     // byteLength, not length: the streaming branch below counts bytes, and
     // text.length counts UTF-16 units — 256 KiB of Chinese would pass here as
     // 85K "characters" and let a third of a megabyte past the cap.
@@ -880,8 +885,14 @@ function configPath(dir) {
   // because the plugin read a different file. Only an absolute one counts.
   const xdg = process.env.XDG_CONFIG_HOME
   const rooted = Boolean(xdg) && isAbsolute(xdg)
-  const base = dir || (rooted ? join(xdg, "magpie") : join(homedir(), ".config", "magpie"))
-  return join(base, "msmoli.json")
+  // A HOME that is set but empty (a stripped env, some service managers) made
+  // homedir() answer "" and the join a RELATIVE path -- ".config/magpie/
+  // msmoli.json" resolved against whatever folder magpie was started in,
+  // which is not the user's config. Answer with no path; the reader treats it
+  // as no file, the same way the CLI's rooted() refuses a relative home.
+  const home = homedir()
+  const base = dir || (rooted ? join(xdg, "magpie") : home ? join(home, ".config", "magpie") : "")
+  return base ? join(base, "msmoli.json") : ""
 }
 
 // stateText is the synchronous read behind the user's own files (msmoli.json,
@@ -971,6 +982,11 @@ function minuteOf(text) {
   if (!m) return null
   const h = +m[1]
   const mi = +m[2]
+  // 24:00 is midnight at the day's end: a window that ends there
+  // ("22:00-24:00") is a person naming the whole evening, and reading it as a
+  // bad clock time fell back to the morning default. windowOf's cap still
+  // holds it to 23:00, which is what the documented cap says.
+  if (h === 24 && mi === 0) return 24 * 60
   return h < 24 && mi < 60 ? h * 60 + mi : null
 }
 
@@ -1003,9 +1019,6 @@ const windowIn = (dir) => {
 function windowOf(cfg) {
   const raw = cfg.checkinWindow
   if (raw === false) return null
-  // "off" written as a string is the same intent as false; read as anything
-  // else it would silently fall back to the default window instead
-  if (typeof raw === "string" && /^(off|false|no)$/i.test(raw.trim())) return null
   // "～" (U+FF5E) is the full-width tilde a Chinese IME produces for the "~"
   // key; it is a different code point from the ASCII one and was falling
   // through to the default window instead of being read. U+301C (Japanese
@@ -1022,7 +1035,17 @@ function windowOf(cfg) {
   // not touch them, and they are listed explicitly).
   const fold = (v) => (typeof v === "string" ? v.normalize("NFKC") : v)
   const folded = Array.isArray(raw) ? raw.map(fold) : fold(raw)
-  const pair = Array.isArray(folded) ? folded : typeof folded === "string" ? folded.split(/[-–—−~～〜至到]/) : WINDOW_DEFAULT
+  // "off" written as a string is the same intent as false; read as anything
+  // else it would silently fall back to the default window instead. The test
+  // runs after the fold, the same way the times do: a full-width "ＯＦＦ" is
+  // the same intent typed past a Chinese IME, and it used to fall through to
+  // the default window at a time the user never named.
+  const flat = Array.isArray(folded) && folded.length === 1 && typeof folded[0] === "string" ? folded[0] : folded
+  if (typeof flat === "string" && /^(off|false|no)$/i.test(flat.trim())) return null
+  // a one-element list holding the whole window (["13:00-15:00"]) is the
+  // string spelling in a list; read as a pair it had one bound and no clock,
+  // and fell back to the default
+  const pair = Array.isArray(flat) ? flat : typeof flat === "string" ? flat.split(/[-–—−~～〜至到]/) : WINDOW_DEFAULT
   const start = minuteOf(pair[0])
   let end = minuteOf(pair[1])
   if (start === null) return { start: DEFAULT_START, end: DEFAULT_END }
@@ -1314,6 +1337,66 @@ const MIN_ECHO = 10
 // change of secret, and comparing byte for byte left the whole key on the
 // card when either changed.
 const fold = (s) => (typeof s === "string" ? s.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "") : "")
+// escapeAt reads one character written as an escape at i: an HTML numeric
+// entity ("&#109;" / "&#x6d;"), a JavaScript \u escape ("\u006d"), or a
+// percent-encoding ("%6d"). A server -- or a log scrubber in front of it --
+// that writes the echoed key this way is not a substring of the key any more
+// (the fold below sees "&", "#", the digits and ";" as other characters), and
+// the whole key printed on the card. Measured: all three spellings reached the
+// card and the terminal unmasked. The span returned is the escape as written,
+// so the mask that replaces the run removes every character of it.
+const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1)
+const DEC = (c) => (c >= 48 && c <= 57 ? c - 48 : -1)
+const escapeAt = (s, i) => {
+  const c = s.charCodeAt(i)
+  let j = i + 1
+  let base = 10
+  let read = DEC
+  let max = 7
+  if (c === 38 && s.charCodeAt(j) === 35) {
+    // "&#" -- decimal, or hexadecimal after an "x"
+    j += 1
+    if (s[j] === "x" || s[j] === "X") {
+      base = 16
+      read = HEX
+      max = 6
+      j += 1
+    }
+  } else if (c === 92 && s.charCodeAt(j) === 117) {
+    // "\u" -- exactly four hex digits, below
+    base = 16
+    read = HEX
+    max = 4
+    j += 1
+  } else if (c === 37) {
+    // "%" -- exactly two hex digits, below
+    base = 16
+    read = HEX
+    max = 2
+  } else {
+    return null
+  }
+  let v = 0
+  let digits = 0
+  while (j < s.length && digits < max) {
+    const d = read(s.charCodeAt(j))
+    if (d < 0 || d >= base) break
+    v = v * base + d
+    digits += 1
+    j += 1
+  }
+  if (digits === 0) return null
+  if (c === 38) {
+    // a numeric entity has to end in ";": "&#109 " is prose, not an echo
+    if (s[j] !== ";") return null
+    j += 1
+  } else if (c === 92) {
+    if (digits !== 4) return null
+  } else if (digits !== 2) {
+    return null
+  }
+  return v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? [v, j - i] : null
+}
 const maskEchoes = (s, token) => {
   if (typeof token !== "string") return s
   const flat = fold(token)
@@ -1325,6 +1408,21 @@ const maskEchoes = (s, token) => {
   const at = []
   const end = []
   for (let i = 0; i < s.length; ) {
+    const esc = escapeAt(s, i)
+    if (esc) {
+      // the escape's characters are the character it writes, over the span it
+      // is written in, so the mask that replaces the run covers the escapes
+      // whole
+      for (const f of String.fromCodePoint(esc[0]).normalize("NFKC").toLowerCase()) {
+        if (f >= "a" && f <= "z" || f >= "0" && f <= "9") {
+          vis.push(f)
+          at.push(i)
+          end.push(i + esc[1])
+        }
+      }
+      i += esc[1]
+      continue
+    }
     const c = String.fromCodePoint(s.codePointAt(i))
     for (const f of c.normalize("NFKC").toLowerCase()) {
       if (f >= "a" && f <= "z" || f >= "0" && f <= "9") {
@@ -1434,7 +1532,15 @@ const INV = String.raw`(?:(?![\n\r\t \u00A0\u3000])[\p{Cc}\p{Cf}\p{Mn}\p{Me}\p{Z
 // with nothing key-shaped after it is left as written. One character wide at
 // each side, so it is a linear pass. A run of them is taken together: two
 // paste marks side by side cut a key just as well as one.
-const GLUE = new RegExp(String.raw`(?:(?<=[A-Za-z0-9+\/=_.-])${INV}+(?=[A-Za-z0-9+\/=_.-])|${INV}+(?=[A-Za-z0-9+\/=_.-]{8}))`, "gu")
+//
+// The head arm is anchored to the run's first character: without the
+// lookbehind, EVERY position inside a run that has nothing key-shaped after it
+// restarted the scan inside the lookahead's check, and a run of 20,000 control
+// characters took 11.6 s of cpu in maskAll and 23.4 s in the CLI's scrub --
+// quadratic in the run, inside a hook whose whole budget is 25 seconds. With
+// the anchor the engine starts once per run; the fields it matches are the
+// same, measured byte for byte.
+const GLUE = new RegExp(String.raw`(?:(?<=[A-Za-z0-9+\/=_.-])${INV}+(?=[A-Za-z0-9+\/=_.-])|(?<!${INV})(?:${INV}+)(?=[A-Za-z0-9+\/=_.-]{8}))`, "gu")
 
 // cardValue is the text a card door starts from: the value as written, folded
 // and glued. A value past WHAT_LEN is read through a bounded window of it,
@@ -6839,20 +6945,28 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
     }
   }
   // Nothing can be written without one of the three facts this function exists
-  // for: a name to set, an INTL site to record, or a site to clear once the
-  // probe found the domestic one. Read from the copy the hook started with —
-  // the decision is re-made on the fresh copy below when there is something to
-  // write — so a poll that has nothing to learn does not take the store's lock
-  // just to learn that. A read that throws leaves the decision to the guarded
-  // reads below, which report a failed write instead.
+  // for: a name to set, an INTL site the sign-in does not carry yet, or a site
+  // to clear once the probe found the domestic one. The comparison is against
+  // the sign-in's own fields — a poll whose account already carries the site
+  // has nothing to record, and the INTL arm used to test only that a site was
+  // to be recorded, so every poll of an international account read the store
+  // again to write back the site it already had (measured: two reads where the
+  // domestic case reads one). Read from the copy the hook started with — the
+  // decision is re-made on the fresh copy below when there is something to
+  // write — so a poll that has nothing to learn does not take the store's
+  // lock just to learn that. That starting copy can be a minute old, so a
+  // field that settles during the hook is learned on the next poll, one ask
+  // later: an approximation, and the safe direction. A read that throws leaves
+  // the decision to the guarded reads below, which report a failed write
+  // instead.
   const name0 = learned?.name ?? ""
   const site0 = learned?.profile?.site === INTL.site ? INTL.site : ""
   let mayWrite = true
   try {
     mayWrite =
       (Boolean(name0) && auth?.accountId !== name0) ||
-      Boolean(site0) ||
-      (Boolean(learned?.probeDone) && typeof auth?.site === "string" && auth.site !== "")
+      (Boolean(site0) && auth?.site !== site0) ||
+      (Boolean(learned?.probeDone) && !site0 && typeof auth?.site === "string" && auth.site !== "")
   } catch {
     mayWrite = true
   }
@@ -7381,18 +7495,19 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // a total printed after the day was "proven" can still say more rows exist:
   // the page before it lagged, and the walk that trusted that number stopped
   // on a short page while the rest of today sat on the next one. The count it
-  // is tested against has to be the rows the server counted, this page's own
-  // new rows included — `added` is what the page will have pushed by the time
-  // the walk reads on (its caller passes the rows still in `fresh`), so a
-  // page of repeats adds none of them and a page of new rows adds all of
-  // them. Tested before the page's rows were counted at all it read the
-  // threshold one page short, and a day stayed proven over a total that still
-  // counted a row (round 24, measured: 50 rows / total 50, one known row
-  // beside a total of 51, and the card's numbers left a floor); tested after
-  // the merge that counted() alone answers, but the push below has not
-  // happened yet when the page is decided (round 25).
-  const reopenIfMore = (added = 0) => {
-    if (dayDone && !endedByOlder && total !== null && total > counted() + added) dayDone = false
+  // is tested against has to be the rows the server counted. The call below
+  // runs at the merge point, before this page's own new rows are pushed; for a
+  // page with new rows the loop's next pass re-decides the day from the pushed
+  // count anyway, so the number tested here is `counted()` alone. The branch
+  // this call exists for is the page that adds nothing (every row already
+  // known): its own ending reads `complete` off `dayDone`, and a total that
+  // still counts rows has to reopen the day before that (round 24, measured:
+  // 50 rows / total 50, one known row beside a total of 51, and the card's
+  // numbers left a floor). Tested before the page's rows were counted at all
+  // it read the threshold one page short; the loop-top re-read of the pushed
+  // count is what settles both spellings to the same answer.
+  const reopenIfMore = () => {
+    if (dayDone && !endedByOlder && total !== null && total > counted()) dayDone = false
   }
   // whether the countdown's scan reached the point where no running grant can
   // follow (a page holding nothing from yesterday or today). The numbers can
@@ -7791,10 +7906,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // filter compared against a snapshot), and a replaced row's new spelling
     // joins it for the pages after
     for (const k of added) seenRows.add(k)
-    // this page's new rows are counted by the push below; the total's "more to
-    // read" is answered against the count the server will have kept once they
-    // are (an empty or all-known page adds none: fresh is empty there)
-    reopenIfMore(fresh.length)
+    // the page that adds nothing (every row already known) reads its ending
+    // off `dayDone` just below, so a total still counting rows has to reopen
+    // the day here; a page with new rows is re-decided by the loop's next
+    // pass, after the push below
+    reopenIfMore()
     if (!fresh.length && !changed) {
       // every row on this page was already counted: the rows are not growing,
       // and reading on would not change the numbers. That is a fact about the
@@ -7876,17 +7992,20 @@ const totalOf = (body, rows) => {
   // a number at the card's floor where the server printed one. A lower-case
   // `total: null` counts as absent (`??`, the reader rule dataOf uses), so a
   // `Total` beside it is read.
-  const n = data.total ?? data.Total
+  const rawTotal = data.total ?? data.Total
   // a total below the rows it is printed beside is the ledger contradicting
   // itself; neither number can be trusted to say whether the page is whole.
   // That is not the same as a missing total, which the caller reads as "the
   // rows in hand are the ledger": a short page of a contradicted ledger must
   // not be called complete on the strength of the number it just refuted.
   //
-  // A total of another type ("60", 5.5) is the same contradiction, not a
-  // missing one: the server printed a number it did not stand behind, and
-  // reading the short page beside it as "that is the whole ledger" ends the
-  // walk before the pages that hold the rest of today's rows.
+  // A total written as a plain integer string ("60") is the number it spells:
+  // amount and balance have always taken a decimal string, and a total was the
+  // one field where a server's type change failed the whole day's claim (a
+  // full page was dropped as self-contradicting and the check-in answered
+  // "incomplete" all day, measured). Anything else of another type ("60.0",
+  // 5.5, true) is still the contradiction the sentence above describes.
+  const n = typeof rawTotal === "string" && /^\d+$/.test(rawTotal.trim()) ? Number(rawTotal.trim()) : rawTotal
   if (n !== undefined && n !== null && !Number.isInteger(n)) return { total: null, said: null, contradicted: true }
   if (Number.isInteger(n)) return n >= rows.length ? { total: n, said: n, contradicted: false } : { total: null, said: null, contradicted: true }
   return { total: rows.length < PAGE_SIZE ? rows.length : null, said: null, contradicted: false }
@@ -7936,11 +8055,17 @@ const stampDay = (stamp) => {
     const mi = +m[2]
     const ss = m[3] === undefined ? 0 : +m[3]
     if (hh > 23 || mi > 59 || ss > 59) return null
-    // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800")
-    return /^(?:Z|[+-]\d{2}:?\d{2})?$/.test(rest.slice(m[0].length)) ? day : null
+    // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800",
+    // and a CR a CRLF-saved copy leaves after it)
+    return /^(?:Z|[+-]\d{2}:?\d{2})?\r?$/.test(rest.slice(m[0].length)) ? day : null
   }
   if (/^[ \t\u00a0\u3000]+\d/.test(stamp.slice(10))) {
-    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(stamp.slice(10))
+    // the site's own spelling has no zone, but a server or a proxy rewriting
+    // timestamps may append one, and a CRLF-saved copy ends the line with a
+    // CR. The T arm above accepts both; this one did not, and a row that is
+    // really today's was read as no day at all -- the check-in answered "no
+    // credit landed today" over a ledger that held the grant.
+    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?\r?$/.exec(stamp.slice(10))
     if (!m) return null
     const mi = +m[2]
     const ss = m[3] === undefined ? 0 : +m[3]
@@ -9215,6 +9340,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, stateMax: STATE_MAX }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, configPath, stateMax: STATE_MAX }
 
 export default MsmoliPlugin
