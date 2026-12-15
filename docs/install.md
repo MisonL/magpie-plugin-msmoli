@@ -136,6 +136,13 @@ It syncs the **domestic site only**: the built-in preset it reads is the
 - **It never writes magpie's files itself.** It reads them directly, and every
   write goes through magpie's own CLI (`magpie plugin login`,
   `magpie plugin logout`, `magpie provider key`).
+- **`--to-preset` puts the token in one child command's argument list.**
+  `magpie provider key` takes the key as a positional argument, so while that
+  one command runs the token is visible in the process table (`ps`) of the
+  same machine. The CLI masks everything it prints; the operating system's
+  process list is not something it can mask. `--to-plugin` is not affected —
+  the token reaches `magpie plugin login` over stdin. Run `--to-preset` on a
+  machine you trust, or use `--to-plugin` when that window matters.
 - **A preset with no key is filled without `--force`, in either direction.**
   There is nothing to overwrite; `--force` is for replacing a different key
   that chat may be using.
