@@ -537,9 +537,12 @@ test("a relative binary path that does not resolve is not read beside the workin
     "a relative unresolved path must not infer ./data from the working folder",
   )
   // an absolute path that does not resolve still infers beside it, as before
+  // (pathToFileURL so the expected spelling holds on Windows too)
+  const base = pathToFileURL("/opt/magpie").pathname.replace(/\/$/, "")
+  const data = join(base, "data")
   assert.equal(
-    findConfigDir({ env: {}, home: "/h", os: "linux", binPath: "/opt/magpie/magpie", exists: (p) => p === "/opt/magpie/data" || p === "/opt/magpie/data/providers.json", ...missing }),
-    "/opt/magpie/data",
+    findConfigDir({ env: {}, home: "/h", os: "linux", binPath: join(base, "magpie"), exists: (p) => p === data || p === join(data, "providers.json"), ...missing }),
+    data,
   )
 })
 
