@@ -7219,6 +7219,10 @@ test("usage names an answer it cannot read, at either step and in its own words"
       assert.equal(w.used, null, `today's numbers are not said (${at})`)
       assert.equal(w.amount, 0, `nor is today's spend (${at})`)
       assert.equal(w.limit, 0, `nor today's claim (${at})`)
+      // the countdown is not said either: a missing key lets a host merging
+      // window fields keep the previous poll's runsOutAt beside "the ledger
+      // failed", naming a moment this read never proved
+      assert.equal(w.runsOutAt, "", `no countdown from a ledger we could not read (${at})`)
     }
   }
   // The check-in path reads the same ledger through todayEarn, which has its
@@ -20477,4 +20481,206 @@ test("cnTime reads only a plain stamp", () => {
   // a year below 1000 is not a ModelScope date, and Date reads it in a way
   // the card's countdown would not expect
   assert.equal(testables.cnTime("0999-12-14 09:13:40"), "")
+})
+
+// ---- Round twenty-four: the ledger's key case, the one total comparison the
+// counted() sweep missed, the day that stayed proven over a total still
+// counting rows, and the numeric and wait shapes around the card.
+
+test("a ledger whose keys are Pascal-cased is read, not settled as an empty day", async () => {
+  // The envelope already reads both spellings (okOf takes success/Success/Code,
+  // dataObjectOf takes data/Data — the login layer answers in Pascal case).
+  // The field layer read only the lower-case keys, so a ledger that renamed
+  // them read as an empty day: the card said "today used 0 / claimed 0" and the
+  // check-in answered `inactive`, which settles the day. A body we cannot read
+  // must fail, never settle — the recordsOf comment says so — and a key the
+  // envelope accepts in either case is not a reopened door for one spelling
+  // only.
+  const pascal = { body: { Code: 200, Success: true, Data: { Records: [day()], Total: 1 } } }
+  await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { Code: 200, Success: true, Data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": pascal,
+    },
+    async () => {
+      const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+      assert.match(u.windows[0].display, /今日用 0 \/ 领 200/, u.windows[0].display)
+    },
+  )
+  const r = await withFetch(
+    {
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": pascal,
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+    },
+    async () => auth.checkin(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.equal(r.outcome, "done", `a grant the ledger holds is not an empty day: ${JSON.stringify(r)}`)
+  // the lower-case key still wins when both are there: the reading was never
+  // meant to make one spelling override the other
+  await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [], Records: [day()] } } },
+    },
+    async () => {
+      const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+      assert.match(u.windows[0].display, /今日用 0 \/ 领 0/, `the lower-case key is the one that counts: ${u.windows[0].display}`)
+    },
+  )
+  // `Total` is the count the walk proves itself against: a Pascal total the
+  // reader skipped synthesised "one row is the whole ledger" from the single
+  // row in hand, and the day read as finished over a number that said two
+  await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { Records: [day()], Total: 2 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { Records: [], Total: 2 } } },
+    },
+    async () => {
+      const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+      assert.match(u.windows[0].display, /账单未读完/, `a Total the walk skipped left the numbers a whole day: ${u.windows[0].display}`)
+    },
+  )
+})
+
+test("a page's total below the rows already on hand is no end, even when page one repeated rows", async () => {
+  // The counted() sweep missed this comparison: pageTotal.said < all.length
+  // left firstDupes and merged out, so a page printing a total below the rows
+  // in hand slipped through. Measured here: page one is 50 rows with two ids
+  // repeated (48 distinct), page two prints 3 rows and a total of 49. 49 < 48
+  // is false, so the contradiction was adopted, the walk read on to the empty
+  // page and called the day whole — over a ledger whose only rows were spends,
+  // the check-in answered `inactive`, which settles the day.
+  const first = []
+  for (let i = 0; i < 48; i++) first.push({ ...spend(1), id: `s${i}` })
+  first.push({ ...spend(1), id: "s0" })
+  first.push({ ...spend(1), id: "s1" })
+  const responses = {
+    "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+    "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: first } } },
+    "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { records: [{ ...spend(1), id: "b0" }], total: 49 } } },
+    "/openapi/v1/magicubes/transactions?page=3&page_size=50": { body: { success: true, data: { records: [] } } },
+  }
+  const u = await withFetch(responses, async () => auth.usage(async () => ({ type: "api", key: "ms-test" })))
+  assert.match(u.windows[0].display, /账单未读完/, `a refuted total is a floor, not the whole day: ${u.windows[0].display}`)
+  const r = await withFetch(
+    {
+      ...responses,
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+    },
+    async () => auth.checkin(async () => ({ type: "api", key: "ms-test" })),
+  )
+  // the ledger refuted its own total, so its "no grant today" proves nothing:
+  // the day must stay open for the next ask, not be settled as inactive
+  assert.equal(r.outcome, "failed", `a ledger that refutes its own total must not settle the day: ${JSON.stringify(r)}`)
+  assert.match(r.message, /账单读取不完整/, `the floor is said: ${r.message}`)
+})
+
+test("a page that adds nothing leaves the day open when the total still counts rows", async () => {
+  // The prove-and-continue path used to test the latest total against
+  // counted() + raw.length, rows this page had not counted yet. A page of
+  // repeats adds none of them: measured, 50 rows / total 50, then one row the
+  // walk already had beside a total of 51 — the threshold read 51 > 51 as
+  // false, the day stayed proven, and the card's numbers were left a floor
+  // over a ledger that still said a row was unread. The check belongs after
+  // the page is merged, where counted() is the rows the server counts.
+  const first = Array.from({ length: 50 }, (_, i) => day({ id: `r${i}` }))
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: first, total: 50 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { records: [first[0]], total: 51 } } },
+    },
+    async () => auth.usage(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.match(u.windows[0].display, /账单未读完/, `the total says a row is unread: ${u.windows[0].display}`)
+})
+
+test("an empty page beside a total that still counts rows stays a floor", async () => {
+  // the same reopen rule on the empty/repeat arm: a page that adds nothing
+  // has its count final at once, and a total above it says the walk stopped
+  // over rows it never saw. Without it the day stayed proven on the empty
+  // page (complete = dayDone), and the card's numbers read whole over a
+  // ledger that still counted one more row.
+  const first = Array.from({ length: 50 }, (_, i) => day({ id: `r${i}` }))
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: first, total: 50 } } },
+      "/openapi/v1/magicubes/transactions?page=2&page_size=50": { body: { success: true, data: { records: [], total: 51 } } },
+    },
+    async () => auth.usage(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.match(u.windows[0].display, /账单未读完/, `an empty page beside a total of 51 is a floor: ${u.windows[0].display}`)
+})
+
+test("a balance written in hex or an exponent is not a number to convert", async () => {
+  // Number() reads "0x10" as 16 and "1e3" as 1000: a balance spelled that way
+  // is a format this plugin does not read, the same refusal "1,234" already
+  // gets. Converted, the card would print a balance the server never wrote.
+  for (const bad of ["0x10", "0b11", "0o17", "1e3"]) {
+    const u = await withFetch(
+      {
+        "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: bad } } },
+      },
+      async () => auth.usage(async () => ({ type: "api", key: "ms-test" })),
+    )
+    assert.equal(u.error, "余额查询失败：available_balance 不是数字", `${bad}: ${JSON.stringify(u)}`)
+  }
+})
+
+test("a ledger amount written in an exponent is not a number to sum", async () => {
+  // The same door on the ledger side; the row is not summed and the card says
+  // the read failed rather than a credit the server never wrote.
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [day({ total_amount: "1e3" })] } } },
+    },
+    async () => auth.usage(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.equal(u.error, undefined, "the balance stands on its own")
+  assert.match(u.windows[0].display, /不是数字/, `the amount is not read as a number: ${u.windows[0].display}`)
+})
+
+test("a cancel cuts a hung sign-in wait short", { timeout: 15000 }, async () => {
+  // The wait on getAuth raced the budget but not the host's signal: a poll
+  // the host had already thrown away still sat out the whole 18 s on the
+  // host's own store lock. The cancel is an answer the caller will not read.
+  const clock = fakeClock()
+  const ac = new AbortController()
+  clock.install()
+  try {
+    const pending = auth.usage(() => new Promise(() => {}), { id: "msmoli" }, { signal: ac.signal })
+    await new Promise((resolve) => setImmediate(resolve))
+    ac.abort()
+    const u = await Promise.race([pending, new Promise((resolve) => clock.real(() => resolve("still waiting"), 200))])
+    assert.notEqual(u, "still waiting", "the sign-in wait outlived the cancel")
+    assert.equal(u.error, "用量查询已取消", JSON.stringify(u))
+  } finally {
+    clock.restore()
+  }
+})
+
+test("a long failure reason is cut before it reaches the day line", async () => {
+  // The ledger's failure reason goes into the card's one line; whyOf's
+  // cardText caps at 200, and a 300-character message was printed whole —
+  // the line ran past 200 characters before the card's own fields. The reason
+  // is the shortest part of the line and the one a host is most likely to cut.
+  const first = Array.from({ length: 50 }, (_, i) => day({ id: `r${i}` }))
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const p = new URL(url)
+    if (p.pathname.endsWith("/balance")) return reply({ body: { success: true, data: { available_balance: 5 } } })
+    if (p.searchParams.get("page") === "1") return reply({ body: { success: true, data: { records: first } } })
+    throw new Error("z".repeat(300))
+  }
+  try {
+    const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+    const d = u.windows[0].display
+    assert.match(d, /账单未读完/, `the walk did not finish: ${d}`)
+    assert.ok(!d.includes("z".repeat(150)), `the reason reached the card uncut: ${d.length} characters`)
+  } finally {
+    globalThis.fetch = real
+  }
 })

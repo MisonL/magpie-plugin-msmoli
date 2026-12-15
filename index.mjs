@@ -755,7 +755,14 @@ const dataObjectOf = (body, message) => {
 // would answer `inactive`, which ends the day.
 const recordsOf = (body) => {
   const data = dataObjectOf(body, "账单格式不认识：没有 data")
-  const records = data.records
+  // a ledger that renamed the key to `Records` for the login layer's own
+  // spelling is read the same way, and the lower-case key wins when both are
+  // there. The envelope is read in both cases too (okOf, dataObjectOf) — the
+  // login API really answers in Pascal case — and a record list this plugin
+  // did not look at read as an empty ledger, which is the answer that settles
+  // the day (`inactive`). A body that changed the rows as well still fails
+  // below: the shape check runs on whichever list was found.
+  const records = data.records ?? data.Records
   if (records === undefined || records === null) return []
   if (!Array.isArray(records)) throw new Error("账单格式不认识：records 不是列表")
   // A member that is not an object is not a row, and a null among real rows is
@@ -6754,6 +6761,10 @@ const WRITE_WAIT_MS = 3000
 // could be undefined, and "the host never answered" must not read as "the host
 // said nothing".
 const BOUNDED = Symbol("bounded")
+// CANCELLED is what the sign-in wait answers when the host's signal aborts
+// under it: a value the wait itself can produce, told apart from the answer
+// and from BOUNDED.
+const CANCELLED = Symbol("cancelled")
 const bounded = (p, ms) => {
   let timer
   const alarm = new Promise((resolve) => {
@@ -7346,6 +7357,20 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   const dayOf = (r) => stampDay(r?.gmt_created) ?? ""
   const yesterday = new Date(Date.parse(`${day}T00:00:00Z`) - 86400e3).toISOString().slice(0, 10)
   let dayDone = false
+  // a total printed after the day was "proven" can still say more rows exist:
+  // the page before it lagged, and the walk that trusted that number stopped
+  // on a short page while the rest of today sat on the next one. The count it
+  // is tested against has to be the rows the server counted — so the test
+  // runs where that count is final: once the page is merged, or at once for
+  // one that adds nothing (empty, a repeat, every row known). Tested before
+  // the merge as counted() + raw.length it counted rows this page had not
+  // counted yet: a page of repeats added none of them, the threshold read one
+  // short, and a day stayed proven over a total that still counted a row
+  // (round 24, measured: 50 rows / total 50, one known row beside a total of
+  // 51, and the card's numbers left a floor).
+  const reopenIfMore = () => {
+    if (dayDone && !endedByOlder && total !== null && total > counted()) dayDone = false
+  }
   // whether the countdown's scan reached the point where no running grant can
   // follow (a page holding nothing from yesterday or today). The numbers can
   // be proven whole while this is still open: the card then shows the
@@ -7541,7 +7566,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // and this line is the one the first page's failures do not pass —
       // todayEarn judges those through cardText. Judged the same way here,
       // with what the day's read already holds.
-      reason = cardText(whyOf(e), token) || "请求失败"
+      // the reason goes into the card's one line, ahead of the numbers; a
+      // three-hundred-character message printed whole ran the line past the
+      // card's own fields (round 24, measured at 248 characters with the
+      // walk's words). Eighty is the most this line carries for it.
+      reason = cardText(whyOf(e), token, 80) || "请求失败"
       if (dayProven()) complete = true
       break
     }
@@ -7639,7 +7668,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // claiming 52 while the rows in hand pass it — and adopting it would end
     // the walk on the number it just refuted. The walk stops here, incomplete.
     if (pageTotal.said !== null) {
-      if (pageTotal.said < all.length || (total !== null && pageTotal.said < total)) {
+      // the count is the rows the server counted — page one's repeats and the
+      // rows later pages merged into one already in hand included — the same
+      // number every other comparison here reads (round 24: `all.length` left
+      // both out, and a page printing 49 over 50 rows in hand slipped through)
+      if (pageTotal.said < counted() || (total !== null && pageTotal.said < total)) {
         // a page older than the day is proof on its own, whatever this page's
         // number says: the rows are newest-first, so everything the unread
         // pages hold is older still. The total-accounted proof is what the
@@ -7656,18 +7689,18 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // that earlier number was not the ledger's end
       if (total !== null && pageTotal.said > total && !contradicted && counted() >= total) totalGrew = true
       total = pageTotal.said
-      // a total printed after the day was "proven" can still say more rows
-      // exist: the page before it lagged, and the walk that trusted that
-      // number stopped on a short page while the rest of today sat on the
-      // next one. A page older than the day is proof on its own.
-      if (dayDone && !endedByOlder && total > counted() + raw.length) dayDone = false
+      // (the "more rows than we counted" test is not made here: see
+      // reopenIfMore — counted() is final only after the page is merged)
     }
     // an empty page is the end of the ledger, or — with a `total` still
     // counting rows — the server saying two things at once; no page after it
     // is worth reading. A page repeating one already read is the page number
     // being ignored, and summing it again would inflate the day's numbers.
+    // Either way this page adds nothing, so counted() is already final and a
+    // total that still counts rows is answered now.
     const stamp = stable(raw)
     if (!raw.length || seenPages.has(stamp)) {
+      reopenIfMore()
       // a repeated page answered with the page before it, so it answers
       // nothing about the grant the check-in's extra page was read for:
       // `claimOpen` keeps the day a floor there, the way a failed extra page
@@ -7735,6 +7768,9 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // filter compared against a snapshot), and a replaced row's new spelling
     // joins it for the pages after
     for (const k of added) seenRows.add(k)
+    // this page's rows are counted now (or it added none of them): the total's
+    // "more to read" is answered against the count the server keeps
+    reopenIfMore()
     if (!fresh.length && !changed) {
       // every row on this page was already counted: the rows are not growing,
       // and reading on would not change the numbers. That is a fact about the
@@ -7810,7 +7846,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
 // carried 5 and no total, had the known 52 replaced by the 5 it could see, the
 // walk stopped at 51 rows, and the 300 credits on page 3 were never read.
 const totalOf = (body, rows) => {
-  const n = dataObjectOf(body, "账单格式不认识：没有 data").total
+  const data = dataObjectOf(body, "账单格式不认识：没有 data")
+  // the same key case as recordsOf: `Total` beside `Records` is the reading
+  // the envelope already accepts, and a total this walk did not see would be
+  // a number at the card's floor where the server printed one
+  const n = data.total ?? data.Total
   // a total below the rows it is printed beside is the ledger contradicting
   // itself; neither number can be trusted to say whether the page is whole.
   // That is not the same as a missing total, which the caller reads as "the
@@ -8077,6 +8117,15 @@ const UNTIL_MESSAGE = "登录已触达，账本里还没有今天的签到奖励
 // (" 251.5 ") is not blank: it says what it means.
 const blankOf = (v) => v === undefined || v === null || (typeof v === "string" && !v.trim())
 
+// decimalShaped is a number the server wrote as text: a sign, digits, and at
+// most one decimal point, with surrounding blanks tolerated (the server has
+// written " 251.5 "). Number() also reads "0x10" as 16, "0b11" as 3 and
+// "1e3" as 1000 — an amount or a balance spelled that way is a format this
+// plugin does not read, the same refusal "1,234" gets, not a number to
+// convert. A number the body carries as JSON already passed the shape test
+// (and readable() below), so this is only for the string form.
+const decimalShaped = (v) => /^[-+]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(String(v).trim())
+
 // amountOf is a ledger row's total_amount. A value that is there and is not a
 // number is a body we do not understand, and reads as a failure rather than as
 // 0: the same rule the whole body gets one level up. A localized "1,200", a
@@ -8091,6 +8140,7 @@ const amountOf = (row) => {
   // Number([]) is 0, both finite, and neither is an amount
   const kind = typeof raw
   if (kind !== "number" && kind !== "string") throw new Error("账单格式不认识：total_amount 不是数字")
+  if (kind === "string" && !decimalShaped(raw)) throw new Error("账单格式不认识：total_amount 不是数字")
   const n = Number(raw)
   // readable, not just isFinite: a huge finite value ("1e307") survives isFinite
   // and only blows up at the card, where yin's ×100 overflows to Infinity — so
@@ -8781,7 +8831,33 @@ export async function MsmoliPlugin(input) {
         if (cancelled()) return { error: "用量查询已取消", signIn: "" }
         let auth, token, facts
         try {
-          const got = await bounded(Promise.resolve().then(getAuth), deadline - monoNow())
+          // a cancel that lands while the host's own store is answering must
+          // not keep this poll out the rest of its budget: the answer it would
+          // feed is already discarded. The wait races the signal's abort the
+          // way the reads below race it; a signal that cannot be listened to
+          // is answered by the checkpoints before and after the wait, as before.
+          let off = () => {}
+          const cancelledWait = new Promise((resolve) => {
+            const fire = () => resolve(CANCELLED)
+            off = () => {
+              try {
+                sig?.removeEventListener?.("abort", fire)
+              } catch {}
+            }
+            try {
+              sig?.addEventListener?.("abort", fire, { once: true })
+            } catch {}
+            // a signal that fired between the start check and this attach
+            // would never be heard: read the flag once the listener is in
+            if (cancelled()) fire()
+          })
+          let got
+          try {
+            got = await Promise.race([bounded(Promise.resolve().then(getAuth), deadline - monoNow()), cancelledWait])
+          } finally {
+            off()
+          }
+          if (got === CANCELLED) return { error: "用量查询已取消", signIn: "" }
           if (got === BOUNDED) return { error: "读取登录信息超时，稍后自动重试", signIn: "" }
           auth = got
           facts = signInFacts(auth)
@@ -8824,9 +8900,12 @@ export async function MsmoliPlugin(input) {
           // definite wrong answer this guard exists to stop — and a boolean
           // through as one credit. A formatted string ("1,234") is a number we
           // cannot read, not 0, and blankOf covers the field that holds
-          // nothing but spaces, which `Number` also reads as 0.
+          // nothing but spaces, which `Number` also reads as 0. A hex or an
+          // exponent spelling ("0x10", "1e3") is the same kind of string: a
+          // number the server did not write in decimal is one we do not read.
           const kind = typeof rawAvailable
           if (kind !== "number" && kind !== "string") throw new Error("余额查询失败：available_balance 不是数字")
+          if (kind === "string" && !decimalShaped(rawAvailable)) throw new Error("余额查询失败：available_balance 不是数字")
           const availableN = Number(rawAvailable)
           if (!readable(availableN)) throw new Error("余额查询失败：available_balance 不是数字")
           // a balance is not a debt: the server's reversal direction can put it
@@ -9033,6 +9112,11 @@ export async function MsmoliPlugin(input) {
                   amount: 0,
                   limit: 0,
                   unit: "魔粒",
+                  // the countdown was not read, and the key is said so: a
+                  // host merging window fields keeps a missing key, and the
+                  // previous poll's runsOutAt would name a moment this read
+                  // never proved
+                  runsOutAt: "",
                   span: 86400,
                 },
               ],
