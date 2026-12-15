@@ -90,6 +90,37 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The ledger and the balance are read in the key case the envelope already
+  accepts: a body that spells its keys `Records`/`Total` (the login layer
+  answers in Pascal case) read as an empty ledger, the card said "今日用 0 /
+  领 0" and the check-in answered `inactive` — which settles the day. The
+  lower-case key still wins when both are there, and a row shape that changed
+  with the keys still fails rather than settling.
+- A page whose printed `total` falls below the rows already counted is
+  refuted even when page one repeated rows: the comparison used the deduped
+  length, so a total below the rows in hand (50 rows sent, `total 49`) was
+  adopted, the walk read on to the end, and an unclaimed day answered
+  `inactive` over a ledger that had just contradicted itself.
+- A total a later page prints above the count that page was proven against
+  reopens the numbers where the count is final — after the page is merged,
+  and at once for an empty, repeated or all-known page. A page of repeats
+  added none of its rows to the count and the walk stayed proven one row
+  short of a total that still counted it.
+- A balance or a ledger amount written as hex or an exponent (`"0x10"`,
+  `"1e3"`) is not converted: the string form reads decimal only, the same
+  refusal `"1,234"` already gets.
+- A cancelled usage poll cuts the wait on the host's own sign-in store
+  short, instead of sitting out the rest of the 18 s budget for an answer the
+  host has thrown away.
+- The failed-ledger card carries an empty `runsOutAt`: a missing key could
+  let a host merging window fields keep the previous poll's countdown beside
+  "the ledger failed".
+- The ledger failure reason is cut to 80 characters before it enters the
+  card's one line; a 300-character message printed whole ran the line past
+  the card's own fields.
+- The CLI says one refusal for an unreadable `plugin-auth.json` shape from
+  one place, not two spellings of the same words, and the launcher-following
+  note now says what the code does (unresolved and refused, not followed).
 - Rows a later page merged into one already in hand are counted by every
   proof in the day walk, not just by the streak: the walk compared the
   deduped rows against the server's `total`, read a finished ledger as one
