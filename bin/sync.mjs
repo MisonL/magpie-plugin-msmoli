@@ -164,22 +164,36 @@ export function findMagpieBin({ env = process.env, os = platform(), exists = exi
       ...(rooted(home, os) ? [join(home, ".local", "bin", "magpie")] : []),
     )
   } else if (os === "win32") {
-    if (env.LOCALAPPDATA) cands.push(join(env.LOCALAPPDATA, "Programs", "magpie", "magpie.exe"))
-    if (env.ProgramFiles) cands.push(join(env.ProgramFiles, "magpie", "magpie.exe"))
+    // a relative value ("." / "relative/dir") is no install location: the
+    // candidate would sit under the working folder, and exists and spawn
+    // both resolve it there — the same hazard rooted() closes for home
+    if (rooted(env.LOCALAPPDATA, os)) cands.push(join(env.LOCALAPPDATA, "Programs", "magpie", "magpie.exe"))
+    if (rooted(env.ProgramFiles, os)) cands.push(join(env.ProgramFiles, "magpie", "magpie.exe"))
     // a 32-bit installer lands under Program Files (x86), and magpie's own
     // portable Windows build sits in a folder of its own under LOCALAPPDATA
     // ("magpie", not "%LOCALAPPDATA%\Programs\magpie"): both were installs a
     // Windows user had and the probe told them no magpie was there
-    if (env["ProgramFiles(x86)"]) cands.push(join(env["ProgramFiles(x86)"], "magpie", "magpie.exe"))
-    if (env.LOCALAPPDATA) cands.push(join(env.LOCALAPPDATA, "magpie", "magpie.exe"))
+    if (rooted(env["ProgramFiles(x86)"], os)) cands.push(join(env["ProgramFiles(x86)"], "magpie", "magpie.exe"))
+    if (rooted(env.LOCALAPPDATA, os)) cands.push(join(env.LOCALAPPDATA, "magpie", "magpie.exe"))
   } else {
     cands.push("/usr/local/bin/magpie", "/usr/bin/magpie", ...(rooted(home, os) ? [join(home, ".local", "bin", "magpie")] : []))
   }
   return cands.find((c) => exists(c)) ?? ""
 }
 
-export function looksLikeMagpie(dir, exists = existsSync) {
-  return ["providers.json", "plugins.json", "plugin-auth.json"].some((f) => exists(join(dir, f)))
+export function looksLikeMagpie(dir, exists = existsSync, stat = statSync) {
+  return ["providers.json", "plugins.json", "plugin-auth.json"].some((f) => {
+    const p = join(dir, f)
+    if (!exists(p)) return false
+    // a folder that carries the name is not magpie's file — hasFiles refuses
+    // it the same way. Counting it let a folder named providers.json pass the
+    // gate, and the read then blamed a torn file where there is none.
+    try {
+      return !stat(p).isDirectory()
+    } catch {
+      return true
+    }
+  })
 }
 
 // sameFolder says whether two spellings name one folder. Comparing the strings
@@ -331,17 +345,22 @@ export function findConfigDir({
     try {
       exe = real(binPath)
     } catch {}
-    const base = beside(exe, env, os)
-    const data = join(base, "data")
-    // a FILE named .portable decides first, whatever folder it is in
-    let marker = false
-    try {
-      marker = stat(join(base, ".portable")).isFile()
-    } catch {}
-    if (marker) return data
-    // a data folder there is magpie's unless the shared-folder rule says it
-    // is someone else's; an empty one counts, as it does in Resolve
-    if (dirExists(data, stat, exists) && !shared(base, data, { env, home, os, exists, stat })) return data
+    // a relative path that could not be resolved names nothing: there is no
+    // binary there to run, and reading the folder beside it would read the
+    // working folder ("./nope" -> base "." -> ./data) instead
+    if (rooted(exe, os)) {
+      const base = beside(exe, env, os)
+      const data = join(base, "data")
+      // a FILE named .portable decides first, whatever folder it is in
+      let marker = false
+      try {
+        marker = stat(join(base, ".portable")).isFile()
+      } catch {}
+      if (marker) return data
+      // a data folder there is magpie's unless the shared-folder rule says it
+      // is someone else's; an empty one counts, as it does in Resolve
+      if (dirExists(data, stat, exists) && !shared(base, data, { env, home, os, exists, stat })) return data
+    }
   }
   // A rooted XDG_CONFIG_HOME *is* where magpie keeps its files (appdir's
   // installed()), whether or not it has written them yet: falling through to
@@ -350,13 +369,13 @@ export function findConfigDir({
   // --dir guard above exists to stop.
   if (rooted(env.XDG_CONFIG_HOME, os)) {
     const d = join(env.XDG_CONFIG_HOME, "magpie")
-    return looksLikeMagpie(d, exists) ? d : ""
+    return looksLikeMagpie(d, exists, stat) ? d : ""
   }
   // an empty or relative home is no home: joining it puts ".config/magpie"
   // under the working folder, which is not an install the user named
   if (!rooted(home, os)) return ""
   const d = join(home, ".config", "magpie")
-  return looksLikeMagpie(d, exists) ? d : ""
+  return looksLikeMagpie(d, exists, stat) ? d : ""
 }
 
 // ---- reading: read-only, strips the BOM (magpie does the same), and treats
@@ -6370,7 +6389,11 @@ async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_00
     // login) would skip the pump, and the run would answer with the failure's
     // own message instead of the interruption it really was
     await yieldToSignal()
-    const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim()
+    // a child that wrote to stdout without a final newline glued its last
+    // line to the first line of stderr ("doneerror: …"): put the line break
+    // back between the two streams
+    const glue = r.stdout && r.stderr && !String(r.stdout).endsWith("\n") ? "\n" : ""
+    const out = `${r.stdout ?? ""}${glue}${r.stderr ?? ""}`.trim()
     // a child that closes its stdin closes the write of the token with it,
     // and the runtime reports the broken pipe as an error although the child
     // ran to its own end — the status below is the real answer, and the
@@ -6537,14 +6560,19 @@ const wrapperTarget = (bin) => {
       let unsettled = false
       const targets = new Set()
       for (const line of live) {
-        const m = /^\s*exec\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(line)
+        // an exec line a launcher writes: "exec /path/magpie \"$@\"", with an
+        // optional env assignment or builtin/command in front ("FOO=1 exec …",
+        // "builtin exec …") and an optional quote round the path
+        const m = /^\s*(?:(?:[A-Za-z_][A-Za-z0-9_]*=\S*|builtin|command)\s+)*exec\s+(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(line)
         if (!m) {
-          // an exec that is not at the line's start is inside a one-line
-          // branch ("if [ -n \"$X\" ]; then exec \"A\" \"$@\"; else exec \"B\" \"$@\"; fi"):
-          // two targets the text does not settle, and reading the file as the
-          // chain's bottom answered the wrong folder for where a write lands
+          // a line the line-start form did not read but that mentions an
+          // exec — one inside a one-line branch ("if …; then exec A; else
+          // exec B; fi"), after another command ("trap 'exec …' EXIT"), a
+          // usage echo: the text names an exec this reader did not settle,
+          // and reading the file as the chain's bottom answered the wrong
+          // folder for where a write lands. Unresolved beats guessing.
           if (/^\s*#/.test(line)) continue
-          if (/(?:^|[;&|{]\s*|\bthen\s+|\belse\s+|\bdo\s+)exec\s+\S/.test(line)) unsettled = true
+          if (/\bexec\s+\S/.test(line)) unsettled = true
           continue
         }
         sawExec = true
@@ -6622,14 +6650,14 @@ const isWrapper = (bin) => {
 // guard asked about the script's own folder, so a write that went to the
 // wrapped binary's folder instead shows up exactly here, as a token that is
 // missing.
-const wrapperNote = (bin) =>
-  isWrapper(bin) && !wrapperTarget(bin) ? "；--magpie 是包装脚本，它最终启动的 magpie 定位不到，写入可能落在别的目录里" : ""
+const wrapperNote = (bin, label = "--magpie") =>
+  isWrapper(bin) && !wrapperTarget(bin) ? `；${label} 是包装脚本，它最终启动的 magpie 定位不到，写入可能落在别的目录里` : ""
 // A wrapper whose target IS statically resolvable can still export a different
 // XDG_CONFIG_HOME before it starts magpie. The folder guard cannot see that;
 // the read-back is where it shows, and the old note was empty exactly then,
 // so the failure blamed "magpie may not be running".
-const wrapperReadback = (bin) =>
-  wrapperNote(bin) || (isWrapper(bin) ? "；--magpie 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，写入可能落在那里" : "")
+const wrapperReadback = (bin, label = "--magpie") =>
+  wrapperNote(bin, label) || (isWrapper(bin) ? `；${label} 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，写入可能落在那里` : "")
 
 // showPath is a file inside the folder the user typed. The folder goes through
 // arg() — a token pasted into --dir must not ride along inside the joined path
@@ -6686,6 +6714,10 @@ export async function main({
     return 1
   }
   const bin = args.magpie || findMagpieBin({ env, os, exists, home })
+  // what the messages below call the binary: the flag the user typed, or the
+  // one discovery found. A guard that blames --magpie when it was never given
+  // tells the user to remove a flag they never wrote.
+  const binLabel = args.magpie ? "--magpie" : "自动找到的 magpie"
   // a folder is not a program, and the same malformed value must be refused
   // whichever mode asked: left below the report-mode returns, a folder fed
   // config-directory inference in every report — --status, a bare run, and
@@ -6745,7 +6777,7 @@ export async function main({
     statusNote()
     return 1
   }
-  if (!looksLikeMagpie(dir, exists)) {
+  if (!looksLikeMagpie(dir, exists, stat)) {
     // existsSync answers false for a folder we may not read into, so "no
     // config files" sent a permission problem to the wrong diagnosis
     let denied = false
@@ -6803,6 +6835,14 @@ export async function main({
     if (authRaw === null && oversizedConfig(join(dir, "plugin-auth.json"), exists)) {
       log(`✗ ${showPath(dir, "plugin-auth.json")} 超过 4 MiB，不像 magpie 写的配置（多半是被别的程序改写，或备份文件放错了位置），没有读取。`)
       log(`  确认文件内容，或从备份恢复后再试。`)
+      statusNote()
+      return 1
+    }
+    if (authRaw !== null) {
+      // parsed fine but is an array / string / number / boolean: a shape
+      // magpie does not write, not a torn file
+      log(`✗ ${showPath(dir, "plugin-auth.json")} 存在但不是 magpie 写的形状。`)
+      log(`  不猜它的内容：先确认 magpie 正常，或备份后重试。`)
       statusNote()
       return 1
     }
@@ -6956,9 +6996,9 @@ export async function main({
   // write anywhere — the folder it was inferred from is the script's, and the
   // script is not what runs.
   if (!args.dryRun && bin && runnable(bin, os, exists) && isWrapper(bin) && !wrapperTarget(bin)) {
-    log(`✗ --magpie 是包装脚本（${arg(bin)}），但看不出它最终启动哪个 magpie，写入会落在它自己的目录里——那可能不是这里读的目录。`)
+    log(`✗ ${binLabel} 是包装脚本（${arg(bin)}），但看不出它最终启动哪个 magpie，写入会落在它自己的目录里——那可能不是这里读的目录。`)
     log(`  读的是：${arg(dir)}`)
-    log(`  请把 --magpie 指到真正的 magpie 二进制（不是启动脚本），或去掉 --magpie 让它自动探测。`)
+    log(args.magpie ? `  请把 --magpie 指到真正的 magpie 二进制（不是启动脚本），或去掉 --magpie 让它自动探测。` : `  请用 --magpie 指到真正的 magpie 二进制（不是启动脚本）。`)
     return 1
   }
   if (!args.dryRun && args.dir && bin && runnable(bin, os, exists)) {
@@ -6976,10 +7016,10 @@ export async function main({
     // by folder identity, not by string: a shell completes a directory with a
     // trailing slash, and "/private/tmp/data" and "/tmp/data" are one folder.
     if (!sameFolder(binDir, args.dir)) {
-      log(`✗ --dir 与 --magpie 指向不同的配置目录，而写入只会落在 magpie 自己的那个。`)
+      log(`✗ --dir 与 ${binLabel} 指向不同的配置目录，而写入只会落在 magpie 自己的那个。`)
       log(`  读的是：${arg(args.dir)}`)
       log(`  magpie 会写到：${binDir ? arg(binDir) : "它自己的默认目录（这里找不到现成的）"}`)
-      log(`  magpie 的命令行没有 --dir。两处用同一个目录，或去掉 --magpie 让它自动探测。`)
+      log(args.magpie ? `  magpie 的命令行没有 --dir。两处用同一个目录，或去掉 --magpie 让它自动探测。` : `  magpie 的命令行没有 --dir。两处用同一个目录，或改用 --magpie 指向你要用的那个二进制。`)
       return 1
     }
   }
@@ -7021,7 +7061,7 @@ export async function main({
       const raw = readJson(join(dir, "providers.json"), exists)
       if (raw === null || !shaped(raw)) return unreadableAfter("providers.json", dir, want, log, "供应商列表")
       if (raw === undefined) {
-        log(`✗ 写入后回读：${showPath(dir, "providers.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperReadback(bin)}。`)
+        log(`✗ 写入后回读：${showPath(dir, "providers.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperReadback(bin, binLabel)}。`)
         return 1
       }
       if (raw.providers !== undefined && raw.providers !== null && !Array.isArray(raw.providers)) {
@@ -7045,20 +7085,20 @@ export async function main({
         return 1
       }
       if (!after.some((p) => p.key === want)) {
-        log(`✗ 写入后回读没找到目标 key（${mask(want)}）——检查 magpie 是否在正常运行${wrapperReadback(bin)}。`)
+        log(`✗ 写入后回读没找到目标 key（${mask(want)}）——检查 magpie 是否在正常运行${wrapperReadback(bin, binLabel)}。`)
         return 1
       }
     } else {
       const raw = readJson(join(dir, "plugin-auth.json"), exists)
       if (raw === null || !shaped(raw)) return unreadableAfter("plugin-auth.json", dir, want, log)
       if (raw === undefined) {
-        log(`✗ 写入后回读：${showPath(dir, "plugin-auth.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperNote(bin)}。`)
+        log(`✗ 写入后回读：${showPath(dir, "plugin-auth.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperNote(bin, binLabel)}。`)
         // a wrapper that resolves statically can still change the child's
         // environment: the guard checked the folder it can see, the launcher
         // exported another XDG_CONFIG_HOME, and the write landed there (the
         // read-back is the only place that shows it). The host keeps the
         // store it replaced as plugin-auth.json.bak.
-        if (isWrapper(bin)) log(`  --magpie 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，否则令牌写进了那个目录（magpie 的 plugin-auth.json.bak 留有被替换的副本）。`)
+        if (isWrapper(bin)) log(`  ${binLabel} 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，否则令牌写进了那个目录（magpie 的 plugin-auth.json.bak 留有被替换的副本）。`)
         return 1
       }
       const after = pluginAccounts(raw)
@@ -7096,7 +7136,7 @@ export async function main({
         // exported another XDG_CONFIG_HOME, and the write landed there (the
         // read-back is the only place that shows it). The host keeps the
         // store it replaced as plugin-auth.json.bak.
-        if (isWrapper(bin)) log(`  --magpie 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，否则令牌写进了那个目录（magpie 的 plugin-auth.json.bak 留有被替换的副本）。`)
+        if (isWrapper(bin)) log(`  ${binLabel} 是包装脚本：确认它没有在内部改写 XDG_CONFIG_HOME 或切到别的配置目录，否则令牌写进了那个目录（magpie 的 plugin-auth.json.bak 留有被替换的副本）。`)
         return 1
       }
     }

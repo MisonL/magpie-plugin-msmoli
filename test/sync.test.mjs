@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn, spawnSync } from "node:child_process"
-import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join, sep } from "node:path"
 import { test } from "node:test"
@@ -308,8 +308,11 @@ test("a plan whose premise moved between the snapshot and the run is refused", (
   // a value this tool cannot read in the slot the plan fills: the consent was
   // "fill an empty slot", not "overwrite something unreadable" — the same
   // rule planToPreset refuses at plan time
-  assert.match(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope", key: 1234 }], "modelscope"), /那一项的 key 变了/, "a number in the keyless slot is not the empty slot the plan read")
-  assert.match(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope", key: null }], "modelscope"), /那一项的 key 变了/, "a null key in the window is not the empty slot")
+  for (const bad of [1234, null]) {
+    const moved = stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope", key: bad }], "modelscope")
+    assert.match(moved, /那一项的 key 变了/, `a ${bad === null ? "null" : "number"} in the keyless slot is not the empty slot the plan read`)
+    assert.match(moved, /现在那格不是字符串（读不出来）/, `the message says what the slot holds: ${moved}`)
+  }
   assert.equal(stalePlan("preset", fill, one(B), [{ id: "modelscope", preset: "modelscope" }], "modelscope"), null, "a row that never had a key is still the slot the plan fills")
   assert.match(stalePlan("preset", preset, one(B), [], "modelscope"), /那一项不见了/, "a row deleted since the plan is not the row it named")
   assert.match(stalePlan("preset", preset, one(B), undefined, "modelscope"), /providers.json 变了/, "a providers.json that vanished since the plan refuses the write")
@@ -393,6 +396,23 @@ test("findMagpieBin looks where each OS installs it", () => {
     assert.equal(findMagpieBin({ os: "darwin", env: {}, home, exists: (p) => p === ".local/bin/magpie" }), "", `home ${JSON.stringify(home)} produced a relative candidate on darwin`)
     assert.equal(findConfigDir({ env: {}, home, os: "linux", exists: () => true }), "", `home ${JSON.stringify(home)} produced a relative config folder`)
   }
+})
+
+test("a relative Windows env value is not an install location", () => {
+  // LOCALAPPDATA / ProgramFiles are trusted as roots without a rooted()
+  // check: a relative value produced a candidate under the working folder,
+  // and exists and spawn both resolve it there
+  for (const env of [
+    { LOCALAPPDATA: "relative/dir" },
+    { ProgramFiles: "." },
+    { "ProgramFiles(x86)": "sub\\dir" },
+    { LOCALAPPDATA: "x" },
+  ]) {
+    assert.equal(findMagpieBin({ os: "win32", env, home: "C:\\Users\\u", exists: () => true }), "", `relative ${JSON.stringify(env)} produced a candidate`)
+  }
+  const rootedEnv = { LOCALAPPDATA: "C:\\Users\\u\\AppData\\Local" }
+  const wanted = join("C:\\Users\\u\\AppData\\Local", "Programs", "magpie", "magpie.exe")
+  assert.equal(findMagpieBin({ os: "win32", env: rootedEnv, home: "C:\\Users\\u", exists: (p) => p === wanted }), wanted)
 })
 
 test("every install location is probed, not only the first one on each OS", () => {
@@ -504,6 +524,23 @@ test("findConfigDir follows the executable's symlink, as appdir.Resolve does", (
   const exists = (p) => files.has(p)
   const got = findConfigDir({ env: {}, home: "/h", os: "darwin", binPath: link, exists, real: (p) => (p === link ? target : p) })
   assert.equal(got, join("/Applications", "data"))
+})
+
+test("a relative binary path that does not resolve is not read beside the working folder", () => {
+  // realpath of a missing relative path fails, and `exe = binPath` kept the
+  // relative spelling: beside("./nope") is "." and the walk read ./data —
+  // whatever folder the shell was in — instead of the installed config
+  const missing = { real: () => { throw Object.assign(new Error("ENOENT"), { code: "ENOENT" }) } }
+  assert.equal(
+    findConfigDir({ env: {}, home: "/h", os: "linux", binPath: "./nope", exists: (p) => p === "data" || p === "data/providers.json", ...missing }),
+    "",
+    "a relative unresolved path must not infer ./data from the working folder",
+  )
+  // an absolute path that does not resolve still infers beside it, as before
+  assert.equal(
+    findConfigDir({ env: {}, home: "/h", os: "linux", binPath: "/opt/magpie/magpie", exists: (p) => p === "/opt/magpie/data" || p === "/opt/magpie/data/providers.json", ...missing }),
+    "/opt/magpie/data",
+  )
 })
 
 test("a data folder in a shared folder is not magpie's when the installed folder has magpie's files", () => {
@@ -676,6 +713,37 @@ test("looksLikeMagpie wants one of magpie's files", () => {
     assert.equal(looksLikeMagpie(base, (p) => p === join(base, name)), true, `${name} alone is enough`)
   }
   assert.equal(looksLikeMagpie(base, () => false), false)
+})
+
+test("a folder carrying a store's name is not magpie's folder", () => {
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-lookdir-"))
+  try {
+    mkdirSync(join(dir, "providers.json"))
+    assert.equal(looksLikeMagpie(dir), false, "a folder named providers.json is not magpie's file")
+    writeFileSync(join(dir, "plugin-auth.json"), "{}")
+    assert.equal(looksLikeMagpie(dir), true)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a --dir whose only store name is a folder says no config files, not a torn file", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-lookdir2-"))
+  try {
+    mkdirSync(join(dir, "providers.json"))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-plugin", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code, 1)
+    const text = out.join("\n")
+    assert.match(text, /里没有 magpie 的配置文件/, text)
+    assert.doesNotMatch(text, /正在被写或已损坏/, text)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 // ---- the CLI as a command (the shape npm and npx run it in)
@@ -900,6 +968,125 @@ test("a directory discovery picked is not blamed on a --magpie nobody typed", as
   const text = out.join("\n")
   assert.match(text, /自动找到的 magpie 路径是目录/, text)
   assert.doesNotMatch(text, /--magpie 指向的是目录/, text)
+})
+
+test("a guard that stops a discovered launcher names discovery, not a --magpie nobody typed", async () => {
+  // findMagpieBin picked the binary and the user gave only --dir: the guards
+  // said "--magpie 是包装脚本" / "--dir 与 --magpie 指向不同的配置目录" and
+  // advised removing a flag that was never given — which runs discovery
+  // again, to the same binary
+  const T = mkdtempSync(join(tmpdir(), "msmoli-autolabel-"))
+  try {
+    const home = join(T, "home")
+    const shimDir = join(home, ".local", "bin")
+    const realBin = join(T, "real", "bin")
+    mkdirSync(join(shimDir, "data"), { recursive: true })
+    mkdirSync(join(realBin, "data"), { recursive: true })
+    writeFileSync(join(realBin, ".portable"), "")
+    writeFileSync(join(realBin, "magpie"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    writeFileSync(join(shimDir, "magpie"), `#!/bin/sh\nexec ${join(realBin, "magpie")} "$@"\n`, { mode: 0o755 })
+    writeFileSync(join(shimDir, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(shimDir, "data", "plugin-auth.json"), JSON.stringify({}))
+    writeFileSync(join(realBin, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(realBin, "data", "plugin-auth.json"), JSON.stringify({}))
+    const out = []
+    let spawned = false
+    const code = await main({
+      argv: ["--dir", join(shimDir, "data"), "--to-plugin"],
+      env: {},
+      os: "linux",
+      home,
+      exists: (p) => String(p).startsWith(T) && existsSync(p),
+      log: (s) => out.push(s),
+      spawn: () => {
+        spawned = true
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    assert.equal(code, 1, out.join("\n"))
+    assert.equal(spawned, false)
+    const text = out.join("\n")
+    assert.match(text, /自动找到的 magpie 指向不同的配置目录/, text)
+    assert.doesNotMatch(text, /--magpie 指向不同的配置目录/, text)
+    assert.doesNotMatch(text, /去掉 --magpie/, text)
+    assert.match(text, /改用 --magpie/, "the way out is naming the binary to use")
+  } finally {
+    rmSync(T, { recursive: true, force: true })
+  }
+})
+
+test("a discovered launcher it cannot follow is named as discovered, not as --magpie", async () => {
+  const T = mkdtempSync(join(tmpdir(), "msmoli-autolabel2-"))
+  try {
+    const home = join(T, "home")
+    const shimDir = join(home, ".local", "bin")
+    mkdirSync(join(shimDir, "data"), { recursive: true })
+    writeFileSync(join(shimDir, "magpie"), '#!/bin/sh\nexec "$(command -v magpie)" "$@"\n', { mode: 0o755 })
+    writeFileSync(join(shimDir, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(shimDir, "data", "plugin-auth.json"), JSON.stringify({}))
+    const out = []
+    let spawned = false
+    const code = await main({
+      argv: ["--dir", join(shimDir, "data"), "--to-plugin"],
+      env: {},
+      os: "linux",
+      home,
+      exists: (p) => String(p).startsWith(T) && existsSync(p),
+      log: (s) => out.push(s),
+      spawn: () => {
+        spawned = true
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    assert.equal(code, 1, out.join("\n"))
+    assert.equal(spawned, false)
+    const text = out.join("\n")
+    assert.match(text, /自动找到的 magpie 是包装脚本/, text)
+    assert.doesNotMatch(text, /--magpie 是包装脚本/, text)
+    assert.match(text, /请用 --magpie 指到真正的 magpie 二进制/, text)
+  } finally {
+    rmSync(T, { recursive: true, force: true })
+  }
+})
+
+test("the read-back's wrapper note names a discovered launcher as discovered", async () => {
+  // the guards were not the only place that said --magpie: the read-back's
+  // wrapper note is appended when the write is missing, and it was the same
+  // phrase over a flag nobody gave
+  const T = mkdtempSync(join(tmpdir(), "msmoli-autolabel3-"))
+  try {
+    const home = join(T, "home")
+    const shimDir = join(home, ".local", "bin")
+    const realBin = join(T, "real", "bin")
+    mkdirSync(join(shimDir, "data"), { recursive: true })
+    mkdirSync(join(realBin, "data"), { recursive: true })
+    writeFileSync(join(realBin, ".portable"), "")
+    writeFileSync(join(realBin, "magpie"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    writeFileSync(join(shimDir, "magpie"), `#!/bin/sh\nexec ${join(realBin, "magpie")} "$@"\n`, { mode: 0o755 })
+    writeFileSync(join(shimDir, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(shimDir, "data", "plugin-auth.json"), JSON.stringify({}))
+    writeFileSync(join(realBin, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(realBin, "data", "plugin-auth.json"), JSON.stringify({}))
+    const out = []
+    // the folder guard passes (the named dir is the target's own), the child
+    // reports success without writing, and the missing read-back carries the
+    // wrapper note
+    const code = await main({
+      argv: ["--dir", join(realBin, "data"), "--to-plugin"],
+      env: {},
+      os: "linux",
+      home,
+      exists: (p) => String(p).startsWith(T) && existsSync(p),
+      log: (s) => out.push(s),
+      spawn: () => ({ status: 0, stdout: "", stderr: "" }),
+    })
+    assert.equal(code, 1, out.join("\n"))
+    const text = out.join("\n")
+    assert.match(text, /自动找到的 magpie 是包装脚本/, text)
+    assert.doesNotMatch(text, /--magpie 是包装脚本/, text)
+  } finally {
+    rmSync(T, { recursive: true, force: true })
+  }
 })
 
 test("a key typed as wipe-unknown-argument is masked in every spelling", () => {
@@ -1833,6 +2020,7 @@ test("a read-back that finds the preset added as a second row is not a success",
     assert.equal(code, 1, `two rows is not a success: ${text}`)
     assert.doesNotMatch(text, /✓ 完成/, text)
     assert.match(text, /候选|追加|一行/, text)
+    assert.match(text, /现在有 2 个候选/, text)
     // the same file the tool's own status refuses
     const out2 = []
     const code2 = await main({
@@ -1870,6 +2058,7 @@ test("a read-back that finds a second preset row beside the plan's is not a succ
     assert.equal(code, 1, `two preset rows is not a success: ${text}`)
     assert.doesNotMatch(text, /✓ 完成/, text)
     assert.match(text, /候选/, text)
+    assert.match(text, /现在有 2 个候选/, text)
     // the same file the tool's own status refuses
     const out2 = []
     const code2 = await main({
@@ -2794,11 +2983,11 @@ test("a plugin-auth.json of the wrong shape is not 'nobody signed in'", async ()
   // an array, a string or a bare null parses fine and says nothing about the
   // accounts magpie has: login over it would add a second account over one we
   // could not see. The same goes for providers.json one level in.
-  for (const [file, body] of [
-    ["plugin-auth.json", "[]"],
-    ["plugin-auth.json", '"hello"'],
-    ["providers.json", "[]"],
-    ["providers.json", '{"providers":{}}'],
+  for (const [file, body, said] of [
+    ["plugin-auth.json", "[]", /plugin-auth\.json 存在但不是 magpie 写的形状/],
+    ["plugin-auth.json", '"hello"', /plugin-auth\.json 存在但不是 magpie 写的形状/],
+    ["providers.json", "[]", /providers\.json 存在但不是 magpie 写的形状/],
+    ["providers.json", '{"providers":{}}', /providers\.json 的 providers 不是列表/],
   ]) {
     const dir = mkdtempSync(join(tmpdir(), "msmoli-shape-"))
     try {
@@ -2817,6 +3006,8 @@ test("a plugin-auth.json of the wrong shape is not 'nobody signed in'", async ()
       })
       assert.equal(code, 1, `${file} = ${body} must be refused`)
       assert.deepEqual(spawned, [], `${file} = ${body} must not reach a login`)
+      assert.match(out.join("\n"), said, `${file} = ${body}: the diagnosis names the shape: ${out.join("\n")}`)
+      assert.doesNotMatch(out.join("\n"), /正在被写或已损坏/, `${file} = ${body}: a parsed store is not a torn one`)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -2951,6 +3142,100 @@ test("a launcher script is followed to the binary it execs, where the write will
   } finally {
     rmSync(real, { recursive: true, force: true })
     rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("a launcher whose exec carries an env assignment, builtin or command is followed", async () => {
+  // "FOO=1 exec /path" is an ordinary way to write a launcher's last line,
+  // and `builtin exec` / `command exec` are valid too. Neither the
+  // line-start form nor the one-line-branch check read them, so the shim
+  // was taken for the bottom of the chain: the folder guard compared the
+  // shim's own folder and passed the write to the wrapped binary's config.
+  for (const [name, body] of [
+    ["env assignment prefix", (p) => `#!/bin/sh\nFOO=1 exec ${p} "$@"\n`],
+    ["builtin exec", (p) => `#!/bin/sh\nbuiltin exec ${p} "$@"\n`],
+    ["command exec", (p) => `#!/bin/sh\ncommand exec ${p} "$@"\n`],
+  ]) {
+    const real = mkdtempSync(join(tmpdir(), "msmoli-execp-real-"))
+    const shim = mkdtempSync(join(tmpdir(), "msmoli-execp-own-"))
+    try {
+      mkdirSync(join(real, "bin", "data"), { recursive: true })
+      writeFileSync(join(real, "bin", ".portable"), "")
+      writeFileSync(join(real, "bin", "magpie"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      writeFileSync(join(shim, ".portable"), "")
+      writeFileSync(join(shim, "magpie"), body(join(real, "bin", "magpie")), { mode: 0o755 })
+      for (const folder of [shim, join(real, "bin")]) {
+        mkdirSync(join(folder, "data"), { recursive: true })
+        writeFileSync(join(folder, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+        writeFileSync(join(folder, "data", "plugin-auth.json"), JSON.stringify({}))
+      }
+      const out = []
+      let spawned = false
+      const code = await main({
+        argv: ["--dir", join(shim, "data"), "--to-plugin", "--magpie", join(shim, "magpie")],
+        env: {},
+        home: shim,
+        log: (s) => out.push(s),
+        spawn: () => {
+          spawned = true
+          return { status: 0, stdout: "", stderr: "" }
+        },
+      })
+      assert.equal(code, 1, `${name}: ${out.join("\n")}`)
+      assert.equal(spawned, false, `${name}: the write would land in the exec target's folder, not the one named`)
+      const text = out.join("\n")
+      assert.match(text, /不同的配置目录/, `${name}: ${text}`)
+      assert.match(text, new RegExp(real.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${name}: the refusal names the folder the write would land in`)
+    } finally {
+      rmSync(real, { recursive: true, force: true })
+      rmSync(shim, { recursive: true, force: true })
+    }
+  }
+})
+
+test("an exec inside a trap or an echoed usage line leaves the launcher unresolved", async () => {
+  // a line the line-start form does not read, but which mentions an exec,
+  // is an exec this text reader did not settle: taken for the bottom of the
+  // chain, the shim's own folder passed the --dir guard while the wrapped
+  // binary's config took the write.
+  for (const [name, body] of [
+    ["trap", (p) => `#!/bin/sh\ntrap 'exec ${p}' EXIT\n`],
+    ["usage echo", (p) => `#!/bin/sh\necho "usage: exec /usr/local/bin/magpie"\n`],
+  ]) {
+    const real = mkdtempSync(join(tmpdir(), "msmoli-unset-real-"))
+    const shim = mkdtempSync(join(tmpdir(), "msmoli-unset-own-"))
+    try {
+      mkdirSync(join(real, "bin", "data"), { recursive: true })
+      writeFileSync(join(real, "bin", ".portable"), "")
+      writeFileSync(join(real, "bin", "magpie"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      writeFileSync(join(shim, ".portable"), "")
+      writeFileSync(join(shim, "magpie"), body(join(real, "bin", "magpie")), { mode: 0o755 })
+      for (const folder of [shim, join(real, "bin")]) {
+        mkdirSync(join(folder, "data"), { recursive: true })
+        writeFileSync(join(folder, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+        writeFileSync(join(folder, "data", "plugin-auth.json"), JSON.stringify({}))
+      }
+      const out = []
+      let spawned = false
+      const code = await main({
+        argv: ["--dir", join(shim, "data"), "--to-plugin", "--magpie", join(shim, "magpie")],
+        env: {},
+        home: shim,
+        log: (s) => out.push(s),
+        spawn: () => {
+          spawned = true
+          return { status: 0, stdout: "", stderr: "" }
+        },
+      })
+      assert.equal(code, 1, `${name}: ${out.join("\n")}`)
+      assert.equal(spawned, false, `${name}: an unsettled launcher must not reach a spawn`)
+      const text = out.join("\n")
+      assert.match(text, /包装脚本/, `${name}: ${text}`)
+      assert.match(text, /看不出它最终启动哪个 magpie/, `${name}: ${text}`)
+    } finally {
+      rmSync(real, { recursive: true, force: true })
+      rmSync(shim, { recursive: true, force: true })
+    }
   }
 })
 
@@ -3484,6 +3769,39 @@ test("a first login that leaves a second token behind is a failed read-back", as
     })
     assert.equal(code, 1, `a second account was created: ${out.join("\n")}`)
     assert.match(out.join("\n"), /login 不该新增账号/)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a child's stdout and stderr are not glued into one line", async () => {
+  // a child that wrote stdout without a final newline had its last line run
+  // into the first line of stderr: the failure quotation and the success echo
+  // both showed one line that was neither stream's
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-glue-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({}))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-plugin", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: () => ({ status: 1, stdout: "done", stderr: "error: boom" }),
+    })
+    assert.equal(code, 1)
+    const text = out.join("\n")
+    assert.match(text, /done\n\s*error: boom/, text)
+    assert.doesNotMatch(text, /doneerror/, text)
+    const out2 = []
+    await main({
+      argv: ["--dir", dir, "--to-plugin", "--magpie", "/nonexistent"],
+      log: (s) => out2.push(s),
+      spawn: () => ({ status: 0, stdout: "done", stderr: "warning: x" }),
+    })
+    const text2 = out2.join("\n")
+    assert.match(text2, /^\s*done$/m, `the success echo is its own line: ${text2}`)
+    assert.match(text2, /^\s*warning: x$/m, `the warning is its own line: ${text2}`)
+    assert.doesNotMatch(text2, /donewarning/, text2)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
