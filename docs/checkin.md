@@ -37,8 +37,12 @@ the ledger shows a daily grant, today included. magpie prints it as
 `3-day streak` beside the outcome. The ledger's `total` tells the plugin
 whether one page is the whole ledger; when it is not — or is missing, or the
 rows contradict it — and the run is still going at the oldest row, the next
-page is read, up to eight. A run it could not follow to its end — a page that
-fails, or one longer than those eight pages — is left unsaid rather than
+page is read, up to eight. A total the rows account for is taken as the end
+only when the page it came with had room to spare: a full page's total has
+been seen to lag the ledger, so a ledger that ends exactly on a full page is
+confirmed by one more read — an empty page confirms the number, a grant
+behind it carries the run on. A run it could not follow to its end — a page
+that fails, or one longer than those eight pages — is left unsaid rather than
 printed short, because magpie shows any number it is given.
 
 <details>
@@ -69,9 +73,10 @@ a lagging total cannot settle a claimed day as `inactive`. The extra page is
 read at most once per check-in read, and a page that answers it with itself
 (the same rows again, or the same rows in another order) answers nothing: the
 day stays open and the answer is `failed`, the outcome magpie retries. A grant
-already on the first page is the answer itself, and costs no extra read.
-Asking for a bigger page doesn't help: the server answers `page_size=200`
-with 50.
+already on the first page is the answer itself, and the claim question costs
+no extra read (the streak walk above may still confirm a ledger that ends
+exactly on a full page). Asking for a bigger page doesn't help: the server
+answers `page_size=200` with 50.
 
 The ledger's own constants matter too: a grant's expiry is the `expire_at`
 each row carries, and the plugin reads that field (never `expire_days`). The

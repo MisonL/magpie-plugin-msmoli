@@ -90,6 +90,47 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- Rows a later page merged into one already in hand are counted by every
+  proof in the day walk, not just by the streak: the walk compared the
+  deduped rows against the server's `total`, read a finished ledger as one
+  it could not follow, and answered a claimed day with "账单未读完，数字偏低"
+  and an unclaimed day `failed` on every ask (measured: page 2 rewrote one
+  row, page 3 empty, the ledger read to its end).
+- A page the streak walk reads that repeats a row from the page before is
+  still a full page: the reader hands back only the rows it has not counted,
+  and the walk took that filtered length for the page's size, ending the run
+  on a full page whose total it accounted for instead of reading one more
+  page.
+- A page whose rows were all already known leaves the last counted page
+  standing for the streak: its size was overwritten before the all-known
+  branch, and a reordered page made the walk read a page with room to spare
+  where the counted page was full.
+- A launcher script's exec line written with an env assignment or `builtin`/
+  `command` in front (`FOO=1 exec …`, `builtin exec …`) is followed to the
+  binary it runs, and any other exec shape the text reader does not settle
+  (`trap 'exec …'`, an echoed usage line) leaves the launcher unresolved and
+  refused — the shim had been taken for the chain's bottom and its own
+  folder passed the --dir guard while the wrapped binary's config took the
+  write.
+- The write guards and the read-back's wrapper note name the binary the way
+  it was chosen: --magpie when the flag was given, 自动找到的 magpie when
+  discovery picked it — they said --magpie and advised removing a flag the
+  user never typed, which runs discovery again to the same binary.
+- A relative LOCALAPPDATA/ProgramFiles value no longer produces a Windows
+  install candidate: it would sit under the working folder and be resolved
+  there by both exists and spawn.
+- A plugin-auth.json that parses but is not the shape magpie writes (an
+  array, a string, a number) is reported as 不是 magpie 写的形状 instead of
+  "存在但读不出来（可能正在被写或已损坏）".
+- A child's stdout without a final newline and its stderr no longer run into
+  one line ("doneerror: …").
+- A folder named providers.json (or plugins.json, plugin-auth.json) no
+  longer counts as magpie's store: a --dir holding only that says no config
+  files, not a torn file.
+- A relative --magpie that does not exist is not read beside the working
+  folder: its failed realpath kept the relative spelling, and ./data in the
+  shell's folder was taken for the config directory instead of the installed
+  one.
 - A ledger page the day walk drops for a contradicted total no longer counts
   as read: the streak walk continues from the last page whose rows were
   counted, and the dropped page — which may hold yesterday's grant — is asked
