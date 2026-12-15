@@ -15750,12 +15750,14 @@ test("a long run of hex digits is read in linear time", { timeout: 60_000 }, () 
   // pass now. The bound is a backstop calibrated on the worst runner shape,
   // like the other timing guards: a loaded bun run measured 454 ms for the
   // 32768 pass (2026-12-07), still far from a quadratic arm, so 2 s keeps a
-  // loaded machine green and a lost linear pass red.
+  // loaded machine green and a lost linear pass red. Cpu time, not wall:
+  // another process on the machine must not fail this.
   for (const n of [16384, 32768]) {
     const page = "f".repeat(n) + "g!"
-    const started = performance.now()
+    const c0 = process.cpuUsage()
     testables.keyBody.test(page)
-    const ms = performance.now() - started
+    const spent = process.cpuUsage(c0)
+    const ms = (spent.user + spent.system) / 1000
     assert.ok(ms < 2000, `${n} hex digits took ${ms.toFixed(0)} ms`)
   }
   // the arm still answers as it did: a hex run of 11+ not followed by a
@@ -17487,20 +17489,26 @@ test("a grid is not lost behind a word of its own", () => {
 test("a megabyte of text is masked in roughly linear time", { timeout: 60_000 }, () => {
   // maskStructured, maskSep, maskCells, maskWide and maskKeys carry no size
   // guard of their own (maskSpaced, maskCut and maskCaps do): a response body
-  // inside MAX_BODY (256 KiB) all runs the chain, and cardText masks the whole
-  // text before cutting it to the card's width. The readings are linear in
-  // the text, so the cost has to stay proportional -- a quadratic one would
-  // pass a single fixed input and fail here.
+  // inside MAX_BODY (256 KiB) all runs the chain. This used to feed cardText,
+  // which bounds its window to WHAT_LEN before any of them runs -- the
+  // megabyte was cut to eight kilobytes and the assertion measured the cut.
+  // The pass itself is what has to stay proportional, and a quadratic arm
+  // shows against one input at a time: four times the text at linear cost is
+  // ~4x the time on any engine, so the two sizes are compared, cpu time only.
+  const cpuOf = (fn) => {
+    const c0 = process.cpuUsage()
+    fn()
+    const spent = process.cpuUsage(c0)
+    return (spent.user + spent.system) / 1000
+  }
   const rows = (n) => "token=ghp_AbCd1234EfGh5678IjKl9012MnOp3456\n".repeat(Math.ceil(n / 46)).slice(0, n)
-  const t0 = performance.now()
-  testables.cardText(rows(1024 * 1024), "")
-  const ms = performance.now() - t0
-  assert.ok(ms < 20_000, `1 MB of key rows took ${ms.toFixed(0)} ms`)
+  const small = cpuOf(() => testables.maskAll(rows(256 * 1024), true))
+  const big = cpuOf(() => testables.maskAll(rows(1024 * 1024), true))
+  assert.ok(big < 20_000, `1 MB of key rows took ${big.toFixed(0)} ms`)
+  assert.ok(big < Math.max(50, small * 6), `four times the text took ${big.toFixed(0)} ms against ${small.toFixed(0)} ms: not linear`)
   // mixed full width, the shape a proxied Chinese error page has
   const wide = (n) => "ＡｂＣｄ１２３４ＥｆＧｈ５６７８ＩｊＫｌ９０１２ｍｎｏｐ３４５６ ".repeat(1 + Math.floor(n / 48)).slice(0, n)
-  const t1 = performance.now()
-  testables.maskAll(wide(256 * 1024), true)
-  const ms2 = performance.now() - t1
+  const ms2 = cpuOf(() => testables.maskAll(wide(256 * 1024), true))
   assert.ok(ms2 < 20_000, `256 KB of full-width text took ${ms2.toFixed(0)} ms`)
 })
 
@@ -20858,4 +20866,209 @@ test("a sign-in reader that is not a function is not read as a missing sign-in",
     assert.equal(c.outcome, "failed", JSON.stringify(bad))
     assert.match(c.message, /登录信息读取失败/, `${JSON.stringify(bad)}: ${c.message}`)
   }
+})
+
+test("an echo written out one character at a time is still the key", () => {
+  // A server, or a log scrubber in front of it, that writes the echoed key as
+  // numeric entities, \u escapes or percent-encodings is not a substring of
+  // the key any more -- the fold below sees "&", "#", the digits and ";" as
+  // other characters -- and the whole key printed on the card. Measured: all
+  // three spellings reached the card and the terminal unmasked.
+  const token = "ms-abcd1234efgh5678ijkl"
+  const cp = (c) => c.codePointAt(0)
+  const spellings = {
+    entity: [...token].map((c) => `&#${cp(c)};`).join(""),
+    entityHex: [...token].map((c) => `&#x${cp(c).toString(16)};`).join(""),
+    unicode: [...token].map((c) => `\\u${cp(c).toString(16).padStart(4, "0")}`).join(""),
+    percent: [...token].map((c) => `%${cp(c).toString(16).padStart(2, "0")}`).join(""),
+  }
+  for (const [tag, body] of Object.entries(spellings)) {
+    for (const [door, out] of [
+      ["card", testables.cardText(`bad cookie m_session_id=${body}`, token)],
+      ["whole", testables.cardText(body, token)],
+      ["name", testables.nameText(`alice ${body}`, token)],
+    ]) {
+      assert.ok(!out.includes("&#") && !out.includes("\\u") && !out.includes("%6d"), `${tag}/${door}: an escape printed: ${JSON.stringify(out)}`)
+      assert.match(out, /ms-a…ijkl/, `${tag}/${door}: the key was not masked whole: ${JSON.stringify(out)}`)
+    }
+  }
+  // an entity that is not an echo is left as written
+  assert.match(testables.cardText("price &#169; unknown", token), /&#169;/)
+})
+
+test("a ledger stamp with a zone suffix still names its day", () => {
+  // The site's own spelling carries no zone ("2026-10-22 15:35:35"), but a
+  // server or a proxy rewriting timestamps may append one, or end the line
+  // with a CR. The T arm already accepted a zone; the space arm did not, and
+  // a row that is really today's was read as no day at all: the check-in
+  // answered "no credit landed today" over a ledger that held the grant.
+  for (const z of ["+08:00", "Z", "+0800"]) {
+    assert.equal(testables.onDay(`${today} 08:00:00${z}`, today), true, `space ${z}`)
+    assert.equal(testables.onDay(`${today}T08:00:00${z}`, today), true, `T ${z}`)
+  }
+  assert.equal(testables.onDay(`${today} 08:00:00\r`, today), true, "a CRLF line")
+  assert.equal(testables.onDay(`${today}T08:00:00\r`, today), true, "a CRLF line, T spelling")
+  // the refusals stay refusals
+  for (const s of [`${today} 24:99:00`, `${today}T09:5`, `${today} 09:00:00+8:0`, `${today} 09:0x`]) {
+    assert.equal(testables.onDay(s, today), false, s)
+  }
+})
+
+test("an international poll already carrying its site does not read the store again", async () => {
+  // The write-back's pre-check exists so a poll with nothing to learn does not
+  // take the store's lock. Its INTL arm tested only that a site was to be
+  // recorded, not that the sign-in already carried it, so every poll of an
+  // international account read the store again to write back the site it
+  // already had. Measured: two reads where the domestic test reads one.
+  testables.sites.clear()
+  const dir = tmpDir("msmoli-intlnowrite-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  try {
+    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+    const token = "ms-intlnowrite-0000-0000-0000-000000000032"
+    let reads = 0
+    const u = await withUrlFetch(
+      {
+        "/openapi/v1/magicubes/balance": bySite({ status: 401, body: {} }, { body: { success: true, data: { available_balance: 5 } } }),
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": bySite({ status: 401, body: {} }, { body: { success: true, data: { records: [] } } }),
+        "/api/v1/users/login/info": bySite({ status: 401, body: {} }, { body: { Code: 200, Success: true, Data: { NickName: "alice" } } }),
+      },
+      () =>
+        p.auth.usage(
+          async () => {
+            reads += 1
+            return { type: "api", key: token, accountId: "alice", site: INTL_ORIGIN }
+          },
+          { id: "msmoli" },
+          {},
+        ),
+    )
+    assert.equal(u.error, undefined, JSON.stringify(u))
+    assert.equal(reads, 1, `the site it carries is the site to record; a poll that learns nothing must not take the lock: ${reads}`)
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("a page whose total is spelled as a string still ends the day", async () => {
+  // A serialization change ("total": "60") was read as a contradicted ledger:
+  // the page was dropped, the grant on the next page never read, and the whole
+  // day answered "incomplete" -- for a full-page account, every day. An
+  // integer string is the number it spells; amount and balance have always
+  // taken decimal strings.
+  const dir = tmpDir("msmoli-totalstr-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  try {
+    const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async () => {} } } })
+    const token = "ms-totalstr-0000-0000-0000-000000000033"
+    const first = Array.from({ length: 50 }, (_, i) => spend(1, i + 1))
+    const second = [day(), ...Array.from({ length: 9 }, (_, i) => spend(1, i + 51))]
+    const real = globalThis.fetch
+    globalThis.fetch = async (url) => {
+      const u = new URL(url)
+      if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+      if (u.pathname.endsWith("/magicubes/balance")) return reply({ body: { success: true, data: { available_balance: 1 } } })
+      if (u.pathname.endsWith("/magicubes/transactions")) {
+        const n = Number(u.searchParams.get("page") ?? "1")
+        return reply({ body: { success: true, data: { page: n, page_size: 50, total: "60", records: n === 1 ? first : n === 2 ? second : [] } } })
+      }
+      return reply({ body: {} })
+    }
+    try {
+      const c = await p.auth.checkin(async () => ({ type: "api", key: token }))
+      assert.equal(c.outcome, "done", JSON.stringify(c))
+      assert.equal(c.credit, 200, JSON.stringify(c))
+    } finally {
+      globalThis.fetch = real
+    }
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("the off spelling and a one-element window list are read as written", () => {
+  // NFKC folds the full-width letters a Chinese IME produces, and the off test
+  // ran before the fold: "ＯＦＦ" fell through to the default window at a time
+  // nobody named. A one-element list holding the whole window
+  // ("["13:00-15:00"]") read as a single bound with no clock. And "24:00" as
+  // an end is midnight, not a bad time -- the documented 23:00 cap still
+  // holds it.
+  for (const v of ["ＯＦＦ", ["ＯＦＦ"], "off", ["off"]]) assert.equal(testables.windowOf({ checkinWindow: v }), null, JSON.stringify(v))
+  assert.deepEqual(testables.windowOf({ checkinWindow: ["13:00-15:00"] }), { start: 780, end: 900 })
+  assert.deepEqual(testables.windowOf({ checkinWindow: ["13:00", "15:00"] }), { start: 780, end: 900 })
+  assert.deepEqual(testables.windowOf({ checkinWindow: "22:00-24:00" }), { start: 1320, end: 1380 })
+  // a lone 24:00 is a start the cap cannot honour; the default stands
+  assert.deepEqual(testables.windowOf({ checkinWindow: "24:00" }), { start: 8 * 60 + 30, end: 10 * 60 })
+  assert.deepEqual(testables.windowOf({ checkinWindow: "24:30" }), { start: 8 * 60 + 30, end: 10 * 60 })
+})
+
+test("a response with neither body nor text is answered in Chinese", async () => {
+  // A host that injects its own fetch can hand back a partial Response, and
+  // the raw "res.text is not a function" TypeError is not one the failure
+  // readers classify: an internal English sentence reached the card.
+  const real = globalThis.fetch
+  globalThis.fetch = async () => ({ status: 200, headers: { get: () => null } })
+  try {
+    const u = await auth.usage(async () => ({ type: "api", key: "ms-noread-0000-0000-0000-000000000061" }))
+    assert.equal(u.error, "响应无法读取", JSON.stringify(u))
+    const c = await auth.checkin(async () => ({ type: "api", key: "ms-noread-0000-0000-0000-000000000062" }))
+    assert.equal(c.outcome, "failed", JSON.stringify(c))
+    assert.equal(c.message, "响应无法读取", JSON.stringify(c))
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("an empty HOME names no config file rather than one beside the process", (t) => {
+  // os.homedir() answers "" for a HOME that is set but empty (a stripped env,
+  // some service managers), and the join made ".config/magpie/msmoli.json" --
+  // a relative path resolved against whatever folder magpie was started in,
+  // which is not the user's config. The CLI's rooted() refuses a relative
+  // home; this is the plugin's half of it. Both spellings of "home" are set,
+  // as in the ~/.config test: HOME on POSIX, USERPROFILE on Windows.
+  const saved = { home: process.env.HOME, up: process.env.USERPROFILE, xdg: process.env.XDG_CONFIG_HOME, env: process.env.MAGPIE_MSMOLI_CONFIG }
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.XDG_CONFIG_HOME
+  process.env.HOME = ""
+  process.env.USERPROFILE = ""
+  try {
+    // Bun resolves homedir() once at startup and ignores HOME set afterwards;
+    // a runtime that cannot be made to answer "" is skipped with the reason,
+    // not silently passed.
+    if (homedir() !== "") {
+      t.skip(`this runtime does not read the home variables at call time (homedir() is ${JSON.stringify(homedir())})`)
+      return
+    }
+    assert.equal(testables.configPath(undefined), "", "no home, no file")
+    assert.equal(testables.configPath("/tmp/msmoli-cfg"), join("/tmp/msmoli-cfg", "msmoli.json"))
+  } finally {
+    if (saved.home === undefined) delete process.env.HOME
+    else process.env.HOME = saved.home
+    if (saved.up === undefined) delete process.env.USERPROFILE
+    else process.env.USERPROFILE = saved.up
+    if (saved.xdg === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = saved.xdg
+    if (saved.env === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved.env
+  }
+})
+
+test("a long run of invisible characters is masked in one pass", { timeout: 60_000 }, () => {
+  // The glued-run reader's head arm restarted its scan at every position when
+  // its lookahead failed: a run of 20,000 zero-width spaces with nothing
+  // key-shaped after it took 11.6 s of cpu here (the CLI's scrub, twenty
+  // thousand \x01s: 23.4 s). Anchored to the run's first character it takes
+  // milliseconds. cpu time, not wall: another process must not fail this.
+  const c0 = process.cpuUsage()
+  const out = testables.maskAll("​".repeat(20_000), true)
+  const spent = process.cpuUsage(c0)
+  const ms = (spent.user + spent.system) / 1000
+  assert.equal(out.length, 20_000, "the run is left as written")
+  assert.ok(ms < 5000, `a run of invisible characters took ${ms.toFixed(0)} ms`)
 })

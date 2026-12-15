@@ -6225,6 +6225,21 @@ test("a child's output of a hundred thousand control characters is scrubbed in o
     const text = out.join("\n")
     assert.ok(!text.includes(A), `令牌漏了：\n${text.slice(0, 300)}`)
     assert.match(text, /ms-a…5555/, `令牌该被掩：\n${text.slice(0, 300)}`)
+    // ...and the run of control characters with nothing key-shaped after it.
+    // The glued-run reader's second arm scans from every start when its
+    // lookahead fails, and a run at the end of the line is where that cost
+    // lives; with the key right behind the run the arm matched at its first
+    // position, so the shape above stayed fast while this one took minutes.
+    const t1 = process.cpuUsage()
+    const out2 = []
+    await main({
+      argv: ["--dir", dir, "--to-plugin", "--magpie", "/nonexistent"],
+      log: (s) => out2.push(s),
+      spawn: () => ({ status: 7, stdout: "", stderr: `bad ${"\x01".repeat(100_000)} refused` }),
+    })
+    const spent2 = process.cpuUsage(t1)
+    const ms2 = (spent2.user + spent2.system) / 1000
+    assert.ok(ms2 < 5000, `控制串后面没有键形字符时也要一次扫完，实际 ${Math.round(ms2)}ms CPU`)
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -8145,6 +8160,53 @@ test("a launcher whose target the text cannot settle is refused, not guessed", a
     }
   } finally {
     for (const d of dirs) rmSync(d, { recursive: true, force: true })
+  }
+})
+
+test("a launcher saved with CRLF line endings is followed like its LF twin", async () => {
+  // A Windows editor saves every line ending CRLF, and a here-document opened
+  // in that file never matched its own end word: the exec line after it was
+  // taken for body text, the script read as the chain's bottom, and the run
+  // was refused ("包装脚本"). The same script in LF is followed; the line
+  // break is not a different script.
+  const root = mkdtempSync(join(tmpdir(), "msmoli-crlf-"))
+  const real = mkdtempSync(join(tmpdir(), "msmoli-crlf-real-"))
+  try {
+    for (const folder of [root, real]) {
+      mkdirSync(join(folder, "data"), { recursive: true })
+      writeFileSync(join(folder, ".portable"), "")
+    }
+    writeFileSync(join(real, "magpie"), "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+    writeFileSync(join(real, "data", "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(real, "data", "plugin-auth.json"), JSON.stringify({}))
+    // a usage here-document in front of the real exec, every line CRLF
+    const usage = join(root, "usage")
+    writeFileSync(usage, `#!/bin/sh\r\ncat <<EOF\r\nmagpie - the agent runner.\r\nRun: magpie <command>\r\nEOF\r\nexec ${join(real, "magpie")} "$@"\r\n`, { mode: 0o755 })
+    // a body whose only exec is inside the here-document is still unresolved
+    const buried = join(root, "buried")
+    writeFileSync(buried, `#!/bin/sh\r\ncat <<EOF\r\nusage: exec /usr/bin/false\r\nEOF\r\nexit 1\r\n`, { mode: 0o755 })
+    for (const [tag, bin, want] of [["followed", usage, 0], ["buried", buried, 1]]) {
+      writeFileSync(join(real, "data", "plugin-auth.json"), JSON.stringify({}))
+      const out = []
+      let spawned = false
+      const code = await main({
+        argv: ["--dir", join(real, "data"), "--to-plugin", "--force", "--magpie", bin],
+        env: {},
+        home: root,
+        log: (s) => out.push(s),
+        spawn: () => {
+          spawned = true
+          writeFileSync(join(real, "data", "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: A } }))
+          return { status: 0, stdout: "", stderr: "" }
+        },
+      })
+      const text = out.join("\n")
+      assert.equal(code, want, `${tag}: ${text}`)
+      assert.equal(spawned, want === 0, `${tag}: ${text}`)
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+    rmSync(real, { recursive: true, force: true })
   }
 })
 
