@@ -6486,9 +6486,10 @@ const runnable = (bin, os, exists) =>
 // left unresolved rather than guessed: a target preceded by a flag
 // (`exec -a name /path`), and a target that is not a literal path
 // (`exec "$(command -v magpie)"`). A line that only looks like an exec — a
-// usage string, a heredoc body — is followed as if it were one; the guard
-// still refuses a mismatch and the read-back still says a wrapper was
-// involved, so the mistake lands on the side of asking.
+// usage string, a heredoc body, a one-line branch — is not followed as one
+// either: the line-start form does not read it, the wide scan marks the file
+// unsettled, and the caller refuses it with the --magpie pointer rather than
+// follow a target the text never named.
 const wrapperTarget = (bin) => {
   let path = bin
   const seen = new Set()
@@ -6825,8 +6826,10 @@ export async function main({
   // A file that parses but is not the shape magpie writes (an array, a
   // string, a bare null) is state we cannot read, not "nobody is signed in":
   // a login over it would add a second account over one we could not see.
+  // Both exits that say so — the literal null, and everything non-null — say
+  // it once: two spellings of one refusal drift apart when copied.
   if (authRaw === null || !shaped(authRaw)) {
-    if (authRaw === null && nullLiteral(join(dir, "plugin-auth.json"), exists)) {
+    if (authRaw !== null || nullLiteral(join(dir, "plugin-auth.json"), exists)) {
       log(`✗ ${showPath(dir, "plugin-auth.json")} 存在但不是 magpie 写的形状。`)
       log(`  不猜它的内容：先确认 magpie 正常，或备份后重试。`)
       statusNote()
@@ -6835,14 +6838,6 @@ export async function main({
     if (authRaw === null && oversizedConfig(join(dir, "plugin-auth.json"), exists)) {
       log(`✗ ${showPath(dir, "plugin-auth.json")} 超过 4 MiB，不像 magpie 写的配置（多半是被别的程序改写，或备份文件放错了位置），没有读取。`)
       log(`  确认文件内容，或从备份恢复后再试。`)
-      statusNote()
-      return 1
-    }
-    if (authRaw !== null) {
-      // parsed fine but is an array / string / number / boolean: a shape
-      // magpie does not write, not a torn file
-      log(`✗ ${showPath(dir, "plugin-auth.json")} 存在但不是 magpie 写的形状。`)
-      log(`  不猜它的内容：先确认 magpie 正常，或备份后重试。`)
       statusNote()
       return 1
     }
