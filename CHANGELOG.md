@@ -28,13 +28,24 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
-- A usage poll with nothing to write back (no new name, no INTL site, no site
-  to clear) no longer re-reads the host's sign-in store: the re-read takes the
-  store's lock, and it was paid on every ask only to learn there was nothing
-  to write.
-- The day walk tests a page's latest total against the count the page will
-  have once its own new rows are counted, the same number the walk reads on
-  the next pass.
+- A usage poll with nothing to write back (no new name, no INTL site the
+  sign-in does not already carry, no site to clear) no longer re-reads the
+  host's sign-in store: the re-read takes the store's lock, and it was paid on
+  every ask only to learn there was nothing to write. The INTL arm fired on
+  every international poll, so that account paid the lock on every ask.
+- The day walk checks a page's total at the merge point, before the page's new
+  rows are pushed: for a page with new rows the loop's own next pass re-decides
+  the day from the pushed count, and the branch the check exists for is the
+  page that adds nothing (every row already known), whose ending reads
+  `complete` off the day's proof. That page is the one a total still counting
+  rows has to reopen.
+- A run of control or invisible characters with nothing key-shaped after it is
+  read in one pass. The glued-run reader's head arm restarted its scan inside
+  the lookahead's check at every position, so 20,000 zero-width spaces took
+  11.6 s of cpu in the card's masking and 23.4 s in the CLI's scrub — quadratic
+  in the run, against a CLI that reads up to 16 MiB of child output. Anchored to
+  the run's first character the same input takes milliseconds, and the output is
+  byte-identical.
 - The CLI says one refusal for an unreadable `plugin-auth.json` shape from
   one place, not two spellings of the same words, and the launcher-following
   note now says what the code does (unresolved and refused, not followed).
@@ -100,6 +111,41 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- An echo of the key written one character at a time — numeric entities
+  (`&#109;`), `m` escapes or percent-encodings (`%6d`) — is masked
+  whole. The echo reader compared the text as written, so "&", "#", the
+  digits and ";" were other characters and the entire key reached the card
+  and the terminal; it now matches the decoded characters over the span each
+  escape is written in.
+- A ledger timestamp carrying a zone suffix (`2026-12-15 08:00:00+08:00`,
+  `…Z`, `…+0800`) or ending in a CR names its day. The `T` spelling already
+  accepted the zone; the space spelling — the site's own shape — did not, so
+  a grant that really was today's read as no day at all: the check-in said
+  "no credit landed today" and touched `login/info` for an account that had
+  already claimed.
+- A page whose `total` is spelled as a plain integer string (`"60"`) is the
+  number it spells, not a contradicted ledger. The string was dropped with
+  its whole page and the day answered "账单读取不完整" on every ask for a
+  full-page account, while a numeric total ended the day normally. Anything
+  else of another type (`"60.0"`, 5.5) is still the contradiction, and
+  amount and balance already took decimal strings.
+- A check-in window written `"ＯＦＦ"` (the full-width letters a Chinese IME
+  produces) is read as "off", and a one-element list holding the whole
+  window (`["13:00-15:00"]`) is read as the string spelling. Both used to
+  fall back to the default window, claiming at a time the user never named.
+  An end written `24:00` is midnight and is capped at 23:00 like any other
+  end past it.
+- A launcher saved with CRLF line endings is followed like its LF twin. Its
+  usage here-document never matched its own end word, the `exec` line after
+  it was swallowed as body text, and the run was refused ("包装脚本") where
+  the identical script in LF runs.
+- A response object with neither `body` nor `text()` (a host-injected
+  fetch) is answered "响应无法读取" instead of the internal English
+  `res.text is not a function`.
+- With `HOME` set but empty, the config path is no longer a relative
+  `.config/magpie/msmoli.json` resolved against magpie's working folder:
+  there is no config file to read, the same way the CLI refuses a relative
+  home.
 - The ledger and the balance are read in the key case the envelope already
   accepts: a body that spells its keys `Records`/`Total` (the login layer
   answers in Pascal case) read as an empty ledger, the card said "今日用 0 /
