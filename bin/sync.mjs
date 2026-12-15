@@ -6487,9 +6487,10 @@ const runnable = (bin, os, exists) =>
 // (`exec -a name /path`), and a target that is not a literal path
 // (`exec "$(command -v magpie)"`). A line that only looks like an exec — a
 // usage string, a heredoc body, a one-line branch — is not followed as one
-// either: the line-start form does not read it, the wide scan marks the file
-// unsettled, and the caller refuses it with the --magpie pointer rather than
-// follow a target the text never named.
+// either: a heredoc's body is skipped as text and only counts when it is the
+// sole place an exec appears, a line the line-start form does not read marks
+// the file unsettled, and the caller refuses it with the --magpie pointer
+// rather than follow a target the text never named.
 const wrapperTarget = (bin) => {
   let path = bin
   const seen = new Set()
