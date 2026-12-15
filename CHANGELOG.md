@@ -28,6 +28,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- A usage poll with nothing to write back (no new name, no INTL site, no site
+  to clear) no longer re-reads the host's sign-in store: the re-read takes the
+  store's lock, and it was paid on every ask only to learn there was nothing
+  to write.
+- The day walk tests a page's latest total against the count the page will
+  have once its own new rows are counted, the same number the walk reads on
+  the next pass.
+- The CLI says one refusal for an unreadable `plugin-auth.json` shape from
+  one place, not two spellings of the same words, and the launcher-following
+  note now says what the code does (unresolved and refused, not followed).
 - The terminal masks a base64 body with `+` or `=` past the shape readers'
   bound whole, instead of masking only its first part.
 - A long lowercase run with no word's vowel share is treated as a key.
@@ -117,10 +127,16 @@ All notable changes to this project are documented here. The format follows
   "the ledger failed".
 - The ledger failure reason is cut to 80 characters before it enters the
   card's one line; a 300-character message printed whole ran the line past
-  the card's own fields.
-- The CLI says one refusal for an unreadable `plugin-auth.json` shape from
-  one place, not two spellings of the same words, and the launcher-following
-  note now says what the code does (unresolved and refused, not followed).
+  the card's own fields. The server's own words take the same bound.
+- A provider container that is an array is replaced, not written through:
+  `typeof []` is "object", the entry became a non-index property, and a host
+  that round-trips its config through JSON lost the provider's entry with no
+  sign. An entry that is an array is replaced the same way, and a provider
+  name of nothing but blanks falls back to the default name instead of
+  showing a blank label.
+- A sign-in reader that is not a function is answered as a failed read
+  ("登录信息读取失败，稍后再试"), not as a missing sign-in: a host that handed
+  over its reader wrongly used to tell a signed-in user to sign in again.
 - Rows a later page merged into one already in hand are counted by every
   proof in the day walk, not just by the streak: the walk compared the
   deduped rows against the server's `total`, read a finished ledger as one
