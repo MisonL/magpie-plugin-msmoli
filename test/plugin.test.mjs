@@ -11746,6 +11746,188 @@ test("a row rewritten across pages still lets the server's total end the run", a
   }
 })
 
+test("a merged row no longer leaves a finished ledger marked short", async () => {
+  // dayRows counts a row merged into one already in hand (same id, new
+  // numbers) in `merged` — the server's total counts it, the deduped rows do
+  // not — but every proof in the walk compared all.length + firstDupes
+  // against the total. The walk read the finished ledger as one it could not
+  // follow: the claimed day said "账单未读完，数字偏低".
+  const token = "ms-mergedproof-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` }))]
+  const second = [{ ...spend(5, 1, today), id: "s48" }, { ...spend(1, 1, today), id: "s49" }]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    return reply({ body: { success: true, data: { total: 52, records: n === 1 ? first : n === 2 ? second : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.outcome, "done", JSON.stringify(c))
+    assert.doesNotMatch(c.message, /账单未读完/, `a finished ledger was called short: ${JSON.stringify(c)}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("an unclaimed day whose page merged a row is not left failed", async () => {
+  // the same missing count on the unclaimed path answered failed on every
+  // ask — the host retries a failed day every half hour, forever.
+  const token = "ms-mergedproof2-1111-2222-3333-444444444444"
+  const first = Array.from({ length: 50 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` }))
+  const second = [{ ...spend(5, 1, today), id: "s49" }, { ...spend(1, 1, today), id: "s50" }]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    return reply({ body: { success: true, data: { total: 52, records: n === 1 ? first : n === 2 ? second : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.notEqual(c.outcome, "failed", `a finished ledger was called incomplete: ${JSON.stringify(c)}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a page that repeats a row from the page before is still a full page for the streak", async () => {
+  // ledgerReader hands back only the rows it has not counted (the overlap a
+  // shifting window leaves is filtered), so its length is one short of the
+  // page the server sent. streakOf read that filtered length as the page
+  // size: a full page looked like a page with room to spare and ended the
+  // run there — the very "full page reads one more" rule lost on this path.
+  const records = [day()]
+  let reads = 0
+  const readPage = async () => {
+    reads += 1
+    if (reads === 1) {
+      const more = [day({ gmt_created: daysBack(1) }), ...Array.from({ length: 48 }, () => spend(0, 1, today))]
+      more.pageRows = 50
+      more.said = 50
+      return more
+    }
+    if (reads === 2) return [day({ gmt_created: daysBack(2) })]
+    return []
+  }
+  const n = await streakOf(records, today, 50, readPage, Infinity)
+  assert.equal(n, 3, `the filtered length ended the walk early: ${n}`)
+  assert.equal(reads, 3, `reads ${reads}`)
+})
+
+test("a ledger page that overlaps the page before is still a full page for the streak", async () => {
+  // end to end through ledgerReader: the reader filters the row that repeated
+  // the page before out of `fresh`, and the filtered length alone read as a
+  // page with room to spare — the full page's one-more-page rule was skipped
+  // and the run behind it was cut (measured: 2 where the ledger held 3).
+  const token = "ms-pageoverlap-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` }))]
+  const second = [
+    first[49],
+    day({ gmt_created: daysBack(1) }),
+    ...Array.from({ length: 48 }, (_, i) => ({ ...spend(1, 1, daysBack(1)), id: `u${i}` })),
+  ]
+  const third = [day({ gmt_created: daysBack(2) })]
+  const pages = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    pages.push(n)
+    const body =
+      n === 1
+        ? { success: true, data: { total: 50, records: first } }
+        : n === 2
+          ? { success: true, data: { total: 99, records: second } }
+          : { success: true, data: { total: 100, records: n === 3 ? third : [] } }
+    return reply({ body })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 3, `the overlapping page cut the run: ${JSON.stringify(c)}`)
+    assert.ok(pages.includes(3), `the page behind the full one was not read: ${pages.join(", ")}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("an all-known page does not change the last counted page's size for the streak", async () => {
+  // a page whose rows are all already known adds nothing and leaves the last
+  // counted page standing — the comment says so — but lastPageRows was
+  // assigned before that branch: a reordered 10-row page overrode the full
+  // page's 50, the streak's end rule read a page with room to spare and
+  // stopped before the page holding yesterday's grant.
+  const token = "ms-allknown-1111-2222-3333-444444444444"
+  const first = [day(), ...Array.from({ length: 49 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` }))]
+  const reordered = first.slice(0, 10).reverse()
+  const third = [day({ gmt_created: daysBack(1) })]
+  const pages = []
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    pages.push(n)
+    const body =
+      n === 1
+        ? { success: true, data: { records: first } }
+        : n === 2
+          ? { success: true, data: { total: 50, records: reordered } }
+          : { success: true, data: { total: 50, records: n === 3 ? third : [] } }
+    return reply({ body })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.streak, 2, `the all-known page cut the run: ${JSON.stringify(c)}`)
+    assert.ok(pages.includes(3), `the confirming page was not read: ${pages.join(", ")}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a total under the rows is refuted, not an end, for the streak", async () => {
+  // held > total used to return the run at once. The ledger is contradicting
+  // itself there; the walk now treats the number as refuted and reads on —
+  // the page behind it still holds the day before yesterday's grant.
+  const rows = [day(), day({ gmt_created: daysBack(1) })]
+  let reads = 0
+  const readPage = async () => {
+    reads += 1
+    if (reads === 1) return [day({ gmt_created: daysBack(2) })]
+    return []
+  }
+  const n = await streakOf(rows, today, 1, readPage, Infinity)
+  assert.equal(n, 3, `a refuted total ended the run: ${n}`)
+  assert.equal(reads, 2, `reads ${reads}`)
+})
+
+test("a broken time stamp does not end the day walk as an older row", async () => {
+  // dayOf went through stampDay this round; a row whose day part reads as a
+  // real day but whose time is garbage is not "older than today" — the day
+  // walk read it as one and stopped at page 1, missing the grant on page 2.
+  const token = "ms-brokentime2-1111-2222-3333-444444444444"
+  const first = [
+    ...Array.from({ length: 49 }, (_, i) => ({ ...spend(1, 1, today), id: `s${i}` })),
+    { ...spend(1, 1, daysBack(2) + "Tgarbage"), id: "bad" },
+  ]
+  const second = [day()]
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    const n = Number(u.searchParams.get("page"))
+    return reply({ body: { success: true, data: { total: 51, records: n === 1 ? first : n === 2 ? second : [] } } })
+  }
+  try {
+    const c = await auth.checkin(async () => ({ type: "api", key: token }))
+    assert.equal(c.outcome, "done", `the malformed stamp ended the walk: ${JSON.stringify(c)}`)
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
 test("a stamp with a valid day but a broken time is not a day the run counts", async () => {
   // onDay has refused "…Tgarbage" and "…T9garbage" since rounds 13–14; the
   // streak's own day readers looked only at the first ten characters, so the

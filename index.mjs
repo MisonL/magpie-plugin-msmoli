@@ -7303,6 +7303,11 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // counts them, the deduped rows do not — page one's repeats are
   // `firstDupes`, and these are the same count for the pages after it
   let merged = 0
+  // rows the server counted: `total` is printed beside the pages as sent, so
+  // the deduped `all` alone falls short by page one's repeats (`firstDupes`)
+  // and by the rows later pages merged into one already in hand (`merged`).
+  // Every comparison against `total` in this walk goes through this count.
+  const counted = () => all.length + firstDupes + merged
   // A page seen before is the page number being ignored, and a row seen before
   // is the server shifting its window between reads: the same grant then sits
   // at the bottom of one page and the top of the next, and summing both
@@ -7401,7 +7406,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   const dayProven = () =>
     dayDone &&
     !claimOpen &&
-    (endedByOlder || (!contradicted && !totalGrew && total !== null && all.length + firstDupes === total))
+    (endedByOlder || (!contradicted && !totalGrew && total !== null && counted() === total))
   for (;;) {
     const older = rows.some((r) => {
       const s = dayOf(r)
@@ -7415,7 +7420,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // The number the page printed beside its rows is the whole ledger's
       // count: when the rows in hand already account for it, there is no next
       // page to read for the day's numbers, whether this page was full or not.
-      else if (!contradicted && total !== null && all.length + firstDupes >= total) dayDone = true
+      else if (!contradicted && total !== null && counted() >= total) dayDone = true
     }
     // A full page with no `total` that the walk stopped reading (the page cap,
     // the budget) is a truncation, not an end: the ledger may continue past
@@ -7442,7 +7447,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // a `total` below the rows beside it is the ledger contradicting itself:
     // it proves neither "this is the end" nor "there is more", so the page is
     // walked on like a short page with no total at all
-    if (!dayDone && rows.length < PAGE_SIZE && !contradicted && (total === null || all.length + firstDupes >= total)) dayDone = true
+    if (!dayDone && rows.length < PAGE_SIZE && !contradicted && (total === null || counted() >= total)) dayDone = true
     if (dayDone) {
       // A near-running grant must have landed within the last 24 hours, so it
       // sits in yesterday's rows or today's. Another page is worth reading
@@ -7456,7 +7461,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // not that proof: measured, a page boundary right after a yesterday
       // spend left a still-running grant on the next page that such a total
       // did not know about, and the countdown pointed a day late.
-      const accounted = !contradicted && total !== null && all.length + firstDupes >= total
+      const accounted = !contradicted && total !== null && counted() >= total
       const provedEnd = accounted && rows.length < PAGE_SIZE
       // a total the rows do not account for is not an end: a page of ten rows
       // beside a total of a hundred left the walk there and called it
@@ -7464,7 +7469,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // total that lagged by one page kept its old number and did the same.
       // It proves neither "this is the end" nor "there is more", so the walk
       // reads on, bounded by the page cap and the budget, and stops as a floor.
-      const totalUnreliable = !contradicted && (totalGrew || (total !== null && all.length + firstDupes !== total))
+      const totalUnreliable = !contradicted && (totalGrew || (total !== null && counted() !== total))
       // (a FULL page whose total the rows account for is no end for the scan:
       // the server's total has been seen to lag the ledger, so it can equal a
       // full page's rows while a yesterday grant that expires sooner sits on
@@ -7649,13 +7654,13 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       }
       // the number grew past the one the rows in hand already accounted for:
       // that earlier number was not the ledger's end
-      if (total !== null && pageTotal.said > total && !contradicted && all.length + firstDupes >= total) totalGrew = true
+      if (total !== null && pageTotal.said > total && !contradicted && counted() >= total) totalGrew = true
       total = pageTotal.said
       // a total printed after the day was "proven" can still say more rows
       // exist: the page before it lagged, and the walk that trusted that
       // number stopped on a short page while the rest of today sat on the
       // next one. A page older than the day is proof on its own.
-      if (dayDone && !endedByOlder && total > all.length + firstDupes + raw.length) dayDone = false
+      if (dayDone && !endedByOlder && total > counted() + raw.length) dayDone = false
     }
     // an empty page is the end of the ledger, or — with a `total` still
     // counting rows — the server saying two things at once; no page after it
@@ -7672,8 +7677,8 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // its `!raw.length` test was written for that shared context; inside the
       // empty arm it is always true)
       complete = !raw.length
-        ? dayDone || total === null || (total !== null && all.length + firstDupes >= total)
-        : !claimOpen && (dayDone || (total !== null && all.length + firstDupes >= total))
+        ? dayDone || total === null || (total !== null && counted() >= total)
+        : !claimOpen && (dayDone || (total !== null && counted() >= total))
       // an empty page is the end of the ledger: no running grant can follow it.
       // A repeated page is the server ignoring the page number — the rows are
       // the ones already read, and a grant older than them (which runs 24 hours
@@ -7691,7 +7696,6 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // clamping has not been seen, and a page that is not the one asked for
     // cannot be read as the answer anyway.)
     seenPages.add(stamp)
-    lastPageRows = raw.length
     // a row seen before is skipped; the same aggregate with new numbers is not
     // "fresh" — it is the row in hand, updated
     const fresh = []
@@ -7740,9 +7744,14 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // the answer to the check-in's extra page either — a window that
       // shifted under the walk shows rows it has, not a ledger with no grant
       // in it — so `claimOpen` keeps the day a floor here too.
-      complete = !claimOpen && (dayDone || (total !== null && all.length + firstDupes >= total))
+      complete = !claimOpen && (dayDone || (total !== null && counted() >= total))
       break
     }
+    // this page's rows are counted: the last-counted-page size moves to it.
+    // (assigned here, not before the all-known branch above — that page adds
+    // nothing and leaves the last counted page standing, the comment on
+    // lastPageRows says so)
+    lastPageRows = raw.length
     // the page-end proof asks the page that the server sent, not the rows this
     // walk counted: one repeat on a full page left 49 counted rows, "less than
     // 50" read as room to spare, and the rest of the ledger — today's grant
@@ -7864,8 +7873,8 @@ const stampDay = (stamp) => {
     // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800")
     return /^(?:Z|[+-]\d{2}:?\d{2})?$/.test(rest.slice(m[0].length)) ? day : null
   }
-  if (/^[ \t 　]+\d/.test(stamp.slice(10))) {
-    const m = /^[ \t 　]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(stamp.slice(10))
+  if (/^[ \t\u00a0\u3000]+\d/.test(stamp.slice(10))) {
+    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?$/.exec(stamp.slice(10))
     if (!m) return null
     const mi = +m[2]
     const ss = m[3] === undefined ? 0 : +m[3]
@@ -7965,7 +7974,7 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0, last
     daysWithGrant(more, days)
     records = more
     held += more.length
-    lastLen = more.length
+    lastLen = typeof more.pageRows === "number" ? more.pageRows : more.length
   }
 }
 
@@ -8028,6 +8037,9 @@ const ledgerReader = (profile, token, deadline, from = 1, first = null, seenPage
       // thrown away (round 19, measured: streak 3 where the ledger held 4).
       const said = totalOf(body, rows).said
       fresh.said = said !== null && said < counted.size ? null : said
+      // the page as sent, before the overlap filter: full/room-to-spare is a
+      // fact about the page the server answered, not about the filtered rows
+      fresh.pageRows = rows.length
       return fresh
     } catch (e) {
       // a 401 the gate confirmed is the token refused; the walk still gives up
