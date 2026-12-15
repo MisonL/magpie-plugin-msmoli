@@ -20679,8 +20679,183 @@ test("a long failure reason is cut before it reaches the day line", async () => 
     const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
     const d = u.windows[0].display
     assert.match(d, /账单未读完/, `the walk did not finish: ${d}`)
-    assert.ok(!d.includes("z".repeat(150)), `the reason reached the card uncut: ${d.length} characters`)
+    assert.ok(d.includes("z".repeat(80)), `the reason is cut to 80: ${d.length} characters`)
+    assert.ok(!d.includes("z".repeat(81)), `the reason is not cut past 80: ${d.length} characters`)
   } finally {
     globalThis.fetch = real
+  }
+  // the server's own words take the same bound — two doors, one line
+  const real2 = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const p = new URL(url)
+    if (p.pathname.endsWith("/balance")) return reply({ body: { success: true, data: { available_balance: 5 } } })
+    if (p.searchParams.get("page") === "1") return reply({ body: { success: true, data: { records: first } } })
+    return reply({ status: 500, body: { success: false, message: "y".repeat(300) } })
+  }
+  try {
+    const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+    const d = u.windows[0].display
+    assert.match(d, /账单未读完/, `the walk did not finish: ${d}`)
+    assert.ok(d.includes("y".repeat(80)), `the server's words are cut to 80: ${d.length} characters`)
+    assert.ok(!d.includes("y".repeat(81)), `the server's words are not cut past 80: ${d.length} characters`)
+  } finally {
+    globalThis.fetch = real2
+  }
+})
+
+// ---- Round twenty-five: the config container that cannot hold an id, the
+// sign-in reader that is not one, the write-back's own shape, and the store
+// read a poll with nothing to learn should not pay for.
+
+test("a provider container that cannot hold an id is replaced, arrays included", async () => {
+  // `typeof []` is "object", so an array passed the container check and the
+  // entry was written onto it as a non-index property: a host that round-trips
+  // its config through JSON lost the `msmoli` entry entirely. The same class
+  // of input (a string, a number) was fixed here once; an array is one of it.
+  for (const provider of [[], ["a"]]) {
+    const cfg = { provider }
+    await hooks.config(cfg)
+    const seen = JSON.parse(JSON.stringify(cfg))
+    assert.deepEqual(seen.provider.msmoli, { name: "ModelScope 魔粒" }, `an array container is no container: ${JSON.stringify(cfg)}`)
+  }
+  // an entry that is an array is not an entry to spread either: `...["x", "y"]`
+  // put the index keys into the entry beside the name
+  const cfg = { provider: { msmoli: ["x", "y"] } }
+  await hooks.config(cfg)
+  assert.deepEqual(cfg.provider.msmoli, { name: "ModelScope 魔粒" }, JSON.stringify(cfg))
+})
+
+test("a provider name of blanks is no name to keep", async () => {
+  // "   " is truthy, so a blank name was kept and the card showed an empty
+  // label. A name nothing can read is not a user's name to leave alone.
+  const cfg = { provider: { msmoli: { name: "   " } } }
+  await hooks.config(cfg)
+  assert.equal(cfg.provider.msmoli.name, "ModelScope 魔粒")
+})
+
+test("a ledger whose rows are renamed with its keys fails rather than settling", async () => {
+  // The key case is read at the data layer; a row renamed with it is no row
+  // this walk can read, and the answer must be a failure — never `inactive`,
+  // which settles the day.
+  const body = { body: { Code: 200, Success: true, Data: { Records: [{ GmtCreated: today, Type: "EARN", TotalAmount: 200 }], Total: 1 } } }
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { Code: 200, Success: true, Data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": body,
+    },
+    async () => auth.usage(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.equal(u.error, undefined, `the balance stands (${u.error})`)
+  assert.match(u.windows[0].display, /账单格式不认识/, `a row we cannot read is not an empty day: ${u.windows[0].display}`)
+  const r = await withFetch(
+    {
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": body,
+      "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+    },
+    async () => auth.checkin(async () => ({ type: "api", key: "ms-test" })),
+  )
+  assert.equal(r.outcome, "failed", `a renamed row must not settle the day: ${JSON.stringify(r)}`)
+})
+
+test("the sign-in wait's cancel listener is removed once the wait is over", async () => {
+  // The race attaches a listener to the host's signal; every read's own
+  // attach is paired with a remove in its finally, and this one has to be too
+  // — a poll per few minutes on a long-lived signal must not accumulate.
+  const ac = new AbortController()
+  let adds = 0
+  let removes = 0
+  const inner = ac.signal
+  const sig = {
+    get aborted() {
+      return inner.aborted
+    },
+    addEventListener: (type, fn, opts) => {
+      adds += 1
+      inner.addEventListener(type, fn, opts)
+    },
+    removeEventListener: (type, fn) => {
+      removes += 1
+      inner.removeEventListener(type, fn)
+    },
+  }
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+    },
+    async () => auth.usage(async () => ({ type: "api", key: "ms-test" }), { id: "msmoli" }, { signal: sig }),
+  )
+  assert.equal(u.error, undefined, JSON.stringify(u))
+  assert.ok(adds >= 1, `the wait attached its listener: ${adds}`)
+  assert.equal(adds, removes, `every attach is paired with a remove: ${adds} adds, ${removes} removes`)
+})
+
+test("a usage poll with nothing to write back does not read the store again", async () => {
+  // rememberAccountFields re-reads the host's sign-in before deciding whether
+  // there is anything to write, and that read takes the store's lock. With no
+  // name to set, no INTL site to record and no site to clear, the poll paid
+  // for a lock on every ask and then wrote nothing.
+  const dir = tmpDir("msmoli-nowrite-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const writes = []
+  const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async (o) => writes.push(o) } } })
+  let reads = 0
+  const u = await withFetch(
+    {
+      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+      "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
+    },
+    async () =>
+      p.auth.usage(
+        async () => {
+          reads += 1
+          return { type: "api", key: "ms-nowrite-0000-0000-0000-000000000031", accountId: "alice", site: "" }
+        },
+        { id: "msmoli" },
+        {},
+      ),
+  )
+  assert.equal(u.error, undefined, JSON.stringify(u))
+  assert.equal(writes.length, 0, "nothing to write")
+  assert.equal(reads, 1, `a poll with nothing to learn does not take the store's lock: ${reads} reads`)
+})
+
+test("each account's write-back names the provider's own path", async () => {
+  // The host scopes each account's hooks to that account, and auth.set takes
+  // { path: { id }, body }: the id is what addresses the provider's entry, and
+  // no test had ever read it. Two accounts write two entries, one path.
+  const dir = tmpDir("msmoli-path-")
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  const writes = []
+  const p = await MsmoliPlugin({ directory: dir, client: { auth: { set: async (o) => writes.push(o) } } })
+  const real = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    const u = new URL(url)
+    if (u.pathname.endsWith("/login/info")) return reply({ body: { Code: 200, Success: true, Data: { NickName: "alice" } } })
+    return reply({ body: { success: true, data: { records: [day()] } } })
+  }
+  try {
+    const t1 = "ms-path-0000-0000-0000-000000000041"
+    const t2 = "ms-path-0000-0000-0000-000000000042"
+    await p.auth.checkin(async () => ({ type: "api", key: t1 }))
+    await p.auth.checkin(async () => ({ type: "api", key: t2 }))
+    assert.equal(writes.length, 2, `one write per account: ${JSON.stringify(writes)}`)
+    for (const w of writes) assert.deepEqual(w.path, { id: "msmoli" }, JSON.stringify(w.path))
+    assert.deepEqual(writes.map((w) => w.body.key).sort(), [t1, t2].sort(), JSON.stringify(writes))
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a sign-in reader that is not a function is not read as a missing sign-in", async () => {
+  // `Promise.resolve().then(getAuth)` passes a non-function through and answers
+  // undefined: signInFacts read it as no token, and the card told a signed-in
+  // user to sign in again. A host bug or an old host is not the user's state.
+  for (const bad of [5, "x", {}]) {
+    const u = await auth.usage(bad)
+    assert.equal(u.error, "登录信息读取失败，稍后再试", `${JSON.stringify(bad)}: ${JSON.stringify(u)}`)
+    const c = await auth.checkin(bad)
+    assert.equal(c.outcome, "failed", JSON.stringify(bad))
+    assert.match(c.message, /登录信息读取失败/, `${JSON.stringify(bad)}: ${c.message}`)
   }
 })

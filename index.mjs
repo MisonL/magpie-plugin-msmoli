@@ -730,7 +730,7 @@ const text = (value, max = 120) => {
 // token is split out before the length cut: a server (or a proxy in front of
 // it) that echoes the session back would otherwise put it on the card whole,
 // and a cut token is no longer one to split() on.
-const saidOf = (body, token) => cardText(body?.message ?? body?.Message ?? body?.msg ?? body?.code ?? "", token, 120)
+const saidOf = (body, token, max = 120) => cardText(body?.message ?? body?.Message ?? body?.msg ?? body?.code ?? "", token, max)
 
 const dataOf = (body) => body?.data ?? body?.Data ?? {}
 
@@ -757,7 +757,9 @@ const recordsOf = (body) => {
   const data = dataObjectOf(body, "账单格式不认识：没有 data")
   // a ledger that renamed the key to `Records` for the login layer's own
   // spelling is read the same way, and the lower-case key wins when both are
-  // there. The envelope is read in both cases too (okOf, dataObjectOf) — the
+  // there — unless it is null, which `??` reads as absent the way dataOf and
+  // dataObjectOf do, so `records: null` beside a `Records` list reads the
+  // list. The envelope is read in both cases too (okOf, dataObjectOf) — the
   // login API really answers in Pascal case — and a record list this plugin
   // did not look at read as an empty ledger, which is the answer that settles
   // the day (`inactive`). A body that changed the rows as well still fails
@@ -6836,6 +6838,25 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
       return undefined
     }
   }
+  // Nothing can be written without one of the three facts this function exists
+  // for: a name to set, an INTL site to record, or a site to clear once the
+  // probe found the domestic one. Read from the copy the hook started with —
+  // the decision is re-made on the fresh copy below when there is something to
+  // write — so a poll that has nothing to learn does not take the store's lock
+  // just to learn that. A read that throws leaves the decision to the guarded
+  // reads below, which report a failed write instead.
+  const name0 = learned?.name ?? ""
+  const site0 = learned?.profile?.site === INTL.site ? INTL.site : ""
+  let mayWrite = true
+  try {
+    mayWrite =
+      (Boolean(name0) && auth?.accountId !== name0) ||
+      Boolean(site0) ||
+      (Boolean(learned?.probeDone) && typeof auth?.site === "string" && auth.site !== "")
+  } catch {
+    mayWrite = true
+  }
+  if (!mayWrite) return
   if (typeof getAuth === "function") {
     try {
       // The read is host I/O like the write: it takes the same store lock and
@@ -7360,16 +7381,18 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
   // a total printed after the day was "proven" can still say more rows exist:
   // the page before it lagged, and the walk that trusted that number stopped
   // on a short page while the rest of today sat on the next one. The count it
-  // is tested against has to be the rows the server counted — so the test
-  // runs where that count is final: once the page is merged, or at once for
-  // one that adds nothing (empty, a repeat, every row known). Tested before
-  // the merge as counted() + raw.length it counted rows this page had not
-  // counted yet: a page of repeats added none of them, the threshold read one
-  // short, and a day stayed proven over a total that still counted a row
-  // (round 24, measured: 50 rows / total 50, one known row beside a total of
-  // 51, and the card's numbers left a floor).
-  const reopenIfMore = () => {
-    if (dayDone && !endedByOlder && total !== null && total > counted()) dayDone = false
+  // is tested against has to be the rows the server counted, this page's own
+  // new rows included — `added` is what the page will have pushed by the time
+  // the walk reads on (its caller passes the rows still in `fresh`), so a
+  // page of repeats adds none of them and a page of new rows adds all of
+  // them. Tested before the page's rows were counted at all it read the
+  // threshold one page short, and a day stayed proven over a total that still
+  // counted a row (round 24, measured: 50 rows / total 50, one known row
+  // beside a total of 51, and the card's numbers left a floor); tested after
+  // the merge that counted() alone answers, but the push below has not
+  // happened yet when the page is decided (round 25).
+  const reopenIfMore = (added = 0) => {
+    if (dayDone && !endedByOlder && total !== null && total > counted() + added) dayDone = false
   }
   // whether the countdown's scan reached the point where no running grant can
   // follow (a page holding nothing from yesterday or today). The numbers can
@@ -7611,7 +7634,7 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
       // the page's own words are kept for the floor: a later page that met a
       // dead link, risk control or a service fault used to leave the same
       // "ledger not read to its end" and nothing else
-      reason = res.status === 403 && riskShaped(got.body) ? RISK : saidOf(got.body, token) || `HTTP ${res.status}`
+      reason = res.status === 403 && riskShaped(got.body) ? RISK : saidOf(got.body, token, 80) || `HTTP ${res.status}`
       if (dayProven()) complete = true
       break
     }
@@ -7768,9 +7791,10 @@ async function dayRows(profile, token, day, first, deadline, body, { expiry = tr
     // filter compared against a snapshot), and a replaced row's new spelling
     // joins it for the pages after
     for (const k of added) seenRows.add(k)
-    // this page's rows are counted now (or it added none of them): the total's
-    // "more to read" is answered against the count the server keeps
-    reopenIfMore()
+    // this page's new rows are counted by the push below; the total's "more to
+    // read" is answered against the count the server will have kept once they
+    // are (an empty or all-known page adds none: fresh is empty there)
+    reopenIfMore(fresh.length)
     if (!fresh.length && !changed) {
       // every row on this page was already counted: the rows are not growing,
       // and reading on would not change the numbers. That is a fact about the
@@ -7849,7 +7873,9 @@ const totalOf = (body, rows) => {
   const data = dataObjectOf(body, "账单格式不认识：没有 data")
   // the same key case as recordsOf: `Total` beside `Records` is the reading
   // the envelope already accepts, and a total this walk did not see would be
-  // a number at the card's floor where the server printed one
+  // a number at the card's floor where the server printed one. A lower-case
+  // `total: null` counts as absent (`??`, the reader rule dataOf uses), so a
+  // `Total` beside it is read.
   const n = data.total ?? data.Total
   // a total below the rows it is printed beside is the ledger contradicting
   // itself; neither number can be trusted to say whether the page is whole.
@@ -8219,6 +8245,12 @@ export async function MsmoliPlugin(input) {
         const deadline = monoNow() + CHECKIN_BUDGET_MS
         let auth, token, facts
         try {
+          // `Promise.resolve().then(getAuth)` passes a non-function through and
+          // answers undefined, which signInFacts reads as no token: a host that
+          // handed over its reader wrongly was answered "没有登录信息，请先登录",
+          // sending a signed-in user to the wrong place. A reader that cannot
+          // be called is a failed read, not a missing sign-in.
+          if (typeof getAuth !== "function") return { outcome: "failed", message: noTokenMessage({ threw: true }) }
           const got = await bounded(Promise.resolve().then(getAuth), deadline - monoNow())
           if (got === BOUNDED) return { outcome: "failed", message: "读取登录信息超时，稍后自动重试" }
           auth = got
@@ -8831,11 +8863,17 @@ export async function MsmoliPlugin(input) {
         if (cancelled()) return { error: "用量查询已取消", signIn: "" }
         let auth, token, facts
         try {
+          // the same rule as the check-in's: a reader that is not a function is
+          // a failed read, and `Promise.resolve().then(getAuth)` would have
+          // answered it as an empty sign-in
+          if (typeof getAuth !== "function") return { error: noTokenMessage({ threw: true }, { usage: true }), signIn: "" }
           // a cancel that lands while the host's own store is answering must
           // not keep this poll out the rest of its budget: the answer it would
           // feed is already discarded. The wait races the signal's abort the
           // way the reads below race it; a signal that cannot be listened to
-          // is answered by the checkpoints before and after the wait, as before.
+          // is answered by the start check (before the wait) and by the budget
+          // exit after it — that exit does not read the flag again, because a
+          // poll cancelled by then has nobody left to read its answer.
           let off = () => {}
           const cancelledWait = new Promise((resolve) => {
             const fire = () => resolve(CANCELLED)
@@ -9150,18 +9188,23 @@ export async function MsmoliPlugin(input) {
       // error — the plugin still appears, just without a name, and there is no
       // sign of what went wrong. `??=` guards only null/undefined, not "", 0, or
       // false; a container that cannot hold an id has nothing worth keeping, so
-      // the whole thing is replaced.
-      if (!config || typeof config !== "object") config = {}
-      if (!config.provider || typeof config.provider !== "object") config.provider = {}
+      // the whole thing is replaced. An array is one of them: `typeof []` is
+      // "object", the entry written onto it is a non-index property, and a host
+      // that round-trips its config through JSON drops it without a sign.
+      if (!config || typeof config !== "object" || Array.isArray(config)) config = {}
+      if (!config.provider || typeof config.provider !== "object" || Array.isArray(config.provider)) config.provider = {}
       // Keep the name the user has changed: magpie stores a provider's name in
       // providers.json, and this hook runs on every start — forcing the default
       // back would silently undo a rename made in the UI, the same rule as the
       // account-nickname one ("a user-named thing is left alone"). A value that
-      // is not an object counts as none.
-      const was = config.provider[ID] && typeof config.provider[ID] === "object" ? config.provider[ID] : {}
+      // is not an object counts as none, and so does an entry that is an array
+      // (`...["x"]` would put its index keys into the entry) — and a name of
+      // nothing but blanks is a blank label, not a name.
+      const kept = config.provider[ID]
+      const was = kept && typeof kept === "object" && !Array.isArray(kept) ? kept : {}
       config.provider[ID] = {
         ...was,
-        name: typeof was.name === "string" && was.name ? was.name : NAME,
+        name: typeof was.name === "string" && was.name.trim() ? was.name : NAME,
       }
     },
   }
