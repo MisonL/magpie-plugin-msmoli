@@ -214,6 +214,9 @@ for (const entry of PER_FILE) {
   const skipped = skippedOf(out)
   const present = passed + skipped
   if (failedOf(out) > 0) {
+    // the run's own output, so the failing test is named: this branch used to
+    // answer with the count alone, and a one-off red left nothing to look at
+    process.stdout.write(out)
     process.stdout.write(`FAILED: ${file}: the summary names ${failedOf(out)} failing tests.\n`)
     failed = true
     continue

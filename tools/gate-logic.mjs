@@ -62,11 +62,9 @@ export const SKIP_ROOM = {
   // magpie is a shell script, which CreateProcess cannot run)
   "test/sync.test.mjs": { linux: 2, win32: 9 },
   // the two mkfifo checks and the mode-000 file (chmod is a no-op on NTFS, so
-  // the fixture stays readable and the test declines), the socket check
-  // (a unix socket at a filesystem path does not exist there), and the
-  // empty-HOME check (win32 resolves the home folder from USERPROFILE and
-  // then HOMEDRIVE/HOMEPATH, so the test's own guard may skip there)
-  "test/plugin.test.mjs": { win32: 5 },
+  // the fixture stays readable and the test declines), and the socket check
+  // (a unix socket at a filesystem path does not exist there)
+  "test/plugin.test.mjs": { win32: 4 },
   // gate.test.mjs has no conditional skips
   "test/gate.test.mjs": {},
 }
