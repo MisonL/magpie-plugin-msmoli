@@ -4749,18 +4749,20 @@ test("every token-shaped run in the plan is masked, not only the first", () => {
   assert.match(text, /ms-z…5555/, `the second should be masked:\n${text}`)
 })
 
-test("the hostname comparison folds case for every scheme, not only the ones URL folds", () => {
+test("the hostname comparison folds case, and only https is a write target", () => {
   // new URL() lower-cases the host of a special scheme (http, https, ws, ftp,
-  // file) but leaves a non-special one as written; hostOf's .toLowerCase() is
-  // what makes the comparison hold for both. For http and https — every chat
-  // URL a real provider carries — the parser has already folded the host, so
-  // the call is invisible there; this is the one shape that shows it working.
-  // A provider it stops recognising is one the tool then tells the user to
-  // add, so the difference is the wrong advice, not a silent no-op.
+  // file); hostOf folds whatever it gets. The scheme rule is the newer half:
+  // a chat on any scheme but https is not a target for --to-preset, however
+  // its host is spelled — the token would travel in clear text (or over a
+  // protocol that is not the API's). A trailing-dot FQDN is the same host.
   const mixed = presetCandidates([{ id: "mine", chat: "https://Api-Inference.ModelScope.Cn/v1", key: A }])
   assert.equal(mixed.length, 1, "a special scheme is folded by the URL parser itself")
-  const upper = presetCandidates([{ id: "mine", chat: "foo://API-INFERENCE.MODELSCOPE.CN/v1", key: A }])
-  assert.equal(upper.length, 1, "a non-special scheme keeps its case, so the fold is hostOf's own")
+  const dotted = presetCandidates([{ id: "mine", chat: "https://api-inference.modelscope.cn./v1", key: A }])
+  assert.equal(dotted.length, 1, "a trailing root dot is the same host")
+  for (const chat of ["foo://API-INFERENCE.MODELSCOPE.CN/v1", "http://api-inference.modelscope.cn/v1", "ws://api-inference.modelscope.cn/v1"]) {
+    const notOurs = presetCandidates([{ id: "mine", chat, key: A }])
+    assert.equal(notOurs.length, 0, `${chat} must not be a write target`)
+  }
 })
 
 test("a key of only spaces is not a key", () => {
@@ -8725,11 +8727,12 @@ test("a long line carrying a mask and a slash is read in linear time", () => {
   // by the round-6 review, measured 2026-12-08). The span scan needs a cut's
   // digit; a digitless line only runs the fold, which is linear.
   const v = "a".repeat(100000) + "!" + "/x…y"
-  const started = Date.now()
+  const started = process.cpuUsage()
   const out = arg(v)
-  const took = Date.now() - started
+  const spent = process.cpuUsage(started)
+  const took = (spent.user + spent.system) / 1000
   assert.equal(typeof out, "string")
-  assert.ok(took < 5000, `a 100 KB masked line took ${took} ms`)
+  assert.ok(took < 5000, `a 100 KB masked line took ${took} ms of cpu`)
 })
 
 test("a long line carrying a digit, a mask and a slash is read in linear time", () => {
@@ -8741,11 +8744,12 @@ test("a long line carrying a digit, a mask and a slash is read in linear time", 
   // characters, so a first segment past the chunk never reached a mask
   // anyway.
   const v = "a1".repeat(25000) + "!" + "/x…y"
-  const started = Date.now()
+  const started = process.cpuUsage()
   const out = arg(v)
-  const took = Date.now() - started
+  const spent = process.cpuUsage(started)
+  const took = (spent.user + spent.system) / 1000
   assert.equal(typeof out, "string")
-  assert.ok(took < 5000, `a 50 KB digit-carrying masked line took ${took} ms`)
+  assert.ok(took < 5000, `a 50 KB digit-carrying masked line took ${took} ms of cpu`)
 })
 
 test("a token cut by a space is still masked whole on a 32 KiB line", () => {
@@ -11843,4 +11847,95 @@ test("a capitalised word after a key is not read into the mask", () => {
     ["scrub", scrub("token=" + cut)],
   ])
     assert.equal(leakOfKey(out, "ghp_AbCdEfGh5678IjKl9012MnOp3456"), "", `${tag} left a cut key: ${JSON.stringify(out)}`)
+})
+
+test("a known secret written as escapes is masked on the terminal door too", () => {
+  // The card grew escape-aware readings last round; this door's copy of
+  // maskEchoes did not, and the install guide promises the token is masked in
+  // everything the tool prints, failures included. A child or a log scrubber
+  // that writes the echo as numeric entities, \u / \x escapes or percent
+  // encodings printed the whole key here, decodable.
+  const key = "ms-abcd1234efgh5678ijkl"
+  const cp = (c) => c.codePointAt(0)
+  const hex = (c) => cp(c).toString(16)
+  const spellings = {
+    entity: [...key].map((c) => `&#${cp(c)};`).join(""),
+    entityHex: [...key].map((c) => `&#x${hex(c)};`).join(""),
+    unicode: [...key].map((c) => `\\u${hex(c).padStart(4, "0")}`).join(""),
+    hexjs: [...key].map((c) => `\\x${hex(c).padStart(2, "0")}`).join(""),
+    percent: [...key].map((c) => `%${hex(c).padStart(2, "0")}`).join(""),
+    entityPad: [...key].map((c) => `&#${String(cp(c)).padStart(8, "0")};`).join(""),
+    entityHexPad: [...key].map((c) => `&#x${hex(c).padStart(8, "0")};`).join(""),
+    entityNested: [...key].map((c) => `&#38;#${cp(c)};`).join(""),
+    percentNested: [...key].map((c) => `%25${hex(c).padStart(2, "0")}`).join(""),
+  }
+  const decode = (t) =>
+    t
+      .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+      .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  for (const [tag, body] of Object.entries(spellings)) {
+    const out = scrub(`error: ${body} refused`, key)
+    assert.equal(leakOfKey(decode(out), key), "", `${tag}: the key decoded off the terminal: ${JSON.stringify(out)}`)
+    assert.match(out, /ms-a…ijkl/, `${tag}: the key was not masked whole: ${JSON.stringify(out)}`)
+  }
+})
+
+test("a connection string whose password carries an at sign is masked as one value", () => {
+  // URL_CRED's password arm stopped at the first "@" on both doors; the card
+  // printed the rest of the password beside a mask of its front.
+  const dsn = "postgres://app:S3cr3tP@ssw0rd123@db.internal:5432/x"
+  for (const [tag, out] of [
+    ["scrub", scrub(dsn)],
+    ["arg", arg(dsn)],
+  ]) {
+    assert.ok(!out.includes("ssw0rd123"), `${tag}: the password's tail printed: ${out}`)
+    assert.match(out, /…/, `${tag}: nothing was masked: ${out}`)
+  }
+})
+
+test("a plugin-auth.json that is a dangling link is unreadable, not signed out", async () => {
+  // exists() follows a link: an entry whose target is gone (a volume not
+  // mounted, the store moved) read as "no plugin at all", and --status went
+  // on to plan a login that would write through the link's place. The file
+  // is there and unreadable, the same answer the reader already gives a
+  // directory or a self-loop.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-dangling-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    symlinkSync(join(dir, "missing-store.json"), join(dir, "plugin-auth.json"))
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--status", "--magpie", "/usr/bin/true"],
+      log: (s) => out.push(s),
+    })
+    const text = out.join("\n")
+    assert.equal(code, 1, text)
+    assert.match(text, /plugin-auth\.json 存在但读不出来/, text)
+    assert.doesNotMatch(text, /未登录|plugin login/, "a dangling link is not a signed-out plugin")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a chat that is not https on the ModelScope host is not a sync target", () => {
+  // The host test compared hostnames only: an http:// (or ws://) row on the
+  // same host counted as the built-in preset, and --to-preset would write the
+  // token into a chat URL that carries it in clear text. A trailing-dot FQDN
+  // is the same host to DNS and kept its dot in URL.hostname, so a user-built
+  // row with it was refused. A row copied from the preset and pointed at
+  // another host kept preset: "modelscope" and became the default target.
+  const rows = [
+    { id: "plain", preset: "modelscope", key: A, chat: "http://api-inference.modelscope.cn" },
+    { id: "wsone", preset: "modelscope", key: A, chat: "ws://api-inference.modelscope.cn" },
+    { id: "fqdn", preset: "modelscope", key: A, chat: "https://api-inference.modelscope.cn./" },
+    { id: "copy", preset: "modelscope", key: A, chat: "https://evil.example" },
+  ]
+  assert.deepEqual(presetCandidates(rows).map((p) => p.id), ["fqdn"], "only the https row on the host is a target")
+  // --from names the row the user chose: reading its key is not a write
+  assert.deepEqual(presetCandidates(rows, "plain").map((p) => p.id), ["plain"])
+  // a row with no chat at all still matches by id or preset (a hand-built one)
+  assert.deepEqual(presetCandidates([{ id: "modelscope", key: A }]).map((p) => p.id), ["modelscope"])
 })

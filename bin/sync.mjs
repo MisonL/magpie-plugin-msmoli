@@ -22,7 +22,7 @@
 //   and only one account in the plugin.
 
 import { spawnSync } from "node:child_process"
-import { closeSync, constants as fsConstants, existsSync, fstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
+import { closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readdirSync, readSync, realpathSync, statSync, writeSync } from "node:fs"
 import { homedir, platform } from "node:os"
 import { dirname, isAbsolute, join, sep } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
@@ -152,7 +152,19 @@ function parseArgs(argv) {
 // data/ folder or a .portable file beside the executable; the installed build
 // accepts $XDG_CONFIG_HOME/magpie, otherwise ~/.config/magpie.
 
-export function findMagpieBin({ env = process.env, os = platform(), exists = existsSync, home = homedir() } = {}) {
+// safeHome answers "" when the home lookup cannot answer. win32's
+// uv_os_homedir THROWS (ENOENT) with HOME and USERPROFILE empty; as a default
+// parameter that exception fired before any function body ran, so even
+// `--help` failed in that environment. No home is no install location.
+const safeHome = () => {
+  try {
+    return homedir()
+  } catch {
+    return ""
+  }
+}
+
+export function findMagpieBin({ env = process.env, os = platform(), exists = existsSync, home = safeHome() } = {}) {
   const cands = []
   if (os === "darwin") {
     cands.push(
@@ -329,7 +341,7 @@ const dirExists = (p, stat, exists) => {
 
 export function findConfigDir({
   env = process.env,
-  home = homedir(),
+  home = safeHome(),
   os = platform(),
   exists = existsSync,
   binPath = "",
@@ -404,7 +416,30 @@ const readConfigText = (file) => {
     fd = openSync(file, fsConstants.O_RDONLY | (fsConstants.O_NONBLOCK ?? 0))
     const st = fstatSync(fd)
     if (!st.isFile() || st.size > MAX_CONFIG) return null
-    return readFileSync(fd, "utf8").replace(/^\uFEFF/, "")
+    // The ceiling is read, not only stat'd: fstat is a snapshot, and a writer
+    // growing the file between it and the read could put more than the
+    // promise allows into this process. One byte past MAX_CONFIG refuses it.
+    const chunks = []
+    const chunk = Buffer.alloc(64 * 1024)
+    let size = 0
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, null)
+      if (n === 0) break
+      size += n
+      if (size > MAX_CONFIG) return null
+      chunks.push(Buffer.from(chunk.subarray(0, n)))
+    }
+    const buf = Buffer.concat(chunks)
+    // Notepad and Windows PowerShell 5.1's Out-File write UTF-16LE with a BOM
+    // by default; only the UTF-8 one was stripped, so that file parsed as
+    // replacement characters and read as damage.
+    if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString("utf16le")
+    if (buf[0] === 0xfe && buf[1] === 0xff) {
+      const swapped = Buffer.from(buf.subarray(2))
+      if (swapped.length % 2 === 0) swapped.swap16()
+      return swapped.toString("utf16le")
+    }
+    return buf.toString("utf8").replace(/^\uFEFF/, "")
   } catch {
     return null
   } finally {
@@ -416,8 +451,19 @@ const readConfigText = (file) => {
   }
 }
 
-export function readJson(file, exists = existsSync) {
-  if (!exists(file)) return undefined
+export function readJson(file, exists = existsSync, lstat = lstatSync) {
+  if (!exists(file)) {
+    // exists() follows a link: a link whose target is gone (a volume not
+    // mounted, the store moved) answered "not there", and the run planned a
+    // login that would write through the link's place. The entry is there and
+    // unreadable, the answer a directory or a self-loop already gets.
+    try {
+      lstat(file)
+      return null
+    } catch {
+      return undefined
+    }
+  }
   const text = readConfigText(file)
   if (text === null) return null
   try {
@@ -474,7 +520,11 @@ export const oversizedConfig = (file, exists = existsSync) => {
 // two shapes this function prints are answered unchanged. Neither can be a
 // key's own text — SENDABLE keys are printable ASCII, and "…" and the
 // full-width brackets are not — so the shapes cannot stand for one.
-const URL_CRED = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s\/:@]*:)([^\s\/@]+)(@)/g
+// the password arm runs to the last "@" before the separator, not the first:
+// a pasted DSN whose password itself carries an "@" printed the rest of the
+// password beside a mask of its front (the card's URL_CRED carries the same
+// rule and the same reason)
+const URL_CRED = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s\/:@]*:)([^\s\/]+)(@[^\s\/@]+)/g
 const maskUrlCreds = (s) =>
   typeof s === "string" && s.includes("://") && s.includes("@")
     ? s.replace(URL_CRED, (m, head, pass, at) => head + mask(pass) + at)
@@ -1070,9 +1120,9 @@ export function presetCandidates(providers, from = "", keyed = true) {
   const entry = (p) => p !== null && typeof p === "object" && !Array.isArray(p)
   const usable = (p) => entry(p) && (!keyed || keyedOf(p))
   if (from) return out(list.filter((p) => usable(p) && p.id === from && oursOf(p)))
-  const byId = list.filter((p) => usable(p) && (p.id === PRESET || p.preset === PRESET))
+  const byId = list.filter((p) => usable(p) && (p.id === PRESET || p.preset === PRESET) && safeChat(p.chat))
   if (byId.length) return out(byId)
-  return out(list.filter((p) => usable(p) && hostOf(p.chat) === HOST))
+  return out(list.filter((p) => usable(p) && safeChat(p.chat) && hostOf(p.chat) === HOST))
 }
 
 // show is what goes to the terminal: a provider id or a file's path comes
@@ -5642,12 +5692,31 @@ const argWords = (x) =>
 const SENDABLE = /^[\x21-\x7e]+$/
 
 function hostOf(chat) {
-  if (typeof chat !== "string") return ""
+  const c = chatOf(chat)
+  return c ? c.host : ""
+}
+
+// chatOf reads a provider's chat URL once: the host normalized for DNS's own
+// trailing root dot ("api-inference.modelscope.cn." is the same host, and it
+// was refused as a foreign one), and whether the scheme is the only one this
+// tool writes a token for. A row copied from the preset and pointed at an
+// http:// host counted as the preset by hostname, and --to-preset would put
+// the key into a chat that carries it in clear text.
+const chatOf = (chat) => {
+  if (typeof chat !== "string") return null
   try {
-    return new URL(chat).hostname.toLowerCase()
+    const u = new URL(chat)
+    return { host: u.hostname.toLowerCase().replace(/\.+$/, ""), https: u.protocol === "https:" }
   } catch {
-    return ""
+    return null
   }
+}
+// safeChat: no chat at all is a hand-built row and is read as ours; a chat
+// that is there has to be https on the built-in host to be a write target.
+const safeChat = (chat) => {
+  if (chat === undefined || chat === null || chat === "") return true
+  const c = chatOf(chat)
+  return Boolean(c && c.https && c.host === HOST)
 }
 
 // oursOf and keyedOf are the two tests "a provider we could sync" is made of,
@@ -5656,7 +5725,7 @@ function hostOf(chat) {
 // telling them to add one). Two copies of the rule would drift — the advice
 // naming a provider the search does not consider is exactly the bug that
 // pair was written to fix — so there is one copy.
-const oursOf = (p) => p?.id === PRESET || p?.preset === PRESET || hostOf(p?.chat) === HOST
+const oursOf = (p) => p?.id === PRESET || p?.preset === PRESET || (safeChat(p?.chat) && hostOf(p?.chat) === HOST)
 const keyedOf = (p) => typeof p?.key === "string" && Boolean(p.key.trim())
 // a key that is present but of another type is a hand-edited file or a tool
 // that wrote a number: "还没有 key" sends the user to add the key the file
@@ -6060,6 +6129,66 @@ const MIN_ECHO = 10
 // key), letters and digits only. Comparing byte for byte let either change
 // print the whole secret.
 const fold = (s) => (typeof s === "string" ? s.normalize("NFKC").toLowerCase().replace(/[^a-z0-9]/g, "") : "")
+// The card's reader writes the echoed key's escapes back to the character
+// they spell; this door had the matching fold but not the decoding, and a
+// child that printed the key as entities, \u / \x escapes or percent
+// encodings printed it whole here (the install guide promises the token is
+// masked in everything this tool prints, failures included). The rules are
+// index.mjs's escapeAt, kept word for word: padded code points, one nesting
+// layer, and the span of every escape so the mask replaces it whole.
+const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1)
+const DEC = (c) => (c >= 48 && c <= 57 ? c - 48 : -1)
+const digitsAt = (s, i, base, read, max) => {
+  let v = 0
+  let digits = 0
+  while (i < s.length && digits < max) {
+    const d = read(s.charCodeAt(i))
+    if (d < 0 || d >= base) break
+    v = v * base + d
+    digits += 1
+    i += 1
+  }
+  return { v, digits, end: i }
+}
+const bodyAt = (s, i, kind) => {
+  if (kind === "ent") {
+    let hex = false
+    if (s[i] === "x" || s[i] === "X") {
+      hex = true
+      i += 1
+    }
+    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 20)
+    if (d.digits === 0 || s[d.end] !== ";") return null
+    return { v: d.v, end: d.end + 1 }
+  }
+  const max = kind === "u" ? 4 : 2
+  const d = digitsAt(s, i, 16, HEX, max)
+  return d.digits === max ? { v: d.v, end: d.end } : null
+}
+const codePointOf = (v) => (v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? v : null)
+const escapeAt = (s, i) => {
+  const c = s.charCodeAt(i)
+  let first
+  if (c === 38 && s.charCodeAt(i + 1) === 35) first = bodyAt(s, i + 2, "ent")
+  else if (c === 92 && s.charCodeAt(i + 1) === 117) first = bodyAt(s, i + 2, "u")
+  else if (c === 92 && s.charCodeAt(i + 1) === 120) first = bodyAt(s, i + 2, "x")
+  else if (c === 37) first = bodyAt(s, i + 1, "pct")
+  else return null
+  if (!first) return null
+  let v = first.v
+  let j = first.end
+  const ch = v <= 0x10ffff ? String.fromCodePoint(v) : ""
+  let second = null
+  if (ch === "&" && s[j] === "#") second = bodyAt(s, j + 1, "ent")
+  else if (ch === "%") second = bodyAt(s, j, "pct")
+  else if (ch === "\\" && s[j] === "u") second = bodyAt(s, j + 1, "u")
+  else if (ch === "\\" && s[j] === "x") second = bodyAt(s, j + 1, "x")
+  if (second) {
+    v = second.v
+    j = second.end
+  }
+  return codePointOf(v) === null ? null : [v, j - i]
+}
 function maskEchoes(s, secret) {
   if (typeof secret !== "string") return s
   // The secret's own alphanumeric run is what the scan compares against.
@@ -6085,6 +6214,21 @@ function maskEchoes(s, secret) {
   const at = []
   const end = []
   for (let i = 0; i < s.length; ) {
+    const esc = escapeAt(s, i)
+    if (esc) {
+      // the escape's characters are the character it writes, over the span it
+      // is written in, so the mask that replaces the run covers the escape
+      // whole
+      for (const f of String.fromCodePoint(esc[0]).normalize("NFKC").toLowerCase()) {
+        if (f >= "a" && f <= "z" || f >= "0" && f <= "9") {
+          vis.push(f)
+          at.push(i)
+          end.push(i + esc[1])
+        }
+      }
+      i += esc[1]
+      continue
+    }
     const c = String.fromCodePoint(s.codePointAt(i))
     for (const f of c.normalize("NFKC").toLowerCase()) {
       if (f >= "a" && f <= "z" || f >= "0" && f <= "9") {
@@ -6688,7 +6832,7 @@ const shaped = (v) => v === undefined || (v !== null && typeof v === "object" &&
 export async function main({
   argv = process.argv.slice(2),
   env = process.env,
-  home = homedir(),
+  home = safeHome(),
   os = platform(),
   exists = existsSync,
   stat = (p) => statSync(p),

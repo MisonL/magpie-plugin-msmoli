@@ -17,7 +17,7 @@
 // preset in providers.json. This provider exists only to carry the sign-in the
 // check-in runs as.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync } from "node:fs"
+import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, readSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
@@ -82,6 +82,18 @@ const TXNS = "/openapi/v1/magicubes/transactions"
 // be one, and nothing here fingerprints beyond it.
 const UA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
+
+// originOf is the answer's shape, when the runtime gives it one: the host's
+// injected fetch may not honor `redirect: "error"` the way the built-in one
+// does, and an answer from another origin would mean the session cookie went
+// with the request. An unreadable or absent url is no evidence either way.
+const originOf = (url) => {
+  try {
+    return new URL(url).origin
+  } catch {
+    return ""
+  }
+}
 
 // The daily-grant rules. This kind of credits expires in 24 hours; they do not
 // accumulate.
@@ -572,23 +584,29 @@ async function json(site, token, path, deadline = Infinity, { signal = null } = 
   })
   aborted.catch(() => {})
   let res
+  let pending
   try {
-    res = await Promise.race([
-      aborted,
-      fetch(site + path, {
-        // every redirect is refused, the site's own included: one that left
-        // the origin would carry the session cookie off-site (the runtimes
-        // happen not to forward it), and ModelScope's endpoints answer in place
-        redirect: "error",
-        headers: {
-          Cookie: "m_session_id=" + token,
-          "User-Agent": UA,
-          Referer: site + "/",
-          Accept: "application/json",
-        },
-        signal: ctl.signal,
-      }),
-    ])
+    // kept so a request the timer abandoned can still be closed: a host fetch
+    // that ignores its signal answers later into a body nobody holds
+    pending = fetch(site + path, {
+      // every redirect is refused, the site's own included: one that left
+      // the origin would carry the session cookie off-site (the runtimes
+      // happen not to forward it), and ModelScope's endpoints answer in place
+      redirect: "error",
+      headers: {
+        Cookie: "m_session_id=" + token,
+        "User-Agent": UA,
+        Referer: site + "/",
+        Accept: "application/json",
+      },
+      signal: ctl.signal,
+    })
+    res = await Promise.race([aborted, pending])
+    // `redirect: "error"` is the built-in fetch's promise; a host that injects
+    // its own may follow one. An answer whose origin is not this site is not
+    // this site's answer, whatever the body says.
+    const answered = originOf(res?.url)
+    if (answered && answered !== originOf(site)) throw new Error("请求失败：遇到了重定向")
     // The read is inside the same try on purpose: the request answering is not
     // the same as its body arriving, and the timer above covers both.
     const text = await Promise.race([aborted, readBounded(res)])
@@ -620,6 +638,18 @@ async function json(site, token, path, deadline = Infinity, { signal = null } = 
       try {
         ctl.abort(new Error("read abandoned"))
       } catch {}
+    } else if (pending) {
+      // the timer ended the wait before the request did: a fetch that ignores
+      // its signal still answers later, and the body nobody holds would keep
+      // the host's socket and buffer alive. Cancel it when it arrives; a
+      // rejection on the way is observed and dropped, nothing waits on it.
+      Promise.resolve(pending)
+        .then((late) => {
+          try {
+            Promise.resolve(late?.body?.cancel?.()).catch(() => {})
+          } catch {}
+        })
+        .catch(() => {})
     }
     throw e?.cancelled === true ? e : saidFailure(e, ctl, budget)
   } finally {
@@ -647,11 +677,11 @@ const MAX_BODY = 256 * 1024
 async function readBounded(res) {
   const declared = Number(res.headers?.get?.("content-length") ?? NaN)
   if (Number.isFinite(declared) && declared > MAX_BODY) throw new Error(`响应过大（${declared} 字节）`)
-  if (!res.body) {
-    // a response object without text() is not one this reader can read (a host
-    // that injects its own fetch): the TypeError `await res.text()` threw said
-    // "res.text is not a function" in English, past every reader that
-    // classifies a failure
+  if (!res.body || typeof res.body.getReader !== "function") {
+    // a response object without a readable body is not one this reader can
+    // read (a host that injects its own fetch): `res.body.getReader` or
+    // `res.text` throwing said "not a function" in English, past every reader
+    // that classifies a failure
     if (typeof res.text !== "function") throw new Error("响应无法读取")
     // byteLength, not length: the streaming branch below counts bytes, and
     // text.length counts UTF-16 units — 256 KiB of Chinese would pass here as
@@ -815,7 +845,10 @@ const onDay = (stamp, day) => stampDay(stamp) === day
 // RFC 3339. Handed to new Date() as is, it would be read in the host's own
 // zone, which is 8 hours off on a machine set anywhere else.
 function cnTime(value) {
-  // The whole string, with nothing after the seconds. ModelScope writes
+  // The whole string, with nothing after the seconds but a fraction: a
+  // server that writes milliseconds ("…09:13:40.123") names the same second,
+  // and refusing it dropped the countdown while stampDay still counted the
+  // day. ModelScope writes
   // "2026-10-26 09:13:40" with no zone, and the shift below is right for
   // exactly that. A reply that grew a zone ("…T00:00:24Z", "…+00:00") would
   // match the first 19 characters and then have its zone ignored, moving the
@@ -823,7 +856,7 @@ function cnTime(value) {
   // a stamp is a string: String() on an array (["2026-10-26 09:13:40"])
   // spelled the whole stamp and read an expiry the row never carried
   if (typeof value !== "string") return ""
-  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})\s*$/.exec(value)
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.\d{1,9})?\s*$/.exec(value)
   if (!m) return ""
   const [, y, mo, d, h, mi, s] = m
   // Date.UTC normalizes rather than rejects: month 13 becomes January of the
@@ -896,7 +929,7 @@ function configPath(dir) {
   try {
     home = homedir()
   } catch {}
-  const base = dir || (rooted ? join(xdg, "magpie") : home ? join(home, ".config", "magpie") : "")
+  const base = dir || (rooted ? join(xdg, "magpie") : home && isAbsolute(home) ? join(home, ".config", "magpie") : "")
   return base ? join(base, "msmoli.json") : ""
 }
 
@@ -909,6 +942,20 @@ function configPath(dir) {
 // regular file is reported as EISDIR — there, and never going to be JSON —
 // which the callers already treat as "unreadable state, do not guess".
 const STATE_MAX = 4 * 1024 * 1024
+// stateBufferText decodes a state file the way the tools that write one do.
+// The UTF-8 BOM was handled; Notepad and Windows PowerShell 5.1's Out-File
+// write UTF-16LE with its own BOM by default, and that file decoded as
+// replacement characters, failed to parse, and was silently replaced by the
+// default window on every ask.
+const stateBufferText = (buf) => {
+  if (buf[0] === 0xff && buf[1] === 0xfe) return buf.subarray(2).toString("utf16le")
+  if (buf[0] === 0xfe && buf[1] === 0xff) {
+    const swapped = Buffer.from(buf.subarray(2))
+    if (swapped.length % 2 === 0) swapped.swap16()
+    return swapped.toString("utf16le")
+  }
+  return buf.toString("utf8")
+}
 const stateText = (path) => {
   // opened first and asked what it is through the descriptor it is read from,
   // the way bin/sync.mjs's config reader does: a stat in front of the read
@@ -925,7 +972,21 @@ const stateText = (path) => {
     const st = fstatSync(fd)
     if (!st.isFile()) throw Object.assign(new Error(`${path} is not a regular file`), { code: "EISDIR" })
     if (st.size > STATE_MAX) throw Object.assign(new Error(`${path} is larger than any magpie state file`), { code: "EFBIG" })
-    return readFileSync(fd, "utf8")
+    // The ceiling is read, not only stat'd: fstat is a snapshot, and a writer
+    // growing the file between it and the read made the whole file land in the
+    // host's process whatever the stat said. One byte past the ceiling is
+    // enough to tell the file is over it.
+    const chunks = []
+    const chunk = Buffer.alloc(64 * 1024)
+    let size = 0
+    for (;;) {
+      const n = readSync(fd, chunk, 0, chunk.length, null)
+      if (n === 0) break
+      size += n
+      if (size > STATE_MAX) throw Object.assign(new Error(`${path} is larger than any magpie state file`), { code: "EFBIG" })
+      chunks.push(Buffer.from(chunk.subarray(0, n)))
+    }
+    return stateBufferText(Buffer.concat(chunks))
   } finally {
     if (fd !== undefined) {
       try {
@@ -1051,7 +1112,7 @@ function windowOf(cfg) {
   // string spelling in a list; read as a pair it had one bound and no clock,
   // and fell back to the default
   const pair = Array.isArray(flat) ? flat : typeof flat === "string" ? flat.split(/[-–—−~～〜至到]/) : WINDOW_DEFAULT
-  const start = minuteOf(pair[0])
+  let start = minuteOf(pair[0])
   let end = minuteOf(pair[1])
   if (start === null) return { start: DEFAULT_START, end: DEFAULT_END }
   // One bound names the minute itself: ["09:00"], "09:00", "09:00-" — the
@@ -1061,8 +1122,24 @@ function windowOf(cfg) {
   // (["09:00", "24:30"]) is still a bad pair: the user wrote a time the parser
   // does not honour, and guessing what they meant is worse than the default.
   const missing = pair[1] === undefined || pair[1] === null || (typeof pair[1] === "string" && !pair[1].trim())
-  if (missing) end = start
-  else if (end === null || end <= start) return { start: DEFAULT_START, end: DEFAULT_END }
+  if (missing) {
+    end = start
+    // "24:00" alone names the day's end, and the cap's 23:00 is where a claim
+    // still lands inside the day. Left to the inequality below it was a
+    // "start past the cap" and fell back to 08:30-10:00, a time the user
+    // never named. A single 23:30 keeps its old answer (past the cap, the
+    // default), because there the user did name a minute inside the day and
+    // the cap is not what moved it.
+    if (end === 24 * 60) {
+      end = LAST
+      start = LAST
+    }
+  } else if (end === start && end > LAST) {
+    // a pair naming the cap twice ("24:00"–"24:00") is the cap's doing, not
+    // a hand-written equal pair: both bounds land on 23:00, one minute
+    start = LAST
+    end = LAST
+  } else if (end === null || end <= start) return { start: DEFAULT_START, end: DEFAULT_END }
   if (end > LAST) {
     end = LAST
     // the cap is the one place equality is kept, not defaulted: a window the
@@ -1088,7 +1165,7 @@ const clock = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m 
 // plan is the account's check-in for `day`: the moment in the window it
 // claims at (fixed per day and account, so the 30-minute re-asks agree) and
 // whether that moment has passed. token only feeds the hash.
-function plan(win, token, day) {
+function plan(win, token, day, nowMs = Date.now()) {
   // A window with one bound (`["09:00"]`) is the minute itself, and its width
   // is zero: `hash % 0` is NaN, `minuteCN() >= NaN` is false forever, and the
   // account never claimed while the card read "NaN:NaN 后自动领取". The
@@ -1096,7 +1173,11 @@ function plan(win, token, day) {
   // the hash that spreads its accounts out.
   const span = win.end - win.start
   const target = span > 0 ? win.start + (fnv(day + "|" + handleOf(token)) % span) : win.start
-  return { target, due: minuteCN() >= target }
+  // nowMs is the moment the caller read `day` at, when it has one: at the
+  // midnight edge the card used to pair yesterday's day with the new minute
+  // and print yesterday's target for today (the check-in's own paths re-read
+  // the day; the card's hint did not).
+  return { target, due: minuteCN(nowMs) >= target }
 }
 
 // names holds the display name read at check-in, by token. login/info is also
@@ -1269,7 +1350,14 @@ const seamMerge = (s) => {
 // readers do not reach: "postgres://app:pAssw0rd123@db" is one word to them,
 // and the value has no key's shape. Mask only the password, keeping the
 // scheme, user and host readable.
-const URL_CRED = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s\/:@]*:)([^\s\/@]+)(@)/g
+//
+// The password arm runs to the last "@" before the separator, not the first:
+// a pasted DSN whose password itself carries an "@"
+// ("app:S3cr3tP@ssw0rd123@db") stopped at the first one and printed the rest
+// of the password beside a mask of its front. A URL's own userinfo cannot
+// hold a bare "@", but a hand-edited or copied-and-retyped connection string
+// routinely does.
+const URL_CRED = /([A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s\/:@]*:)([^\s\/]+)(@[^\s\/@]+)/g
 const maskUrlCreds = (s) =>
   typeof s === "string" && s.includes("://") && s.includes("@")
     ? s.replace(URL_CRED, (m, head, pass, at) => `${head}${maskToken(pass)}${at}`)
@@ -1352,55 +1440,69 @@ const fold = (s) => (typeof s === "string" ? s.normalize("NFKC").toLowerCase().r
 // so the mask that replaces the run removes every character of it.
 const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1)
 const DEC = (c) => (c >= 48 && c <= 57 ? c - 48 : -1)
-const escapeAt = (s, i) => {
-  const c = s.charCodeAt(i)
-  let j = i + 1
-  let base = 10
-  let read = DEC
-  let max = 7
-  if (c === 38 && s.charCodeAt(j) === 35) {
-    // "&#" -- decimal, or hexadecimal after an "x"
-    j += 1
-    if (s[j] === "x" || s[j] === "X") {
-      base = 16
-      read = HEX
-      max = 6
-      j += 1
-    }
-  } else if (c === 92 && s.charCodeAt(j) === 117) {
-    // "\u" -- exactly four hex digits, below
-    base = 16
-    read = HEX
-    max = 4
-    j += 1
-  } else if (c === 37) {
-    // "%" -- exactly two hex digits, below
-    base = 16
-    read = HEX
-    max = 2
-  } else {
-    return null
-  }
+// digitsAt reads an escape's digits at i: up to `max` of them in `base`.
+// Leading zeros are the escaper's padding, not a different spelling: a
+// `padStart(8, "0")` hex entity ("&#x0000006d;") is the same "m", and the
+// fixed run of 6 used to stop before the ";" and read the whole spelling as
+// prose (measured: the card decoded 14 key characters off one).
+const digitsAt = (s, i, base, read, max) => {
   let v = 0
   let digits = 0
-  while (j < s.length && digits < max) {
-    const d = read(s.charCodeAt(j))
+  while (i < s.length && digits < max) {
+    const d = read(s.charCodeAt(i))
     if (d < 0 || d >= base) break
     v = v * base + d
     digits += 1
-    j += 1
+    i += 1
   }
-  if (digits === 0) return null
-  if (c === 38) {
-    // a numeric entity has to end in ";": "&#109 " is prose, not an echo
-    if (s[j] !== ";") return null
-    j += 1
-  } else if (c === 92) {
-    if (digits !== 4) return null
-  } else if (digits !== 2) {
-    return null
+  return { v, digits, end: i }
+}
+// bodyAt reads one escape's body with its prefix already known: kind says
+// which prefix the text before i carried ("ent" = "&#", "u" = "\u", "x" =
+// "\x", "pct" = "%"). A numeric entity keeps its ";" terminator; the others
+// are a fixed run of digits with none.
+const bodyAt = (s, i, kind) => {
+  if (kind === "ent") {
+    let hex = false
+    if (s[i] === "x" || s[i] === "X") {
+      hex = true
+      i += 1
+    }
+    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 20)
+    if (d.digits === 0 || s[d.end] !== ";") return null
+    return { v: d.v, end: d.end + 1 }
   }
-  return v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? [v, j - i] : null
+  const max = kind === "u" ? 4 : 2
+  const d = digitsAt(s, i, 16, HEX, max)
+  return d.digits === max ? { v: d.v, end: d.end } : null
+}
+const codePointOf = (v) => (v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? v : null)
+const escapeAt = (s, i) => {
+  const c = s.charCodeAt(i)
+  let first
+  if (c === 38 && s.charCodeAt(i + 1) === 35) first = bodyAt(s, i + 2, "ent")
+  else if (c === 92 && s.charCodeAt(i + 1) === 117) first = bodyAt(s, i + 2, "u")
+  else if (c === 92 && s.charCodeAt(i + 1) === 120) first = bodyAt(s, i + 2, "x")
+  else if (c === 37) first = bodyAt(s, i + 1, "pct")
+  else return null
+  if (!first) return null
+  let v = first.v
+  let j = first.end
+  // One more layer, for a scrubber that encoded the escape itself
+  // ("&#38;#109;", "&#x26;#x6d;", "%256d", "&#109;"): the outer escape's
+  // character is the next escape's prefix, so only its body is left in the
+  // text. Deeper nesting is not read, and the comment says so.
+  const ch = v <= 0x10ffff ? String.fromCodePoint(v) : ""
+  let second = null
+  if (ch === "&" && s[j] === "#") second = bodyAt(s, j + 1, "ent")
+  else if (ch === "%") second = bodyAt(s, j, "pct")
+  else if (ch === "\\" && s[j] === "u") second = bodyAt(s, j + 1, "u")
+  else if (ch === "\\" && s[j] === "x") second = bodyAt(s, j + 1, "x")
+  if (second) {
+    v = second.v
+    j = second.end
+  }
+  return codePointOf(v) === null ? null : [v, j - i]
 }
 const maskEchoes = (s, token) => {
   if (typeof token !== "string") return s
@@ -6912,8 +7014,30 @@ const waitFor = (p, ms, timeout = undefined) => {
 // removed. The sign-in is written as it already is — the same key, no second
 // copy of the token — with those fields beside it; what is already there is
 // left alone. Everything goes in one write: auth.set takes plugin-auth.json's
+// writeChains serializes the read-modify-write of one token's sign-in. The
+// host's auth.set replaces the whole entry and its lock serializes only the
+// set itself; two hooks for the same account (the check-in learning a name,
+// the usage poll recording a site) could each read the entry, then write it
+// back with the other's field missing. The map holds the last write's promise
+// per token, and the next one starts after it, in this process.
+const writeChains = new Map()
+function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null) {
+  const run = () => rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd, getAuth, cancelled)
+  const prev = writeChains.get(token) ?? Promise.resolve()
+  const started = prev.then(run, run)
+  const settled = started.then(
+    () => {},
+    () => {},
+  )
+  writeChains.set(token, settled)
+  settled.then(() => {
+    if (writeChains.get(token) === settled) writeChains.delete(token)
+  })
+  return started
+}
+
 // lock, and two writes would take it twice.
-async function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null) {
+async function rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null) {
   // "can write" is a function, not a truthy value: `{ auth: { set: 1 } }` is a
   // client that cannot write, and `!client?.auth?.set` let it through to call
   // a number — the TypeError is caught below, but it logs "account facts not
@@ -7002,7 +7126,7 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
   // one first, so recording it saves no request and costs a locked write.
   const site = learned?.profile?.site === INTL.site ? INTL.site : ""
   const at = named.get(token)
-  const cooling = at !== undefined && Date.now() - at < NAME_AGAIN_MS
+  const cooling = at !== undefined && monoNow() - at < NAME_AGAIN_MS
   let wantSite
   let wantClear
   let wantName
@@ -7074,7 +7198,7 @@ async function rememberAccountFields(client, token, learned, auth, dir, budgetEn
   if (cancelled?.()) return
   if (wantName) {
     named.delete(token)
-    named.set(token, Date.now())
+    named.set(token, monoNow())
     while (named.size > NAMES_MAX) named.delete(named.keys().next().value)
   }
   try {
@@ -8061,8 +8185,9 @@ const stampDay = (stamp) => {
     const ss = m[3] === undefined ? 0 : +m[3]
     if (hh > 23 || mi > 59 || ss > 59) return null
     // (a zone suffix the site writes after the time: "Z", "+08:00", "+0800",
-    // and a CR a CRLF-saved copy leaves after it)
-    return /^(?:Z|[+-]\d{2}:?\d{2})?\r?$/.test(rest.slice(m[0].length)) ? day : null
+    // a CR a CRLF-saved copy leaves after it, and blank padding around the
+    // whole stamp -- the same row written with a trailing space was dropped)
+    return /^(?:Z|[+-]\d{2}:?\d{2})?[ \t 　]*(?:\r\n?|\n)?$/.test(rest.slice(m[0].length)) ? day : null
   }
   if (/^[ \t\u00a0\u3000]+\d/.test(stamp.slice(10))) {
     // the site's own spelling has no zone, but a server or a proxy rewriting
@@ -8070,7 +8195,7 @@ const stampDay = (stamp) => {
     // CR. The T arm above accepts both; this one did not, and a row that is
     // really today's was read as no day at all -- the check-in answered "no
     // credit landed today" over a ledger that held the grant.
-    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?\r?$/.exec(stamp.slice(10))
+    const m = /^[ \t\u00a0\u3000]+(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})?[ \t\u00a0\u3000]*(?:\r\n?|\n)?$/.exec(stamp.slice(10))
     if (!m) return null
     const mi = +m[2]
     const ss = m[3] === undefined ? 0 : +m[3]
@@ -8407,10 +8532,11 @@ export async function MsmoliPlugin(input) {
             // the user to sign in sends them to the wrong place
             message: noTokenMessage(facts),
           }
-        const today = todayCN()
+        const atMs = Date.now()
+        const today = todayCN(atMs)
         const win = windowIn(configDir)
         if (win) {
-          const p = plan(win, token, today)
+          const p = plan(win, token, today, atMs)
           if (!p.due) {
             // The host shows one line under a failed state, and "failed" is
             // the only outcome it retries, so this is the whole message the
@@ -8915,7 +9041,7 @@ export async function MsmoliPlugin(input) {
               ...(marks.expired ? { signIn: "expired" } : {}),
             }
           }
-          if (hourCN >= SURE_HOUR && deferredToday && Date.now() < deferral.until) {
+          if (deferredToday && monoNow() < deferral.until) {
             return {
               outcome: "inactive",
               message: UNTIL_MESSAGE,
@@ -9104,7 +9230,8 @@ export async function MsmoliPlugin(input) {
             const tx = await json(profile.site, token, `${TXNS}?page=1&page_size=${PAGE_SIZE}`, deadline, { signal: sig })
             gate(profile, tx.res, tx.body, tx.parsed, token, "账单查询失败")
 
-            const day = todayCN()
+            const cardAt = Date.now()
+            const day = todayCN(cardAt)
             const walked = await dayRows(profile, token, day, recordsOf(tx.body), deadline, tx.body, { signal: sig })
             let earned = 0
             let spent = 0
@@ -9207,7 +9334,7 @@ export async function MsmoliPlugin(input) {
             // EARN: a promotion hides nothing, and keying the hint on
             // earnedToday suppressed it on days whose only credit was one.
             const win = dailySeen ? null : windowIn(configDir)
-            const ahead = win ? plan(win, token, day) : null
+            const ahead = win ? plan(win, token, day, cardAt) : null
             // the minute is Beijing's (minuteCN), while the card's reset time is
             // the machine's zone: say which one this is, or a reader elsewhere
             // takes it for their own clock.

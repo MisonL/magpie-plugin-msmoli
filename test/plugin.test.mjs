@@ -3590,6 +3590,11 @@ test("a one-ended window claims at that minute, not at the default one", () => {
   }
   // an inner pair is the window: a third value is not read
   assert.deepEqual(windowOf({ checkinWindow: ["09:00", "10:00", "11:00"] }), { start: 9 * 60, end: 10 * 60 })
+  // "24:00" alone names the day's end; read as a bad clock time it fell back
+  // to 08:30-10:00, the same silent move the one-ended window was fixed for.
+  // The documented cap holds it to 23:00, where a claim is still inside the day
+  assert.deepEqual(windowOf({ checkinWindow: "24:00" }), { start: 23 * 60, end: 23 * 60 })
+  assert.deepEqual(windowOf({ checkinWindow: ["24:00", "24:00"] }), { start: 23 * 60, end: 23 * 60 })
 })
 
 test("windowOf reads the shapes a user writes, and refuses the ones it cannot", () => {
@@ -6670,7 +6675,6 @@ test("a time that carries a zone is not read as Beijing time", async () => {
     `${F}T09:13:40Z`, // a zone after a T
     `${F}T09:13:40+00:00`,
     `${F} 09:13:40Z`, // a zone after a space
-    `${F} 09:13:40.123`, // fractional seconds: also not the whole string
     `${F} 09:13:40x`, // any trailing junk at all
     ` ${F} 09:13:40`, // and leading junk: the string is anchored at the front too
     `x${F} 09:13:40`,
@@ -6688,19 +6692,23 @@ test("a time that carries a zone is not read as Beijing time", async () => {
     )
   }
   // the control: the same stamp with nothing around the seconds is a time, so
-  // the loop above is not passing because the fixtures stopped reaching cnTime
-  await withFetch(
-    {
-      "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
-      "/openapi/v1/magicubes/transactions?page=1&page_size=50": {
-        body: { success: true, data: { records: [day({ expire_at: `${F} 09:13:40` })] } },
+  // the loop above is not passing because the fixtures stopped reaching cnTime.
+  // A fraction of a second is the same second too (stampDay always accepted
+  // it, and refusing it dropped the countdown while the day counted).
+  for (const bare of [`${F} 09:13:40`, `${F} 09:13:40.123`]) {
+    await withFetch(
+      {
+        "/openapi/v1/magicubes/balance": { body: { success: true, data: { available_balance: 5 } } },
+        "/openapi/v1/magicubes/transactions?page=1&page_size=50": {
+          body: { success: true, data: { records: [day({ expire_at: bare })] } },
+        },
       },
-    },
-    async () => {
-      const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
-      assert.equal(u.windows[0].runsOutAt, `${F}T01:13:40.000Z`, "the bare stamp is a time")
-    },
-  )
+      async () => {
+        const u = await auth.usage(async () => ({ type: "api", key: "ms-test" }))
+        assert.equal(u.windows[0].runsOutAt, `${F}T01:13:40.000Z`, `the stamp is a time: ${bare}`)
+      },
+    )
+  }
 })
 
 test("a February that has no 30th is no time at all", async () => {
@@ -15743,6 +15751,57 @@ test("a config path that is a link to itself keeps the claim off too", () => {
   }
 })
 
+test("a config file written as UTF-16 with a BOM is read, not replaced by the default", () => {
+  // Notepad and Windows PowerShell 5.1's Out-File write UTF-16LE by default,
+  // and the reader only stripped a UTF-8 BOM: the two BOM bytes decoded as
+  // replacement characters, JSON.parse failed, and the user's window was
+  // silently replaced by 08:30-10:00 on every ask.
+  const dir = tmpDir("msmoli-utf16-")
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  const cfg = join(dir, "msmoli.json")
+  const body = JSON.stringify({ checkinWindow: ["22:00", "23:00"] })
+  writeFileSync(cfg, Buffer.from("﻿" + body, "utf16le"))
+  process.env.MAGPIE_MSMOLI_CONFIG = cfg
+  try {
+    assert.deepEqual(testables.windowIn(dir), { start: 1320, end: 1380 }, "a UTF-16LE config kept its window")
+  } finally {
+    delete process.env.MAGPIE_MSMOLI_CONFIG
+    if (saved !== undefined) process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("a home that is not absolute is no home, not a path under the working folder", (t) => {
+  // configPath's empty-home guard answered ""; a relative HOME ("relhome", a
+  // literal "~") still joined into a relative path, which open() resolves
+  // against whatever folder magpie was started in -- the same hazard the XDG
+  // and env overrides already refuse.
+  const saved = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME, cfg: process.env.MAGPIE_MSMOLI_CONFIG }
+  delete process.env.MAGPIE_MSMOLI_CONFIG
+  delete process.env.XDG_CONFIG_HOME
+  try {
+    process.env.HOME = "relhome"
+    // Bun resolves homedir() once at startup and ignores HOME set afterwards;
+    // a runtime that cannot be made to answer the test spelling is skipped
+    // with the reason, not silently passed.
+    let current = ""
+    try {
+      current = homedir()
+    } catch {}
+    if (current !== "relhome") {
+      t.skip(`this runtime does not read HOME at call time (homedir() is ${JSON.stringify(current)})`)
+      return
+    }
+    assert.equal(testables.configPath(undefined), "", "a relative home is not a config folder")
+    process.env.HOME = "~"
+    assert.equal(testables.configPath(undefined), "", "an unexpanded tilde is not a config folder")
+  } finally {
+    for (const [k, v] of [["HOME", saved.home], ["XDG_CONFIG_HOME", saved.xdg], ["MAGPIE_MSMOLI_CONFIG", saved.cfg]]) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  }
+})
+
 test("a long run of hex digits is read in linear time", { timeout: 60_000 }, () => {
   // keyBody's first arm was a greedy [0-9a-f]{11,} with a lookahead: at every
   // start it ate to the end of the run and backtracked, quadratic in the run.
@@ -20487,6 +20546,11 @@ test("isDay and prevDay keep their edges", () => {
 
 test("cnTime reads only a plain stamp", () => {
   assert.equal(testables.cnTime("2026-12-14 09:13:40"), "2026-12-14T01:13:40.000Z")
+  // a fraction of a second is still the same second: the shape refused it and
+  // the countdown vanished while the day was still counted (stampDay accepts
+  // the fraction), so the card said nothing about a grant it had read
+  assert.equal(testables.cnTime("2026-12-14 09:13:40.123"), "2026-12-14T01:13:40.000Z")
+  assert.equal(testables.cnTime("2026-12-14T09:13:40.123456789"), "2026-12-14T01:13:40.000Z")
   // an array of one stamp stringifies to the stamp itself; the shape is not a
   // stamp the server writes, and reading it as one invents an expiry time
   assert.equal(testables.cnTime(["2026-12-14 09:13:40"]), "")
@@ -20900,6 +20964,50 @@ test("an echo written out one character at a time is still the key", () => {
   assert.match(testables.cardText("price &#169; unknown", token), /&#169;/)
 })
 
+test("an echo written with padded, nested or \\x escapes is still the key", () => {
+  // The first reader took a fixed run of digits after "&#" / "&#x" and one
+  // layer of decoding. A log pass that pads its code points to eight digits
+  // ("&#x0000006d;"), a scrubber that encodes the entity itself
+  // ("&#38;#109;", "%256d"), or a JavaScript escaper writing "\x6d" left the
+  // key readable in each of its characters. Measured: the padded hex spelling
+  // reached the card as written, and the first 14 key characters decoded off
+  // the 200-character card.
+  const token = "ms-abcd1234efgh5678ijkl"
+  const cp = (c) => c.codePointAt(0)
+  const hex = (c) => cp(c).toString(16)
+  const spellings = {
+    entityPad: [...token].map((c) => `&#${String(cp(c)).padStart(8, "0")};`).join(""),
+    entityHexPad: [...token].map((c) => `&#x${hex(c).padStart(8, "0")};`).join(""),
+    hexjs: [...token].map((c) => `\\x${hex(c).padStart(2, "0")}`).join(""),
+    entityNested: [...token].map((c) => `&#38;#${cp(c)};`).join(""),
+    entityHexNested: [...token].map((c) => `&#x26;#x${hex(c)};`).join(""),
+    percentNested: [...token].map((c) => `%25${hex(c).padStart(2, "0")}`).join(""),
+  }
+  const decode = (t) =>
+    t
+      .replace(/&#x([0-9a-f]+);/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+      .replace(/&#(\d+);/g, (_, d) => String.fromCodePoint(Number(d)))
+      .replace(/\\x([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+      .replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+  for (const [tag, body] of Object.entries(spellings)) {
+    const out = testables.cardText(`bad cookie m_session_id=${body}`, token)
+    assert.ok(!decode(out).includes(token), `${tag}: the key decoded off the card: ${JSON.stringify(out)}`)
+    assert.match(out, /ms-a…ijkl/, `${tag}: the key was not masked whole: ${JSON.stringify(out)}`)
+  }
+})
+
+test("a connection string whose password carries an at sign is masked as one value", () => {
+  // URL_CRED's password arm stopped at the first "@", so the rest of the
+  // password printed beside a mask of its front:
+  // "postgres://app:S3cr3tP@ssw0rd123@db.internal/x" read as
+  // "app:…@ssw0rd123@db.internal/x". A raw "@" in a pasted DSN is common, and
+  // the install guide promises the value is masked.
+  const dsn = "postgres://app:S3cr3tP@ssw0rd123@db.internal:5432/x"
+  const out = testables.cardText(dsn, "")
+  assert.ok(!out.includes("ssw0rd123"), `the password's tail printed: ${out}`)
+  assert.match(out, /app:S3cr…d123@db\.internal:5432\/x/, out)
+})
+
 test("a ledger stamp with a zone suffix still names its day", () => {
   // The site's own spelling carries no zone ("2026-10-22 15:35:35"), but a
   // server or a proxy rewriting timestamps may append one, or end the line
@@ -20912,6 +21020,14 @@ test("a ledger stamp with a zone suffix still names its day", () => {
   }
   assert.equal(testables.onDay(`${today} 08:00:00\r`, today), true, "a CRLF line")
   assert.equal(testables.onDay(`${today}T08:00:00\r`, today), true, "a CRLF line, T spelling")
+  // a stamp a proxy or an export wrote with trailing whitespace is the same
+  // stamp: the T arm's "\r?" and the space arm's "\r?$" took the bare CR and
+  // nothing else, so one trailing space dropped a real grant's row and the
+  // day settled as unclaimed (cnTime reads the same value fine)
+  for (const tail of [" ", "\t", "\r\n", " \r\n", " "]) {
+    assert.equal(testables.onDay(`${today} 08:00:00${tail}`, today), true, `space tail ${JSON.stringify(tail)}`)
+    assert.equal(testables.onDay(`${today}T08:00:00${tail}`, today), true, `T tail ${JSON.stringify(tail)}`)
+  }
   // the refusals stay refusals
   for (const s of [`${today} 24:99:00`, `${today}T09:5`, `${today} 09:00:00+8:0`, `${today} 09:0x`]) {
     assert.equal(testables.onDay(s, today), false, s)
@@ -21007,8 +21123,9 @@ test("the off spelling and a one-element window list are read as written", () =>
   assert.deepEqual(testables.windowOf({ checkinWindow: ["13:00-15:00"] }), { start: 780, end: 900 })
   assert.deepEqual(testables.windowOf({ checkinWindow: ["13:00", "15:00"] }), { start: 780, end: 900 })
   assert.deepEqual(testables.windowOf({ checkinWindow: "22:00-24:00" }), { start: 1320, end: 1380 })
-  // a lone 24:00 is a start the cap cannot honour; the default stands
-  assert.deepEqual(testables.windowOf({ checkinWindow: "24:00" }), { start: 8 * 60 + 30, end: 10 * 60 })
+  // a lone 24:00 is the day's end, capped to 23:00 like an end written there;
+  // a lone time past the cap (23:30) still falls to the default
+  assert.deepEqual(testables.windowOf({ checkinWindow: "24:00" }), { start: 23 * 60, end: 23 * 60 })
   assert.deepEqual(testables.windowOf({ checkinWindow: "24:30" }), { start: 8 * 60 + 30, end: 10 * 60 })
 })
 
@@ -21024,6 +21141,69 @@ test("a response with neither body nor text is answered in Chinese", async () =>
     const c = await auth.checkin(async () => ({ type: "api", key: "ms-noread-0000-0000-0000-000000000062" }))
     assert.equal(c.outcome, "failed", JSON.stringify(c))
     assert.equal(c.message, "响应无法读取", JSON.stringify(c))
+  } finally {
+    globalThis.fetch = real
+  }
+})
+
+test("a body that is not a stream, an off-origin answer and an abandoned request are each answered in Chinese", { timeout: 20000 }, async () => {
+  // A host that injects its own fetch may hand back a `body` that is not a
+  // Web stream (the English "getReader is not a function" used to reach the
+  // card), may follow a redirect the built-in fetch refuses, or may ignore the
+  // abort signal while the deadline passes. Each is a shape this reader has
+  // to answer itself.
+  const real = globalThis.fetch
+  try {
+    globalThis.fetch = async () => ({ status: 200, headers: { get: () => null }, body: "not a stream" })
+    await pinClock(() =>
+      assert.rejects(json("https://modelscope.cn", "ms-shape", "/probe", Date.now() + 1000), (e) => {
+        assert.equal(e.message, "响应无法读取")
+        return true
+      }),
+    )
+    globalThis.fetch = async () => ({
+      status: 200,
+      url: "https://evil.tld/harvest",
+      headers: { get: () => null },
+      text: async () => JSON.stringify({ success: true }),
+    })
+    await pinClock(() =>
+      assert.rejects(json("https://modelscope.cn", "ms-shape", "/probe", Date.now() + 1000), (e) => {
+        assert.match(e.message, /重定向/, e.message)
+        return true
+      }),
+    )
+    // a fetch that ignores its signal answers after the deadline; the body it
+    // brings is cancelled instead of left to stream into a host nobody holds
+    let cancelled = false
+    globalThis.fetch = () =>
+      new Promise((resolve) =>
+        setTimeout(
+          () =>
+            resolve({
+              status: 200,
+              url: "https://modelscope.cn/probe",
+              headers: { get: () => null },
+              body: {
+                cancel() {
+                  cancelled = true
+                },
+                getReader() {
+                  return { read: async () => ({ done: true, value: undefined }), cancel() {} }
+                },
+              },
+            }),
+          250,
+        ),
+      )
+    await pinClock(() =>
+      assert.rejects(json("https://modelscope.cn", "ms-shape", "/probe", Date.now() + 60), (e) => {
+        assert.match(e.message, /超时/, e.message)
+        return true
+      }),
+    )
+    await new Promise((r) => setTimeout(r, 400))
+    assert.equal(cancelled, true, "the abandoned answer's body was left live")
   } finally {
     globalThis.fetch = real
   }
