@@ -17,7 +17,7 @@
 // preset in providers.json. This provider exists only to carry the sign-in the
 // check-in runs as.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readFileSync, readSync } from "node:fs"
+import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
