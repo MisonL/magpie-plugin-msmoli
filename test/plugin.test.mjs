@@ -15775,11 +15775,14 @@ test("a home that is not absolute is no home, not a path under the working folde
   // literal "~") still joined into a relative path, which open() resolves
   // against whatever folder magpie was started in -- the same hazard the XDG
   // and env overrides already refuse.
-  const saved = { home: process.env.HOME, xdg: process.env.XDG_CONFIG_HOME, cfg: process.env.MAGPIE_MSMOLI_CONFIG }
+  const saved = { home: process.env.HOME, up: process.env.USERPROFILE, xdg: process.env.XDG_CONFIG_HOME, cfg: process.env.MAGPIE_MSMOLI_CONFIG }
   delete process.env.MAGPIE_MSMOLI_CONFIG
   delete process.env.XDG_CONFIG_HOME
   try {
     process.env.HOME = "relhome"
+    // win32's homedir() reads USERPROFILE; both spellings are set so the
+    // test reaches the same code there instead of skipping a fifth test
+    process.env.USERPROFILE = "relhome"
     // Bun resolves homedir() once at startup and ignores HOME set afterwards;
     // a runtime that cannot be made to answer the test spelling is skipped
     // with the reason, not silently passed.
@@ -15793,9 +15796,15 @@ test("a home that is not absolute is no home, not a path under the working folde
     }
     assert.equal(testables.configPath(undefined), "", "a relative home is not a config folder")
     process.env.HOME = "~"
+    process.env.USERPROFILE = "~"
     assert.equal(testables.configPath(undefined), "", "an unexpanded tilde is not a config folder")
   } finally {
-    for (const [k, v] of [["HOME", saved.home], ["XDG_CONFIG_HOME", saved.xdg], ["MAGPIE_MSMOLI_CONFIG", saved.cfg]]) {
+    for (const [k, v] of [
+      ["HOME", saved.home],
+      ["USERPROFILE", saved.up],
+      ["XDG_CONFIG_HOME", saved.xdg],
+      ["MAGPIE_MSMOLI_CONFIG", saved.cfg],
+    ]) {
       if (v === undefined) delete process.env[k]
       else process.env[k] = v
     }
