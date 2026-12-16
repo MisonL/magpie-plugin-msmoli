@@ -118,7 +118,7 @@ changes apply without restarting magpie.
 | `["13:00-15:00"]` | a one-element list holding the whole window: the same as `"13:00-15:00"` |
 | `false`, `"off"`, `"no"` | no window; claim whenever magpie asks |
 | an unusable value (an end at or before the start, or not a clock time) — a hand-written equal pair falls back here too, so write a single bound to name that minute | falls back to the default |
-| an end past **23:00** | capped at 23:00; a window entirely past it falls back to the default. An end written as **24:00** is midnight and is capped the same way (`22:00-24:00` claims between 22:00 and 23:00). A bound written alone at 23:00 claims at 23:00 (the host asks at the top of the hour), and so does a window the cap truncates onto its own start (23:00–23:30); a failed ask at 23:00 is re-asked at 23:30, still inside the same Beijing day |
+| an end past **23:00** | capped at 23:00; a window entirely past it falls back to the default. An end written as **24:00** is midnight and is capped the same way (`22:00-24:00` claims between 22:00 and 23:00). A bound written alone as **24:00** claims at 23:00 too; a lone bound already past the cap (`23:30`) still falls back to the default. A bound written alone at 23:00 claims at 23:00 (the host asks at the top of the hour), and so does a window the cap truncates onto its own start (23:00–23:30); a failed ask at 23:00 is re-asked at 23:30, still inside the same Beijing day |
 | a half-written file or one that is not an object | the default window; the file is left alone |
 | a file that exists but cannot be read (a folder, a named pipe, a socket, no permission, past 4 MiB) | read as `"off"`: claim on the next ask, never wait on it |
 

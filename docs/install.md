@@ -86,6 +86,13 @@ npx magpie-plugin-msmoli --status      # see both sides, change nothing; exits 0
 npx magpie-plugin-msmoli --to-plugin   # copy the preset's key into the plugin
 ```
 
+A usage error (an unknown flag, a missing value) also exits 1, with the reason
+on stderr; the exit code does not separate it from a refused plan. A Ctrl-C
+during a magpie command does not stop that command: it runs synchronously and
+finishes on its own, then the tool exits 130/143 with a note, and `--status`
+afterwards says whether the write landed. There is no `--json`; the output is
+for a person.
+
 From a GitHub install, run magpie's own copy instead. magpie keeps its files
 under `$XDG_CONFIG_HOME/magpie` when that variable holds an absolute path (a
 relative value is ignored, the same as unset; the installed default is
@@ -112,7 +119,10 @@ moves you when that release lands.
 If you are on **0.2.0**, that version ships an older `bin/sync.mjs` with both
 directions, but it keeps the international site in a second provider and
 predates this round of fixes. Upgrade (`npm i -g magpie-plugin-msmoli@latest`
-or `magpie plugin update`) to get what this document describes.
+or `magpie plugin update`) to get the single-provider layout, the row-level
+ledger dedupe and the chunked-echo masking this document's earlier sections
+describe; the masking fixes in its later sections are after the 0.3.0 tag and
+arrive in the next release.
 
 It syncs the **domestic site only**: the built-in preset it reads is the
 `modelscope.cn` one. Sign an international account in by hand.

@@ -85,8 +85,13 @@ the cut value it is and masked on both doors. The evidence is the vendor front
 glued to key material, or letters that alternate case the way an id's do while
 a word's do not: the CLI keeps prose cut the same way (`ReleaseNotes…ChangeLog`)
 as written, and the card's safe direction masks a capitalised camel word there
-too (`Rele…eLog`) — the two doors disagree only on that case, and the card's
-answer is the one that hides more.
+too (`Rele…eLog`). On that shape the two doors can differ, and the card is the
+one that masks. They can also differ where the card's echo scan bridges a run
+with a filler: a value that shares ten folded characters with the token is
+replaced by the token's own mask, and the characters beside that run print as
+written (never eight of the token's own); the CLI keeps the value's own cut.
+A value under twelve characters, with no ends to show, is `…` on the card and
+`（N 字符）` on the terminal.
 
 The card's own doors read at most 4096 characters of a value, cut on a mask's
 own ellipsis so a value is never half-printed beside its mask: a hostile

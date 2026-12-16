@@ -28,6 +28,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The card's check-in hint uses the moment the day was read at: at the
+  midnight edge it paired yesterday's day with the new minute and printed
+  yesterday's target for today.
+- The nickname cooldown and the afternoon deferral compare on the monotonic
+  clock the budget already uses, so a wall-clock rollback extends neither.
+- Two terminal timing guards read CPU time like the rest of the suite
+  (`Date.now` is ticked a second per read in the ticking-clock run).
+- A provider is matched by its chat's `https` scheme; the engine reads the
+  card's and the CLI's echoed-escape rules from one shape, kept in step.
+
 - A usage poll with nothing to write back (no new name, no INTL site the
   sign-in does not already carry, no site to clear) no longer re-reads the
   host's sign-in store: the re-read takes the store's lock, and it was paid on
@@ -114,9 +124,44 @@ All notable changes to this project are documented here. The format follows
 - An echo of the key written one character at a time — numeric entities
   (`&#109;`), `m` escapes or percent-encodings (`%6d`) — is masked
   whole. The echo reader compared the text as written, so "&", "#", the
-  digits and ";" were other characters and the entire key reached the card
-  and the terminal; it now matches the decoded characters over the span each
-  escape is written in.
+  digits and ";" were other characters and the entire key reached the card;
+  both doors now match the decoded characters over the span each escape is
+  written in. The reader also skips a code point's leading zeros
+  (`&#x0000006d;`), reads one nesting layer (`&#38;#109;`, `%256d`) and
+  JavaScript's `\xHH` spelling, so a scrubber that encoded the escape itself
+  no longer leaves the key decodable.
+- A connection string whose password carries an `@` (`app:S3cr3tP@ssw0rd@db`)
+  is one value: the password arm stopped at the first `@` and printed the
+  rest of the password beside a mask of its front.
+- A ledger stamp with trailing whitespace or a CRLF line ending still names
+  its day, and a fractional second (`…09:13:40.123`) still names the second:
+  the space arm took a bare CR only, and a dropped row settled the day as
+  unclaimed while the countdown read the same field as no time at all.
+- A `msmoli.json` written as UTF-16LE or UTF-16BE with its BOM (Notepad and
+  Windows PowerShell 5.1's `Out-File`) is read instead of silently replaced
+  by the default window; a home that is set but not absolute is no home, as
+  the empty one; the 4 MiB ceiling is enforced on the bytes read, not only on
+  the `fstat` snapshot.
+- A `plugin-auth.json` or `msmoli.json` that is a dangling symlink is "there
+  and unreadable", not absent: the CLI no longer plans a login that would
+  write through the link's place, and the plugin no longer invents the
+  default window.
+- A provider chat that is not `https` on the built-in host is not a
+  `--to-preset` target, and neither is a row copied from the preset and
+  pointed at another host (it keeps `preset: "modelscope"`), so the token is
+  not written into a chat that would carry it in clear text. A trailing-dot
+  FQDN is the same host and is recognised.
+- A single `"24:00"` check-in window claims at the documented 23:00 cap
+  instead of falling back to 08:30–10:00 at a time the user never named.
+- A host fetch whose `body` is not a Web stream, whose answer comes from
+  another origin, or that ignores its abort signal is answered in Chinese
+  ("响应无法读取", "遇到了重定向", the timeout); an abandoned request's body
+  is cancelled instead of streaming into a host nobody holds.
+- Two write-backs for the same token are serialized, so the check-in's name
+  and the usage poll's site no longer overwrite each other from stale reads.
+- A CLI whose home lookup throws (win32 with the home variables empty) reads
+  no home instead of failing before `--help`; a single-24:00 window is read
+  as above. The gate's Linux count comment is current again (1256 + 2).
 - A ledger timestamp carrying a zone suffix (`2026-12-15 08:00:00+08:00`,
   `…Z`, `…+0800`) or ending in a CR names its day. The `T` spelling already
   accepted the zone; the space spelling — the site's own shape — did not, so
