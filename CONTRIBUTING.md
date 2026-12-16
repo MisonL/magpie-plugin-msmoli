@@ -57,6 +57,16 @@ replaces as `plugin-auth.json.bak`, which still holds the pasted key; a
 `--status` after the overlap shows the two sides differing. A nickname or
 `site` field lands in the same window.
 
+A second window is the abandoned write: the hook stops waiting at its cap, so
+the write is still running when the answer goes out. The chain that orders one
+token's writes in this process waits for the real `auth.set` to settle, up to
+six seconds, before the next write for that token starts; a set still pending
+past that bound can in principle land after a newer one and carry the fields
+it read before it. magpie's store lock serializes the set calls themselves, so
+the order they were called in is the order they run in, and the six-second
+bound is what keeps a store that never answers from blocking the account's
+writes forever.
+
 It reads one file to know when not to write: magpie keeps a user's own account
 names in `providers.json`, keyed by the label the account had when it was
 named, and the write-back changes that label. An account the user has named is
@@ -400,15 +410,24 @@ node --test                     # the suite, no network
 npm pack --dry-run             # what goes in: module, sync CLI, README, licence, package.json
                                 # (this runs prepack, which is the whole gate — one pass)
 npm version <patch|minor> -m "v%s — <one line>"
-git push origin main --tags
 npm publish                     # prepublishOnly runs the gate, and then prepack runs it
                                 # again: two full passes, each checking every mode's own
                                 # count (a mode that found no tests is not a green mode).
                                 # Bun is optional here — skipped when it is not installed,
                                 # and CI's bun job covers it
+git push origin main --tags     # after the publish succeeds: a gate failure must not
+                                # leave a tag on the remote pointing at a version the
+                                # registry refused (a published version cannot be reused)
 gh release create "v$(node -p 'require("./package.json").version')" \
   --title "v$(node -p 'require("./package.json").version')" --verify-tag --generate-notes
 ```
+
+Tags are not moved or deleted once pushed. A release that never made it
+(e.g. 0.2.0 has a lightweight tag and no GitHub release) is recorded here or
+repaired with a new release entry, never by retagging. Staging placeholders
+(a `0.0.0-stage` tarball with no code) belong on an internal dist-tag only;
+one that reached the public package is `npm deprecate`d with a sentence, not
+unpublished.
 
 `--generate-notes` drafts the notes from the commits since the last tag; edit
 them for anything a user would not read out of commit titles (a breaking

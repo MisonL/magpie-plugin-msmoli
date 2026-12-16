@@ -118,11 +118,14 @@ moves you when that release lands.
 
 If you are on **0.2.0**, that version ships an older `bin/sync.mjs` with both
 directions, but it keeps the international site in a second provider and
-predates this round of fixes. Upgrade (`npm i -g magpie-plugin-msmoli@latest`
-or `magpie plugin update`) to get the single-provider layout, the row-level
-ledger dedupe and the chunked-echo masking this document's earlier sections
-describe; the masking fixes in its later sections are after the 0.3.0 tag and
-arrive in the next release.
+predates this round of fixes. Upgrading is two things: `magpie plugin update`
+replaces the plugin magpie loads (the copy under
+`$cfg/magpie/plugins/node_modules/`), and `npm i -g magpie-plugin-msmoli@latest`
+only replaces a global CLI you run by hand — it does not change what magpie
+loads. Run the first to get the single-provider layout, the row-level ledger
+dedupe and the chunked-echo masking this document's earlier sections describe;
+the masking fixes in its later sections are after the 0.3.0 tag and arrive in
+the next release.
 
 It syncs the **domestic site only**: the built-in preset it reads is the
 `modelscope.cn` one. Sign an international account in by hand.

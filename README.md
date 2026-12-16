@@ -81,6 +81,9 @@ Full install, key sync, accounts, and the masking scope are in
 | Troubleshooting | [docs/troubleshooting.md](https://github.com/MisonL/magpie-plugin-msmoli/blob/main/docs/troubleshooting.md) |
 | Changelog | [CHANGELOG.md](https://github.com/MisonL/magpie-plugin-msmoli/blob/main/CHANGELOG.md) |
 
+These pages track `main`, which can be newer than the tagged release
+npm ships; the changelog says what is in each release.
+
 ## License
 
 [MIT](https://github.com/MisonL/magpie-plugin-msmoli/blob/main/LICENSE).

@@ -882,6 +882,57 @@ All notable changes to this project are documented here. The format follows
   magpie 路径是目录), not blamed on a `--magpie` nobody typed; and the CLI's
   recovery note is indented with the child's failure lines it follows.
 
+- The plugin's config reader tells a `msmoli.json` that is absent from one
+  whose symlink target is gone: the second is unreadable state, not a fresh
+  install, so the claim no longer falls back to the default window (the CLI's
+  reader has done this since the round-25 fix; the plugin's had not).
+- A `providers.json` whose top level carries content but none of the two
+  containers this reader knows (a renamed container, or one of the wrong
+  type) is "could not look", not "no alias": the nickname write-back no
+  longer re-keys the user's own name to a label nothing carries.
+- A ledger whose row list was renamed (`rows`, `RecordsV2`) now fails the
+  read instead of reading as an empty day; a day that holds rows the check-in
+  cannot type says so instead of claiming no credits arrived.
+- A 200 whose envelope says success but carries no readable data is not
+  remembered as the token's site: the walk moves on to the other site
+  instead of pinning every later ask to a site that cannot answer. The site
+  is cached only after the payload's shape checks pass.
+- A body abandoned mid-read is cancelled through the reader that holds it:
+  cancelling the locked stream itself rejects, and the transport stayed open
+  past the hook's budget.
+- A write-back chain now waits for the host's `auth.set` to actually settle
+  (up to six seconds) before the next write for that token starts, so a write
+  abandoned at the hook's cap cannot land after a newer one and replace its
+  fields; a write whose queue would start past the hook's budget is not sent
+  at all. A host that answers `false` (or `{ok:false}`) refused the write,
+  and the cooldown is cleared for the retry.
+- Two check-ins for the same token are serial in this process: the second
+  answers `failed` ("in progress") instead of recording a second login touch
+  and reporting the same grant as claimed twice.
+- A key longer than 4096 characters is refused with its own sentence instead
+  of being sent as a header and kept in the token maps; the name, site,
+  deferral and cooldown maps hold 256 entries (the 65th account no longer
+  evicts the first one's promises).
+- The nickname is read in the lower-case spelling the OpenAPI layer uses
+  (`nickname`/`name`) as well as the login layer's Pascal case, and a card
+  that has not learned a name yet shows the sign-in's own `accountId` before
+  the key's tail. A host that does not hand `input.directory` over is told
+  once per account that the name write-back is off, instead of skipping it
+  silently.
+- The CLI's `--from` may still read an http provider row, but `--to-preset`
+  refuses to write the key into one; a `.cmd`/`.ps1`/`.bat` launcher killed
+  by a signal is reported as the child's own exit, not "the binary would not
+  run"; a relative `APPIMAGE` no longer moves the portable data folder under
+  the working directory; a per-user `~/Applications` install is a
+  discovery candidate; a `plugin-auth.json` with entries under a wrapper is
+  refused as an unread shape instead of planned as zero accounts; and the
+  program's identity is re-checked immediately before it runs, so a path
+  swapped between the checks and the spawn is refused.
+- The publish gate fails a file that grew past its per-file floor until the
+  floor is raised with it, fails a tarball whose packed files import a
+  relative module the tarball does not carry, and holds the Bun mode to its
+  own three-skip allowance.
+
 ## [0.3.0] - 2026-11-12
 
 The package release documented by this repository: two-site ModelScope
