@@ -156,12 +156,35 @@ function parseArgs(argv) {
 // uv_os_homedir THROWS (ENOENT) with HOME and USERPROFILE empty; as a default
 // parameter that exception fired before any function body ran, so even
 // `--help` failed in that environment. No home is no install location.
-const safeHome = () => {
+// The reader is a parameter so the tests can hand it the throwing case
+// without a real empty profile.
+export const safeHome = (read = homedir) => {
   try {
-    return homedir()
+    return read()
   } catch {
     return ""
   }
+}
+
+// binaryStamp is the identity of the program a run is about to execute: the
+// path it resolves to and the file behind it. The checks above ask questions
+// about a path, and the spawn later runs whatever is there at that moment; a
+// same-user process that owns the folder can swap a symlink between the two.
+// Comparing the stamp right before the spawn narrows that window to the
+// system call itself (closing it needs an open handle handed to the spawn,
+// which Node does not offer).
+export function binaryStamp(bin, real = realpathSync, stat = statSync) {
+  if (typeof bin !== "string" || !bin) return null
+  try {
+    const path = real(bin)
+    const st = stat(path)
+    return { path, dev: st.dev, ino: st.ino }
+  } catch {
+    return null
+  }
+}
+export function sameStamp(a, b) {
+  return Boolean(a && b && a.path === b.path && a.dev === b.dev && a.ino === b.ino)
 }
 
 export function findMagpieBin({ env = process.env, os = platform(), exists = existsSync, home = safeHome() } = {}) {
@@ -170,6 +193,14 @@ export function findMagpieBin({ env = process.env, os = platform(), exists = exi
     cands.push(
       "/Applications/magpie.app/Contents/MacOS/magpie",
       "/Applications/Magpie.app/Contents/MacOS/magpie",
+      // a per-user install (Homebrew cask without sudo, a drag into
+      // ~/Applications) was not a candidate, so the probe said "no magpie"
+      ...(rooted(home, os)
+        ? [
+            join(home, "Applications", "magpie.app", "Contents", "MacOS", "magpie"),
+            join(home, "Applications", "Magpie.app", "Contents", "MacOS", "magpie"),
+          ]
+        : []),
       "/opt/homebrew/bin/magpie",
       "/usr/local/bin/magpie",
       "/opt/local/bin/magpie",
@@ -281,7 +312,10 @@ const within = (path, dir) => {
 // data folder in — the executable's own, the one holding the .app on a Mac,
 // the one holding the .AppImage on Linux.
 function beside(exe, env, os) {
-  if (os === "linux" && env.APPIMAGE && within(exe, env.APPDIR ?? "")) return dirname(env.APPIMAGE)
+  // APPIMAGE comes from the environment, so it can be relative (a wrapper
+  // that exported "./app.AppImage"): dirname of it is a path under whatever
+  // the working folder is, and the data folder would land there.
+  if (os === "linux" && rooted(env.APPIMAGE, os) && within(exe, env.APPDIR ?? "")) return dirname(env.APPIMAGE)
   const dir = dirname(exe)
   // …/Magpie.app/Contents/MacOS/magpie. The .app ending is part of the test:
   // a folder merely shaped X/Contents/MacOS is not a bundle.
@@ -756,7 +790,7 @@ const maskPathCut = (s, mode = "full") => {
       // a run of capitalised words is a filesystem's folders, not a key cut —
       // and neither is a mkdtemp name ("msmoli-two-line-iEEXlu": lower-case
       // words joined by hyphens with a short tail) or a profile folder chain
-      // ("C:\Users\mison\AppData\Local\Temp\…": title-case words, one plain
+      // ("C:\Users\someone\AppData\Local\Temp\…": title-case words, one plain
       // lower-case name, a drive letter). A window made of those is a path
       // however its case flips line up across the seams, so the window must
       // carry a segment that is material a folder name does not write (one
@@ -765,7 +799,7 @@ const maskPathCut = (s, mode = "full") => {
       // "/keys/AbCd1234/…/xYz3456", measured on 2026-12-07; a vendor front
       // riding behind the first segment is the exception below). The gate
       // has to hold with the joined flip count below: without the
-      // lower-case spelling, "mison" was a material segment and a real
+      // lower-case spelling, "someone" was a material segment and a real
       // profile folder was masked on every line naming it (measured
       // 2026-12-07; the CI runner's "RUNNER~1" only escaped through its
       // one-character segment).
@@ -5309,12 +5343,12 @@ const pathKeyWord = (w) => {
       // a run of capitalised dictionary words is a filesystem's folders, not
       // a key cut by slashes (the card's reading, round 14): key material
       // shows a segment that is no word — and the same gate the cut reading
-      // above uses, so a Windows profile chain ("C:\Users\mison\AppData\…")
+      // above uses, so a Windows profile chain ("C:\Users\someone\AppData\…")
       // stays a path here too: title-case words, one plain lower-case name
       // and a drive letter are folder material, and a window of those is no
       // key whatever its seam flips say. This gate is the whole reason the
       // joined flip count below can be trusted (measured 2026-12-07: with
-      // the word-only test, "mison"'s profile folder was masked as a cut).
+      // the word-only test, "someone"'s profile folder was masked as a cut).
       // One material segment is enough here: this reading's old gate was
       // "some segment is no word", and a key cut so that three of its
       // segments read as word-shaped ("/keys/AbCd1234/EfGh5678/IjKl9012/
@@ -5342,7 +5376,7 @@ const pathKeyWord = (w) => {
       // whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
       // read as one cut body from AppData on, with the folders in the mask
       // (the token was the window's only material and the suffix's own flips
-      // carried the count; found by the round-3 review on a plain "mison"
+      // carried the count; found by the round-3 review on a plain "someone"
       // profile, measured 2026-12-08 — the CI runner's "RUNNER~1" broke the
       // span at "~" and hid it behind the cut reading's own guard). Only a
       // front the vendor span reading can see is yielded to it — see the cut
@@ -5765,6 +5799,18 @@ export function pluginAccounts(auth) {
     }))
 }
 
+// pluginAuthDrift tells "the file has content, but none of it is a sign-in this
+// plugin knows" from "there are no sign-ins yet". The first is a store whose
+// shape changed (entries moved under a wrapper); read as zero accounts it
+// planned a login for an account magpie itself can still read, adding a second
+// row for the same provider. null/undefined is an unreadable file the caller
+// already refused, not a drift.
+export function pluginAuthDrift(auth) {
+  if (!auth || typeof auth !== "object" || Array.isArray(auth)) return false
+  const keys = Object.keys(auth)
+  return keys.length > 0 && !keys.some((k) => k === ID || k.startsWith(`${ID}#`))
+}
+
 // { action: "noop" | "run" | "refuse", lines: string[], cmds: [{ argv, stdin? }] }
 export function planToPlugin({ preset, accounts, force }) {
   const lines = []
@@ -5842,6 +5888,14 @@ export function planToPlugin({ preset, accounts, force }) {
 
 // provider key replaces the whole main key and chat requests are using it — so
 // this direction demands --force by default too.
+// unsafePresetDestination is true when a run would write the key into a
+// provider whose chat is not the https ModelScope endpoint. `--from` may name
+// such a row to READ (--to-plugin never sends to it), but --to-preset writes
+// the token there, and an http/ws chat would carry it in clear text.
+export function unsafePresetDestination(to, preset) {
+  return to === "preset" && Boolean(preset) && !safeChat(preset.chat)
+}
+
 export function planToPreset({ preset, accounts, force }) {
   const lines = []
   const main = accounts.find((a) => a.name === ID)
@@ -6138,6 +6192,9 @@ const fold = (s) => (typeof s === "string" ? s.normalize("NFKC").toLowerCase().r
 // layer, and the span of every escape so the mask replaces it whole.
 const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1)
 const DEC = (c) => (c >= 48 && c <= 57 ? c - 48 : -1)
+// PCT_KEY is the set of characters a percent-encoded key byte may decode to:
+// the visible token alphabet the masker already treats as key material.
+const PCT_KEY = (v) => v > 0x20 && v < 0x7f && /[A-Za-z0-9+/=%_.~-]/.test(String.fromCharCode(v))
 const digitsAt = (s, i, base, read, max) => {
   let v = 0
   let digits = 0
@@ -6157,13 +6214,20 @@ const bodyAt = (s, i, kind) => {
       hex = true
       i += 1
     }
-    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 20)
+    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 32)
     if (d.digits === 0 || s[d.end] !== ";") return null
     return { v: d.v, end: d.end + 1 }
   }
   const max = kind === "u" ? 4 : 2
   const d = digitsAt(s, i, 16, HEX, max)
-  return d.digits === max ? { v: d.v, end: d.end } : null
+  if (d.digits !== max) return null
+  // A percent-encoded byte is decoded only when it is one a key can hold.
+  // Every %XX in a sentence used to decode, and a "%20" between two words
+  // joined them into one run the mask then read as key material -- the
+  // display lost words that were never a key. A key's characters are the
+  // visible token alphabet; a space, a newline or a CJK byte is prose.
+  if (kind === "pct" && !PCT_KEY(d.v)) return null
+  return { v: d.v, end: d.end }
 }
 const codePointOf = (v) => (v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? v : null)
 const escapeAt = (s, i) => {
@@ -6553,7 +6617,11 @@ async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_00
     // pipe with no exit behind it is "the binary would not run" (found by
     // the round-3 review, measured 2026-12-08; the same race reddened one CI
     // launcher fixture on a clock run)
-    const pipeBroken = r.error && r.error.code === "EPIPE" && typeof r.status === "number"
+    // a signal death is an exit too: the child closed stdin by dying, the
+    // write failed EPIPE, and status is null with signal set -- read as "the
+    // binary would not run", it told the user the wrong thing about a login
+    // that had in fact run (and been killed).
+    const pipeBroken = r.error && r.error.code === "EPIPE" && (typeof r.status === "number" || Boolean(r.signal))
     if (r.error && !pipeBroken) {
       const code = r.error.code ?? ""
       // A .cmd/.bat/.ps1 is a shell wrapper, not something spawnSync can hand
@@ -6872,6 +6940,7 @@ export async function main({
     return 1
   }
   const bin = args.magpie || findMagpieBin({ env, os, exists, home })
+  const binStamp = binaryStamp(bin)
   // what the messages below call the binary: the flag the user typed, or the
   // one discovery found. A guard that blames --magpie when it was never given
   // tells the user to remove a flag they never wrote.
@@ -7016,6 +7085,15 @@ export async function main({
     statusNote()
     return 1
   }
+  // a store with content but no sign-in of ours is a shape this tool does
+  // not read; logging in on top of it would add a second row magpie's own
+  // reader can still see the first one in
+  if (pluginAuthDrift(authRaw)) {
+    log(`✗ ${showPath(dir, "plugin-auth.json")} 的结构不认识（顶层没有 msmoli 登录条目）。`)
+    log(`  不猜它的内容，也不据此登录：先确认 magpie 正常，或备份后重试。`)
+    statusNote()
+    return 1
+  }
   const accounts = pluginAccounts(authRaw)
   // The status line describes what is in the file, not what this run can
   // copy: --to-plugin filters keyless presets out, but a keyless preset that
@@ -7055,6 +7133,17 @@ export async function main({
     return 1
   }
   const preset = cands[0] ?? null
+  // --from may name a row the user chose to READ (--to-plugin only prints and
+  // sends nothing to it), but --to-preset writes the key into that row's
+  // chat: an http (or ws) chat would carry the token in clear text on the
+  // next sync. The byId path already refuses such a row; naming it with
+  // --from must not get around that.
+  if (unsafePresetDestination(args.to, preset)) {
+    log(`✗ ${arg(preset.id)} 的 chat 不是 https 的 ModelScope 地址，--to-preset 不会把令牌写进去。`)
+    log("  请先在 magpie 的「供应商」页把它的地址改成 https://api-inference.modelscope.cn。")
+    statusNote()
+    return 1
+  }
   // With no preset, both directions deserve guidance: --to-preset has its own
   // wording (in planToPreset), but it is stopped here first so a null does not
   // travel all the way into plan and blow the stack
@@ -7184,6 +7273,13 @@ export async function main({
       log(`✗ ${raced}`)
       return 1
     }
+  }
+  // the program checked above is the program that runs: a swap after these
+  // checks (a symlink repointed, the file replaced) is refused here
+  if (binStamp && !sameStamp(binStamp, binaryStamp(bin))) {
+    log("✗ magpie 程序在检查之后发生了变化（可能被替换或链接被改指），已拒绝执行。")
+    log("  请确认路径指向的是你要用的那个程序，再重试。")
+    return 1
   }
   try {
     await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn })

@@ -7,6 +7,11 @@ import { test } from "node:test"
 import { fileURLToPath, pathToFileURL } from "node:url"
 import {
   arg,
+  binaryStamp,
+  pluginAuthDrift,
+  safeHome,
+  sameStamp,
+  unsafePresetDestination,
   failureText,
   findConfigDir,
   findMagpieBin,
@@ -11938,4 +11943,64 @@ test("a chat that is not https on the ModelScope host is not a sync target", () 
   assert.deepEqual(presetCandidates(rows, "plain").map((p) => p.id), ["plain"])
   // a row with no chat at all still matches by id or preset (a hand-built one)
   assert.deepEqual(presetCandidates([{ id: "modelscope", key: A }]).map((p) => p.id), ["modelscope"])
+})
+
+test("a home reader that throws is no home, not a crash", () => {
+  // win32's uv_os_homedir answers ENOENT when HOME and USERPROFILE are both
+  // empty; as a default parameter the throw fired before any function body
+  // ran, so even --help failed.
+  assert.equal(safeHome(() => {
+    throw Object.assign(new Error("ENOENT"), { code: "ENOENT" })
+  }), "")
+  assert.equal(safeHome(() => "/home/someone"), "/home/someone")
+})
+
+test("a binary swapped between the checks and the spawn is a different stamp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-stamp-"))
+  try {
+    const one = join(dir, "one")
+    const two = join(dir, "two")
+    writeFileSync(one, "#!/bin/sh\n")
+    writeFileSync(two, "#!/bin/sh\n")
+    const link = join(dir, "magpie")
+    symlinkSync(one, link)
+    const before = binaryStamp(link)
+    assert.ok(before, "the link resolves")
+    assert.equal(sameStamp(before, binaryStamp(link)), true, "an unchanged path is the same binary")
+    rmSync(link)
+    symlinkSync(two, link)
+    assert.equal(sameStamp(before, binaryStamp(link)), false, "a repointed link is not the program that was checked")
+    rmSync(link)
+    assert.equal(binaryStamp(link), null, "a missing binary has no stamp")
+    assert.equal(sameStamp(null, null), false, "two absences are not a match to act on")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a plugin-auth file with content but no sign-in of ours is a shape, not zero accounts", () => {
+  assert.equal(pluginAuthDrift({}), false, "an empty store is simply not signed in")
+  assert.equal(pluginAuthDrift({ msmoli: { type: "api", key: A } }), false, "one of ours")
+  assert.equal(pluginAuthDrift({ "msmoli#2": { type: "api", key: B } }), false, "a second of ours")
+  assert.equal(pluginAuthDrift({ accounts: { msmoli: {} } }), true, "entries moved under a wrapper")
+  assert.equal(pluginAuthDrift(null), false, "an unreadable file is the caller's own refusal")
+})
+
+test("a per-user Applications install is a candidate", () => {
+  const home = "/Users/someone"
+  const expected = join(home, "Applications", "magpie.app", "Contents", "MacOS", "magpie")
+  assert.equal(
+    findMagpieBin({ os: "darwin", home, exists: (p) => p === expected }),
+    expected,
+    "a drag into ~/Applications is where magpie lives for that user",
+  )
+})
+
+test("--from may read an http row, but --to-preset will not write into one", () => {
+  const http = { id: "plain", preset: "modelscope", key: A, chat: "http://api-inference.modelscope.cn" }
+  const https = { id: "ok", preset: "modelscope", key: A, chat: "https://api-inference.modelscope.cn" }
+  assert.equal(unsafePresetDestination("preset", http), true, "the key would leave in clear text")
+  assert.equal(unsafePresetDestination("preset", https), false)
+  assert.equal(unsafePresetDestination("plugin", http), false, "reading the key sends nothing to that chat")
+  assert.equal(unsafePresetDestination("preset", null), false)
 })

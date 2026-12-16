@@ -17,7 +17,7 @@
 // preset in providers.json. This provider exists only to carry the sign-in the
 // check-in runs as.
 
-import { closeSync, constants as fsConstants, fstatSync, openSync, readSync } from "node:fs"
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 
@@ -47,7 +47,7 @@ const NAME = "ModelScope 魔粒"
 // poll would double every read. Bounded like `names`: a host is long-lived, and
 // tokens come and go.
 const sites = new Map()
-const SITES_MAX = 64
+const SITES_MAX = 256
 const rememberSite = (token, profile) => {
   sites.delete(token)
   sites.set(token, profile)
@@ -163,6 +163,12 @@ const USAGE_BUDGET_MS = 18 * 1000
 // message, or a key one of them accepts and the other refuses has no single
 // answer to give the user.
 const SENDABLE = /^[\x21-\x7e]+$/
+// MAX_TOKEN bounds what a sign-in can hand over. A ModelScope key is tens of
+// characters; a store that carries a megabyte (a paste, a corrupted file)
+// would otherwise be sent as a header and, worse, kept as a map key until the
+// entry was evicted. Past this, the key is refused as unusable rather than
+// sent, and the refusal says so.
+const MAX_TOKEN = 4096
 // A key that is not a string is not a key: String() on an array or a number
 // turns it into text that passes SENDABLE, and the sign-in's key then goes out
 // as a Cookie — measured, `key: [token]` sent the token and `key: 1234…` sent
@@ -185,12 +191,13 @@ const signInFacts = (auth) => {
   }
   const api = type === "api"
   const text = typeof key === "string" ? key.trim() : ""
-  const token = api && text && SENDABLE.test(text) ? text : ""
+  const tooLong = api && text.length > MAX_TOKEN
+  const token = api && text && !tooLong && SENDABLE.test(text) ? text : ""
   // a key of the wrong type is a store this plugin cannot read, not an absent
   // one: reported as unusable so the message says the token is unreadable
   const notText = api && key !== undefined && key !== null && typeof key !== "string"
   const unusable = api && key !== undefined && key !== null && typeof key === "string" && Boolean(text) && !SENDABLE.test(text)
-  return { type, key, token, notText, unusable, threw: false }
+  return { type, key, token, notText, unusable, tooLong, threw: false }
 }
 const tokenOf = (auth) => {
   try {
@@ -204,6 +211,7 @@ const tokenOf = (auth) => {
 const noTokenMessage = (facts, { usage = false } = {}) => {
   if (facts.threw) return usage ? "登录信息读取失败，稍后再试" : "登录信息读取失败，稍后再试。若反复出现，请重新登录"
   if (facts.notText) return "令牌内容无法识别（存储里的值不是文本），请重新登录"
+  if (facts.tooLong) return "令牌过长，无法使用（请检查是否粘贴了错误的内容）"
   if (facts.unusable) return usage ? "令牌内容无法识别，请重新登录" : "令牌内容无法识别（含空格、换行或非 ASCII 字符），请重新登录"
   return usage ? "没有登录信息" : "没有登录信息，请先登录"
 }
@@ -371,7 +379,7 @@ const abortedBy = (signal) => {
     return false
   }
 }
-async function siteRead(token, path, deadline = Infinity, { signal = null } = {}) {
+async function siteRead(token, path, deadline = Infinity, { signal = null, remember = true, validate = null } = {}) {
   const known = sites.get(token)
   const order = known ? [known, ...SITES.filter((p) => p !== known)] : SITES
   // A parsed 4xx/429/5xx that is not an answer is still the site *saying
@@ -401,6 +409,12 @@ async function siteRead(token, path, deadline = Infinity, { signal = null } = {}
   // beside it cannot be upgraded to an expiry (the card still has something
   // honest to say: the other site's service error or link failure)
   let other
+  // a site that answered 200 success with a payload the caller cannot use
+  // (a renamed field, a success envelope with no data) is not this token's
+  // site: the walk goes on to the other one, and this answer is kept only as
+  // the last resort -- it beats the link being down, because the site did
+  // answer.
+  let invalid
   for (const profile of order) {
     // A cancelled poll's answer is thrown away, so neither site is worth
     // asking: the first read's own cancel is the answer, and probing the
@@ -458,7 +472,28 @@ async function siteRead(token, path, deadline = Infinity, { signal = null } = {}
     }
     if (got.parsed && got.res.status === 200) {
       if (okOf(got.body)) {
-        rememberSite(token, profile)
+        // The caller's validator is the payload's shape, read here so a site
+        // that answers success with something unusable (a proxy's {success:
+        // true}, a renamed data field) does not become this token's site:
+        // the walk goes on to the other one instead.
+        if (validate) {
+          let bad = null
+          try {
+            validate({ profile, ...got })
+          } catch (e) {
+            bad = e instanceof Error ? e : new Error(typeof e === "string" ? e : "")
+          }
+          if (bad) {
+            invalid ??= { error: bad }
+            other ??= { answer: { profile, ...got } }
+            continue
+          }
+        }
+        // A caller that still has to read the payload passes remember:false
+        // and caches the site only after its own shape check: a 200 that says
+        // success but carries no data was cached as this token's site, and
+        // every later ask started there and failed, never trying the other.
+        if (remember) rememberSite(token, profile)
         return { profile, ...got }
       }
       // a200 that says401 is the same refusal gate reads below, and it
@@ -500,6 +535,7 @@ async function siteRead(token, path, deadline = Infinity, { signal = null } = {}
   if (riskAnswer) return riskAnswer
   if (answer) return answer
   if (said) return said.answer
+  if (invalid) throw invalid.error
   if (down) throw down.error
   throw deadToken("任一站点", token)
 }
@@ -609,7 +645,7 @@ async function json(site, token, path, deadline = Infinity, { signal = null } = 
     if (answered && answered !== originOf(site)) throw new Error("请求失败：遇到了重定向")
     // The read is inside the same try on purpose: the request answering is not
     // the same as its body arriving, and the timer above covers both.
-    const text = await Promise.race([aborted, readBounded(res)])
+    const text = await Promise.race([aborted, readBounded(res, ctl.signal)])
     let body = null
     try {
       body = text ? JSON.parse(text) : {}
@@ -674,7 +710,7 @@ async function json(site, token, path, deadline = Infinity, { signal = null } = 
 const MAX_BODY = 256 * 1024
 
 // readBounded reads a response's text, refusing one that is too large.
-async function readBounded(res) {
+async function readBounded(res, signal = null) {
   const declared = Number(res.headers?.get?.("content-length") ?? NaN)
   if (Number.isFinite(declared) && declared > MAX_BODY) throw new Error(`响应过大（${declared} 字节）`)
   if (!res.body || typeof res.body.getReader !== "function") {
@@ -691,6 +727,33 @@ async function readBounded(res) {
     return text
   }
   const reader = res.body.getReader()
+  // A body read that the hook abandons (the request's budget ran out while
+  // the body was still arriving) must close the transport with it. Cancelling
+  // the *stream* from the outside does not work once a reader holds it -- a
+  // locked ReadableStream rejects cancel() and the read stays pending -- so
+  // the abort cancels through the reader this function owns. Its rejection is
+  // observed and dropped, and the read below ends with it.
+  const abandon = () => {
+    try {
+      Promise.resolve(reader.cancel()).catch(() => {})
+    } catch {}
+  }
+  let off = () => {}
+  if (signal) {
+    try {
+      signal.addEventListener("abort", abandon, { once: true })
+      off = () => {
+        try {
+          signal.removeEventListener("abort", abandon)
+        } catch {}
+      }
+    } catch {}
+    try {
+      if (signal.aborted === true) abandon()
+    } catch {
+      // a signal whose flag throws is not an abort this read can act on
+    }
+  }
   const chunks = []
   let size = 0
   try {
@@ -713,6 +776,7 @@ async function readBounded(res) {
       chunks.push(value)
     }
   } finally {
+    off()
     reader.releaseLock?.()
   }
   const merged = new Uint8Array(size)
@@ -800,7 +864,29 @@ const recordsOf = (body) => {
   // the day (`inactive`). A body that changed the rows as well still fails
   // below: the shape check runs on whichever list was found.
   const records = data.records ?? data.Records
-  if (records === undefined || records === null) return []
+  if (records === undefined || records === null) {
+    // `records` missing is an empty ledger, but a ledger that was renamed is
+    // not: ModelScope's rows name their kind and the day they were written,
+    // and a data object carrying a list of such objects under another key is
+    // a body this plugin did not understand. Read as empty, it answered
+    // "claimed 0 today" and the check-in settled the day as `inactive` — the
+    // one answer that ends the day. Only a list of row-like objects counts:
+    // balance answers carry other arrays (or none), and a data object with no
+    // ledger at all is still the empty ledger the keys being optional allows.
+    const renamed = Object.values(data).some(
+      (v) =>
+        Array.isArray(v) &&
+        v.some(
+          (r) =>
+            r !== null &&
+            typeof r === "object" &&
+            !Array.isArray(r) &&
+            (typeof r.gmt_created === "string" || typeof r.type === "string"),
+        ),
+    )
+    if (renamed) throw new Error("账单格式不认识：没有 records")
+    return []
+  }
   if (!Array.isArray(records)) throw new Error("账单格式不认识：records 不是列表")
   // A member that is not an object is not a row, and a null among real rows is
   // skipped by every sum and every day test (the card walks `r?.field`). What
@@ -1024,7 +1110,22 @@ function configOf(dir) {
     // "no overrides" and the default window came back (measured 2026-12-10).
     if (e instanceof SyntaxError) return {}
     const code = e && typeof e === "object" ? e.code : undefined
-    return code === "ENOENT" || code === "ENOTDIR" ? {} : undefined
+    // ENOENT is also what a symlink whose target is gone answers when it is
+    // opened (a volume not mounted, the file moved): the entry is there and
+    // unreadable, which is the answer a directory or a self-loop already
+    // gets, not "no file". lstat sees the link itself; only a path that is
+    // absent for real is the fresh install this returns no overrides for.
+    // (The CLI's readJson has told the two apart since round 25; this reader
+    // was left opening first and could not.)
+    if (code === "ENOENT") {
+      try {
+        lstatSync(configPath(dir))
+        return undefined
+      } catch {
+        return {}
+      }
+    }
+    return code === "ENOTDIR" ? {} : undefined
   }
 }
 
@@ -1189,8 +1290,12 @@ function plan(win, token, day, nowMs = Date.now()) {
 // would show one account under the other's name.
 // NAMES_MAX bounds the map, not the accounts: at 8 a ninth signed-in account
 // pushed the first one's name out, and its card went back to the key's tail.
+// At 64 a 65th did the same to the first, and the "asked once a day" and
+// name-shortcut promises failed silently for accounts past the bound; a
+// token is capped at MAX_TOKEN, so 256 entries stay a few megabytes at the
+// worst and a few kilobytes for real keys.
 const names = new Map()
-const NAMES_MAX = 64
+const NAMES_MAX = 256
 
 function rememberName(token, name) {
   // An empty name is remembered too. "The server gave no usable name" is a
@@ -1221,6 +1326,13 @@ function labelOf(auth, token) {
   return token.length >= 12 ? "API key …" + token.slice(-4) : "API key"
 }
 
+// cardName is the name a card shows. `names` is only filled by a check-in's
+// login/info read, so a usage poll that runs before the first check-in (or
+// after the map dropped this token) used to show the key's tail even when the
+// sign-in already carried the user's own accountId. The sign-in's field is
+// the host's, and nameText judges it like any name.
+const cardName = (token, auth) => names.get(token) || (typeof auth?.accountId === "string" ? auth.accountId : "")
+
 // aliasOf is the name the user gave this account in magpie's own
 // providers.json — "" when they haven't, undefined when the file could not be
 // understood. The distinction matters: an alias is kept under the account's
@@ -1234,20 +1346,45 @@ function labelOf(auth, token) {
 function aliasOf(id, dir, label) {
   // no directory is not "the user has no alias": it is having nowhere to look
   if (!dir || !label) return undefined
+  const path = join(dir, "providers.json")
   let raw
   try {
-    raw = JSON.parse(stateText(join(dir, "providers.json")).replace(/^\uFEFF/, ""))
+    raw = JSON.parse(stateText(path).replace(/^\uFEFF/, ""))
   } catch (e) {
     // a file that is missing is a fresh install, where there is no user state
-    // to clobber — treat it as "no alias" and write. A file that is there but
-    // cannot be read is state we must not write over blindly.
-    return e?.code === "ENOENT" ? "" : undefined
+    // to clobber -- treat it as "no alias" and write. A file that is there but
+    // cannot be read is state we must not write over blindly. A symlink whose
+    // target is gone opens as ENOENT exactly like a missing file; lstat sees
+    // the link, so the two get the answers they deserve instead of a fresh
+    // install's write over a state file that is only unreachable.
+    if (e?.code === "ENOENT") {
+      try {
+        lstatSync(path)
+        return undefined
+      } catch {
+        return ""
+      }
+    }
+    return undefined
   }
   // `null` and `[1,2,3]` parse but say nothing about this account, and a
   // lookup against them finds no alias. Reading that as "the user has none"
-  // would write the nickname over state we never saw — the same mistake as
+  // would write the nickname over state we never saw -- the same mistake as
   // for an unreadable file, so it gets the same answer.
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return undefined
+  // The two containers this reader knows. A file with content but neither of
+  // them is a shape this plugin does not understand (a renamed container, a
+  // wrapper), and a known name holding the wrong type is a shape it cannot
+  // read: both are "could not look", never "no alias" -- the alias may sit in
+  // the container that is no longer where it used to be, and writing the
+  // nickname over the entry would re-key the user's name to a label nothing
+  // carries. An empty object stays writable: a fresh store has no containers
+  // and nothing to lose.
+  const hasProviders = Object.prototype.hasOwnProperty.call(raw, "providers")
+  const hasLeft = Object.prototype.hasOwnProperty.call(raw, "pluginLeft")
+  if (!hasProviders && !hasLeft && Object.keys(raw).length > 0) return undefined
+  if (hasProviders && !Array.isArray(raw.providers)) return undefined
+  if (hasLeft && !Array.isArray(raw.pluginLeft)) return undefined
   const key = label.trim().toLowerCase()
   const lists = [raw?.providers]
   // pluginLeft is magpie's own: [{package, provider: {…one Provider…}}]
@@ -1440,6 +1577,9 @@ const fold = (s) => (typeof s === "string" ? s.normalize("NFKC").toLowerCase().r
 // so the mask that replaces the run removes every character of it.
 const HEX = (c) => (c >= 48 && c <= 57 ? c - 48 : c >= 97 && c <= 102 ? c - 87 : c >= 65 && c <= 70 ? c - 55 : -1)
 const DEC = (c) => (c >= 48 && c <= 57 ? c - 48 : -1)
+// PCT_KEY is the set of characters a percent-encoded key byte may decode to:
+// the visible token alphabet the masker already treats as key material.
+const PCT_KEY = (v) => v > 0x20 && v < 0x7f && /[A-Za-z0-9+/=%_.~-]/.test(String.fromCharCode(v))
 // digitsAt reads an escape's digits at i: up to `max` of them in `base`.
 // Leading zeros are the escaper's padding, not a different spelling: a
 // `padStart(8, "0")` hex entity ("&#x0000006d;") is the same "m", and the
@@ -1468,13 +1608,20 @@ const bodyAt = (s, i, kind) => {
       hex = true
       i += 1
     }
-    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 20)
+    const d = digitsAt(s, i, hex ? 16 : 10, hex ? HEX : DEC, 32)
     if (d.digits === 0 || s[d.end] !== ";") return null
     return { v: d.v, end: d.end + 1 }
   }
   const max = kind === "u" ? 4 : 2
   const d = digitsAt(s, i, 16, HEX, max)
-  return d.digits === max ? { v: d.v, end: d.end } : null
+  if (d.digits !== max) return null
+  // A percent-encoded byte is decoded only when it is one a key can hold.
+  // Every %XX in a sentence used to decode, and a "%20" between two words
+  // joined them into one run the mask then read as key material -- the
+  // display lost words that were never a key. A key's characters are the
+  // visible token alphabet; a space, a newline or a CJK byte is prose.
+  if (kind === "pct" && !PCT_KEY(d.v)) return null
+  return { v: d.v, end: d.end }
 }
 const codePointOf = (v) => (v <= 0x10ffff && !(v >= 0xd800 && v <= 0xdfff) ? v : null)
 const escapeAt = (s, i) => {
@@ -4815,7 +4962,7 @@ const pathKey = (s, letters = true) => {
       // SomethingElse/Version123" was masked whole): key material shows a
       // segment that is no word — and a plain lower-case name or a drive
       // letter is folder material too, as the cut reading has it: a Windows
-      // profile chain ("C:\Users\mison\AppData\Local\Temp\…") is a path, and
+      // profile chain ("C:\Users\someone\AppData\Local\Temp\…") is a path, and
       // a window of folder words is no key whatever its seam flips say
       // (measured 2026-12-07: with the word-only test the profile folder was
       // masked as a cut on every card line naming it). One material segment
@@ -4843,7 +4990,7 @@ const pathKey = (s, letters = true) => {
       // whole vendor token inside — "…\Temp\msmoli-two-line-Al59bN\ghs_…"
       // read as one cut body from AppData on, with the folders in the mask
       // (the token was the window's only material and the suffix's own flips
-      // carried the count; found by the round-3 review on a plain "mison"
+      // carried the count; found by the round-3 review on a plain "someone"
       // profile, measured 2026-12-08). The front table is the vendor
       // reading's own (VFRONT): the token is masked with its front kept, and
       // the folders around it stay as written.
@@ -7020,13 +7167,45 @@ const waitFor = (p, ms, timeout = undefined) => {
 // the usage poll recording a site) could each read the entry, then write it
 // back with the other's field missing. The map holds the last write's promise
 // per token, and the next one starts after it, in this process.
+// checkinFlight marks a token whose check-in is running in this process. Two
+// asks for the same account (the host's own retry overlapping a scheduled one,
+// a card ask beside a timer) both read an empty baseline, both touch the
+// login, and both count the same grant as their own -- a day's reward
+// reported twice and a duplicate recorded sign-in. The second ask answers
+// failed ("in progress"), which is the one outcome the host retries; the
+// retry lands after this one and reads the grant it settled. The entry is
+// removed in the finally of the claim itself, so a later ask is never
+// refused for an old run.
+const checkinFlight = new Map()
 const writeChains = new Map()
+// WRITE_CHAIN_MS bounds how long the next write for one token waits for the
+// one before it to actually settle. The hook stops waiting at its own cap
+// (WRITE_WAIT_MS), but the host's set keeps running, and a write that lands
+// after a newer one replaces the whole entry with fields read before it --
+// the newer name or site is lost. Waiting on the real promise orders the two
+// in the common case; the cap keeps a store that never answers from blocking
+// the token's writes forever (the retry the hook promises still happens, a
+// few seconds later). A set still pending past the cap can land late; the
+// host's own store lock, which serializes the set calls, is what keeps that
+// window shut in the real host -- and the window is written down in
+// CONTRIBUTING rather than assumed away.
+const WRITE_CHAIN_MS = 6000
 function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null) {
-  const run = () => rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd, getAuth, cancelled)
+  let write = null
+  const run = () => {
+    // The queue is this hook's time too: a write that would start after the
+    // budget is spent cannot be waited for, and must not go out behind it.
+    if (monoNow() >= budgetEnd) return
+    return rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd, getAuth, cancelled, (p) => {
+      write = p
+    })
+  }
   const prev = writeChains.get(token) ?? Promise.resolve()
   const started = prev.then(run, run)
+  // the chain entry is the real set's lifetime, not the hook's: bounded so a
+  // store that never answers cannot hold the token's next write forever
   const settled = started.then(
-    () => {},
+    () => (write ? bounded(Promise.resolve(write).catch(() => {}), WRITE_CHAIN_MS) : undefined),
     () => {},
   )
   writeChains.set(token, settled)
@@ -7037,7 +7216,7 @@ function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = In
 }
 
 // lock, and two writes would take it twice.
-async function rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null) {
+async function rememberAccountFieldsNow(client, token, learned, auth, dir, budgetEnd = Infinity, getAuth, cancelled = null, track = null) {
   // "can write" is a function, not a truthy value: `{ auth: { set: 1 } }` is a
   // client that cannot write, and `!client?.auth?.set` let it through to call
   // a number — the TypeError is caught below, but it logs "account facts not
@@ -7147,8 +7326,9 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
     // it would re-key their alias to a label the account no longer has. A
     // providers.json that can't be read says the same thing — don't write over
     // a state we can't see.
-    wantName =
-      !!name && base?.accountId !== name && !cooling && aliasOf(ID, dir, labelOf(base, token)) === ""
+    const nameWanted = !!name && base?.accountId !== name && !cooling
+    if (!dir && nameWanted) warnMissingDir(client, token)
+    wantName = nameWanted && aliasOf(ID, dir, labelOf(base, token)) === ""
   } catch (e) {
     // the sign-in is the host's own object and a getter on it can throw
     // (keptSiteOf documents the same hazard on `site`); a read that throws
@@ -7221,6 +7401,7 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
     // reported and retried on the next ask — so a locked store does not cost
     // an hour of the nickname's cooldown with no sign that anything failed.
     const writing = Promise.resolve(client.auth.set({ path: { id: ID }, body }))
+    if (track) track(writing)
     // the handler is attached before the race so a rejection that lands after
     // the cap still finds one; both sides of the cap run the same report
     // one report per write: the failure reaches both the attached handler and
@@ -7241,7 +7422,16 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
       // the cap ending the wait is a failed write as much as a rejection is:
       // nothing was proven, and keeping the cooldown would leave the name
       // un-saved for an hour with nothing said (see the comment above)
-      if (await waitFor(writing, cap, TIMEUP) === TIMEUP) failed(new Error("写入未在时限内完成"))
+      const out = await waitFor(writing, cap, TIMEUP)
+      if (out === TIMEUP) failed(new Error("写入未在时限内完成"))
+      // The host's set contract is not documented here, and some hosts report
+      // a refused write through the return value instead of a rejection. Only
+      // an explicit refusal counts: false, or an object whose ok/success is
+      // false. An undefined answer is the "no word either way" this write has
+      // always accepted, and must not be read as a failure.
+      else if (out === false || (out && typeof out === "object" && (out.ok === false || out.success === false))) {
+        failed(new Error("写入被宿主拒绝"))
+      }
     } catch (e) {
       failed(e)
     }
@@ -7256,6 +7446,25 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
 // again, and the reason is logged without the token in it. Best-effort — a
 // host whose log is synchronous returns undefined here, and that must not
 // throw out of the caller.
+// warnMissingDir is the one sign a host that does not hand input.directory
+// over gets: without the folder, aliasOf cannot look at providers.json, and
+// the nickname write-back is off for the life of the process with nothing
+// said. Once per token, at most NAMES_MAX of them.
+const noDirWarned = new Set()
+function warnMissingDir(client, token) {
+  if (noDirWarned.has(token)) return
+  noDirWarned.add(token)
+  while (noDirWarned.size > NAMES_MAX) noDirWarned.delete(noDirWarned.values().next().value)
+  try {
+    const r = client?.app?.log?.({
+      body: { level: "warn", service: ID, message: "account facts not written back: 宿主没有提供插件目录（input.directory），无法检查用户别名" },
+    })
+    if (r && typeof r.catch === "function") r.catch(() => {})
+  } catch {
+    // a host whose log throws must not turn this into a failed check-in
+  }
+}
+
 function onWriteFailed(e, client, token, wantName) {
   if (wantName) named.delete(token)
   // the message can carry whatever the host put in it; scrub the token out of
@@ -7438,8 +7647,15 @@ const gate = (profile, res, body, parsed, token, what, risk = RISK) => {
 // between its reads reports what its touch granted on the new day, which is
 // true, where diffing both reads against the old day would answer inactive.
 async function todayEarn(token, deadline, opts = {}) {
-  const { profile, res, body, parsed } = await siteRead(token, `${TXNS}?page=1&page_size=${PAGE_SIZE}`, deadline)
+  const { profile, res, body, parsed } = await siteRead(token, `${TXNS}?page=1&page_size=${PAGE_SIZE}`, deadline, {
+    remember: false,
+    validate: (got) => {
+      gate(got.profile, got.res, got.body, got.parsed, token, "账单查询失败")
+      recordsOf(got.body)
+    },
+  })
   gate(profile, res, body, parsed, token, "账单查询失败")
+  rememberSite(token, profile)
   const day = todayCN()
   const first = recordsOf(body)
   const { all, pages, complete, scanComplete, last, seenPages, seenRows, total, firstDupes, merged, lastPageRows, refused, reason } = await dayRows(profile, token, day, first, deadline, body, opts)
@@ -8596,7 +8812,11 @@ export async function MsmoliPlugin(input) {
           if (read.refused) marks.expired = true
           return read
         }
-        const answer = await (async () => {
+        if (checkinFlight.has(token)) return { outcome: "failed", message: "同一账号的签到正在进行，稍后自动重试" }
+        checkinFlight.set(token, true)
+        let answer
+        try {
+          answer = await (async () => {
         try {
           let before = noted(await todayEarn(token, deadline, { expiry: false }))
           // The gate above judged the day the hook started on; this read has
@@ -8731,7 +8951,7 @@ export async function MsmoliPlugin(input) {
               // instead of the key's tail. NickName wins when it is a name; Name
               // is the fallback it always was.
               const str = (v) => (typeof v === "string" && v.trim() ? v : "")
-              const raw = str(me.NickName) || str(me.Name)
+              const raw = str(me.NickName) || str(me.nickname) || str(me.Name) || str(me.name)
               const candidate = text(raw, 40)
               // judged whole, then cut: the cut can leave a piece of the token
               // in the name that neither the cut string nor the whole one
@@ -8765,7 +8985,7 @@ export async function MsmoliPlugin(input) {
             // instead of the key's tail. NickName wins when it is a name; Name
             // is the fallback it always was.
             const str = (v) => (typeof v === "string" && v.trim() ? v : "")
-            const raw = str(me.NickName) || str(me.Name)
+            const raw = str(me.NickName) || str(me.nickname) || str(me.Name) || str(me.name)
             const candidate = text(raw, 40)
             // judged whole, then cut: the cut can leave a piece of the token
             // in the name that neither the cut string nor the whole one
@@ -9028,7 +9248,7 @@ export async function MsmoliPlugin(input) {
             // a long-lived host sees tokens come and go; the day's stale
             // entries are pruned above, and this bounds a single day's (a
             // deleted account's token would otherwise stay until tomorrow)
-            if (deferred.size > 64) deferred.delete(deferred.keys().next().value)
+            if (deferred.size > 256) deferred.delete(deferred.keys().next().value)
             // the ledger may already hold credit of another kind (a
             // promotion); what is missing is the check-in's own reward, and
             // saying "no credit today" over a promotion contradicts the card,
@@ -9061,12 +9281,22 @@ export async function MsmoliPlugin(input) {
             // outside the activity rather than a grant still on its way.
             return { outcome: "inactive", message: "登录已触达，今天有到账但没有签到奖励（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
           }
+          // Rows the check-in does not sum (a kind renamed, a row type added,
+          // a lower-case spelling) are still rows the ledger handed over.
+          // Saying "no credits today" beside them contradicts the ledger in
+          // hand, and the day settles on that sentence; name the shape instead.
+          if (again.all.some((r) => onDay(r?.gmt_created, again.day))) {
+            return { outcome: "inactive", message: "登录已触达，今天的账本有未识别的流水（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
+          }
           return { outcome: "inactive", message: "登录已触达，但今天没有到账记录（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
           }
         } catch (e) {
           return { outcome: "failed", message: cardText(whyOf(e), token) || "签到失败", ...(signedOut(e) ? { signIn: "expired" } : {}) }
         }
-        })()
+          })()
+        } finally {
+          checkinFlight.delete(token)
+        }
         // best-effort, and never a reason for the hook to reject: the write
         // catches its own failures, and anything it could still throw (an
         // unreadable providers.json read) must not undo the answer above
@@ -9175,7 +9405,15 @@ export async function MsmoliPlugin(input) {
         // the try, so the hook still promises an {error} and never a
         // rejection, whatever that write or the reads do.
         try {
-          const bal = await siteRead(token, BALANCE, deadline, { signal: sig })
+          const bal = await siteRead(token, BALANCE, deadline, {
+            signal: sig,
+            remember: false,
+            validate: (got) => {
+              gate(got.profile, got.res, got.body, got.parsed, token, "余额查询失败")
+              const d = dataObjectOf(got.body, "余额查询失败：响应里没有 data")
+              if (blankOf(d.available_balance)) throw new Error("余额查询失败：响应里没有 available_balance")
+            },
+          })
           const profile = bal.profile
           gate(profile, bal.res, bal.body, bal.parsed, token, "余额查询失败")
           // A missing data read as 0 would turn "did not understand" into a
@@ -9205,6 +9443,9 @@ export async function MsmoliPlugin(input) {
           // a balance is not a debt: the server's reversal direction can put it
           // below zero, and "-5 credits available" is not a thing the card can show
           const available = Math.max(0, yin(availableN))
+          // the balance parsed: this site is one this token could be read
+          // from, and only now is it worth remembering
+          rememberSite(token, profile)
 
           // the ledger only adds the day's numbers; the balance is already
           // read and is what the card exists to show. Everything below is in
@@ -9356,7 +9597,7 @@ export async function MsmoliPlugin(input) {
             // waits on is the one thing a cancel exists to avoid.
             card = {
               plan: profile.plan,
-              user: nameText(names.get(token) ?? "", token),
+              user: nameText(cardName(token, auth), token),
               balance: `${available} 魔粒可用`,
               // a token refused on a courtesy page is refused: the numbers that
               // page was read for stand, and the card says what the next poll
@@ -9394,7 +9635,7 @@ export async function MsmoliPlugin(input) {
             const why = cardText(whyOf(e), token) || "账单查询失败"
             card = {
               plan: profile.plan,
-              user: nameText(names.get(token) ?? "", token),
+              user: nameText(cardName(token, auth), token),
               balance: `${available} 魔粒可用`,
               windows: [
                 {
@@ -9472,6 +9713,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, configPath, stateMax: STATE_MAX }
+export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, configPath, stateMax: STATE_MAX, aliasOf, recordsOf, cardName, rememberAccountFields, names }
 
 export default MsmoliPlugin

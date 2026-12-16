@@ -16,6 +16,9 @@
 // (Keep this number current: a stale one reads as a suite that shrank. It sat
 // at 600 while the comment said 726, so about 160 tests could have gone
 // missing — most of one test file — with the gate still green.)
+import { readFileSync } from "node:fs"
+import { posix } from "node:path"
+
 export const MIN_TESTS = 1156
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
@@ -42,7 +45,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (748 / 488 / 8 / 14); keep them
+// floor of its own. The numbers are today's counts (764 / 493 / 8 / 15); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -86,12 +89,12 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 748 },
-  { file: "test/sync.test.mjs", min: 488 },
+  { file: "test/plugin.test.mjs", min: 764 },
+  { file: "test/sync.test.mjs", min: 493 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 14 },
+  { file: "test/gate.test.mjs", min: 16 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -110,6 +113,30 @@ export const PER_FILE = [
 // `files` entry added by a bad merge ship an internal note — measured, a
 // sixth file passed every check and the tarball was called clean.
 export const MUST_PACK = ["package.json", "index.mjs", "bin/sync.mjs", "README.md", "LICENSE"]
+
+// missingPackedImports answers the relative imports a packed file makes that
+// the tarball does not carry. The exact-set check only proves the five known
+// files are the whole package: a new internal module imported by index.mjs
+// is simply not in `files`, so the tarball matches MUST_PACK and fails the
+// moment it is imported. The check reads the packed sources themselves.
+export const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g
+export function missingPackedImports(files, read = readFileSync) {
+  const set = new Set(files)
+  const missing = []
+  for (const file of files.filter((f) => f.endsWith(".mjs"))) {
+    let source
+    try {
+      source = String(read(file, "utf8"))
+    } catch {
+      continue
+    }
+    for (const m of source.matchAll(IMPORT_SPEC)) {
+      const target = posix.normalize(posix.join(posix.dirname(file), m[1]))
+      if (!set.has(target)) missing.push({ file, spec: m[1], target })
+    }
+  }
+  return missing
+}
 
 // the runner's own summary, whichever one wrote it: Node 24's reporter prints
 // "ℹ pass 676", Node 18 and 22 print the TAP form "# pass 676", and Bun prints
@@ -241,6 +268,17 @@ export const fileVerdict = ({ passed, skipped, present, tests, failed, cancelled
   if (!Number.isFinite(passed) || present < min) {
     reasons.push(
       `${Number.isFinite(passed) ? `${present} tests (${passed} passing, ${skipped} skipped)` : "no test count"}, below its own floor of ${min}; the file is there but short.`,
+    )
+    return reasons
+  }
+  // A floor below today's count is a hole in both directions: it lets a file
+  // lose tests (the deletion this gate exists for) and it hides the growth
+  // that made the margin — a file at 758 against a floor of 748 passed with
+  // ten tests' room, and nothing asked the floor to follow. The floors are
+  // today's counts; a legitimate change updates the entry in the same commit.
+  if (present > min) {
+    reasons.push(
+      `${present} tests against a floor of ${min}; the file grew and PER_FILE was not updated. Raise the entry to today's count in the same change (a floor left below the count is room for a deletion).`,
     )
     return reasons
   }

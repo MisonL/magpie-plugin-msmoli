@@ -96,6 +96,13 @@ const tmpDir = (prefix) => {
 
 after(() => {
   clearInterval(keepAlive)
+  // Bun runs every test file in one process: the module-level clock clamp and
+  // the config override would otherwise apply to the files that run after
+  // this one (sync, style, gate), where a pinned 08:00 or a missing file is
+  // not what their fixtures assume. Node gives each file its own process, but
+  // restoring here costs nothing there.
+  if (Date.name !== "TickingDate") Date.now = nativeNow
+  delete process.env.MAGPIE_MSMOLI_CONFIG
   for (const dir of scratchDirs) rmSync(dir, { recursive: true, force: true })
   rmSync(TEST_CONFIG, { force: true })
 })
@@ -890,13 +897,13 @@ test("the remembered sites are bounded, and the oldest goes first", async () => 
     [BALANCE_PATH]: { body: { success: true, data: { available_balance: 1 } } },
     [TX_PATH]: { body: { success: true, data: { records: [] } } },
   }
-  const tokens = Array.from({ length: 65 }, (_, i) => `ms-bound-${String(i).padStart(4, "0")}-0000-0000-000000000011`)
+  const tokens = Array.from({ length: 257 }, (_, i) => `ms-bound-${String(i).padStart(4, "0")}-0000-0000-000000000011`)
   await withUrlFetch(response, async () => {
     for (const key of tokens) await auth.usage(async () => ({ type: "api", key }))
   })
-  assert.equal(testables.sites.size, 64, "the cache is capped at 64 tokens")
+  assert.equal(testables.sites.size, 256, "the cache is capped at 256 tokens")
   assert.equal(testables.sites.has(tokens[0]), false, "the oldest token is the one evicted")
-  assert.equal(testables.sites.has(tokens[64]), true, "the newest is kept")
+  assert.equal(testables.sites.has(tokens[256]), true, "the newest is kept")
 })
 
 test("a deferred day is bounded like the remembered sites", async () => {
@@ -907,7 +914,7 @@ test("a deferred day is bounded like the remembered sites", async () => {
   testables.deferred.clear()
   const token = (i) => `ms-defer-${String(i).padStart(4, "0")}-0000-0000-000000000029`
   await withWindow(false, `${today} 14:30:00`, async () => {
-    for (let i = 0; i < 65; i += 1) {
+    for (let i = 0; i < 257; i += 1) {
       await withFetch(
         {
           [TX_PATH]: { body: { success: true, data: { records: [] } } },
@@ -917,9 +924,9 @@ test("a deferred day is bounded like the remembered sites", async () => {
       )
     }
   })
-  assert.equal(testables.deferred.size, 64, "the deferral map is capped at 64 tokens")
+  assert.equal(testables.deferred.size, 256, "the deferral map is capped at 256 tokens")
   assert.equal(testables.deferred.has(token(0)), false, "the oldest is the one evicted")
-  assert.equal(testables.deferred.has(token(64)), true, "the newest is kept")
+  assert.equal(testables.deferred.has(token(256)), true, "the newest is kept")
   testables.deferred.clear()
 })
 
@@ -4432,16 +4439,17 @@ test("a login/info that refuses in its own words, or in none at all", async () =
   }
 })
 
-test("the name cache holds exactly 64 accounts: the 64th stays, the 65th evicts the first", async () => {
+test("the name cache holds exactly 256 accounts: the 256th stays, the 257th evicts the first", async () => {
   // login/info is the claim, so the name is only ever read at check-in; the
   // cache is capped so a long-lived host does not grow one entry per account
-  // seen forever. The cap is 64, not 8: at 8 a ninth signed-in account pushed
-  // the first one's name out and its card went back to the key's tail. 64 in,
-  // none out; the 65th takes the oldest and leaves the rest.
+  // seen forever. The cap is 256, not 8: at 8 a ninth signed-in account pushed
+  // the first one's name out and its card went back to the key's tail; at 64 a
+  // 65th failed the same promise for everyone past the bound. 256 in, none
+  // out; the 257th takes the oldest and leaves the rest.
   // the fake below is installed by helpers; put the environment back
   const realFetch = globalThis.fetch
   try {
-    const tokens = Array.from({ length: 65 }, (_, i) => `ms-lru-0000-0000-0000-000000000${String(i).padStart(2, "0")}`)
+    const tokens = Array.from({ length: 257 }, (_, i) => `ms-lru-0000-0000-0000-000000000${String(i).padStart(3, "0")}`)
     const checkin = async (i) => {
       globalThis.fetch = fakeFetch({
         "/openapi/v1/magicubes/transactions?page=1&page_size=50": { body: { success: true, data: { records: [] } } },
@@ -4456,28 +4464,28 @@ test("the name cache holds exactly 64 accounts: the 64th stays, the 65th evicts 
       })
       return (await auth.usage(async () => ({ type: "api", key: tokens[i] }))).user
     }
-    for (let i = 0; i < 64; i++) await checkin(i)
-    for (let i = 0; i < 64; i++) assert.equal(await nameOf(i), `user${i}`, `the 64th check-in evicts nothing: ${i}`)
-    await checkin(64)
-    assert.equal(await nameOf(0), "", "the 65th check-in takes the oldest")
+    for (let i = 0; i < 256; i++) await checkin(i)
+    for (let i = 0; i < 256; i++) assert.equal(await nameOf(i), `user${i}`, `the 256th check-in evicts nothing: ${i}`)
+    await checkin(256)
+    assert.equal(await nameOf(0), "", "the 257th check-in takes the oldest")
     assert.equal(await nameOf(1), "user1", "and only the oldest")
-    assert.equal(await nameOf(64), "user64", "the newest is kept")
+    assert.equal(await nameOf(256), "user256", "the newest is kept")
   } finally {
     globalThis.fetch = realFetch
   }
 })
 
-test("the write-back cooldown map holds exactly 64 tokens: the 65th write evicts the first", async () => {
+test("the write-back cooldown map holds exactly 256 tokens: the 257th write evicts the first", async () => {
   // named keeps one cooldown per token written this process (the hourly
   // no-rewrite window); unbounded, a long-lived host grows one entry per
   // account ever written. The cap is enforced only in the write-back's own
-  // set, so a map seeded to 64 plus one real write proves it: the first
+  // set, so a map seeded to 256 plus one real write proves it: the first
   // seeded token goes, the rest stay, and nothing throws. The message check
   // only proves the login/info branch ran; the write's own evidence is the
   // new token's cooldown below.
   const dir = tmpDir("msmoli-namedcap-")
   writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
-  const seeded = Array.from({ length: 64 }, (_, i) => `ms-namedcap-0000-0000-0000-00000000${String(i).padStart(4, "0")}`)
+  const seeded = Array.from({ length: 256 }, (_, i) => `ms-namedcap-0000-0000-0000-00000000${String(i).padStart(4, "0")}`)
   const token = "ms-namedcap-0000-0000-0000-000000009999"
   try {
     testables.named.clear()
@@ -4495,7 +4503,7 @@ test("the write-back cooldown map holds exactly 64 tokens: the 65th write evicts
         },
       )
     })
-    assert.equal(testables.named.size, 64, "the cooldown map stays capped")
+    assert.equal(testables.named.size, 256, "the cooldown map stays capped")
     assert.equal(testables.named.has(seeded[0]), false, "the oldest seeded cooldown is evicted")
     assert.equal(testables.named.has(seeded[1]), true, "and only the oldest")
     assert.equal(testables.named.has(token), true, "the new write's cooldown is kept")
@@ -20987,6 +20995,9 @@ test("an echo written with padded, nested or \\x escapes is still the key", () =
   const spellings = {
     entityPad: [...token].map((c) => `&#${String(cp(c)).padStart(8, "0")};`).join(""),
     entityHexPad: [...token].map((c) => `&#x${hex(c).padStart(8, "0")};`).join(""),
+    // a 24-digit pad: the reader stopped at 20, so the digits after it read
+    // as prose and the escape printed as written
+    entityHexPad24: [...token].map((c) => `&#x${hex(c).padStart(24, "0")};`).join(""),
     hexjs: [...token].map((c) => `\\x${hex(c).padStart(2, "0")}`).join(""),
     entityNested: [...token].map((c) => `&#38;#${cp(c)};`).join(""),
     entityHexNested: [...token].map((c) => `&#x26;#x${hex(c)};`).join(""),
@@ -21270,4 +21281,380 @@ test("a long run of invisible characters is masked in one pass", { timeout: 60_0
   const ms = (spent.user + spent.system) / 1000
   assert.equal(out.length, 20_000, "the run is left as written")
   assert.ok(ms < 5000, `a run of invisible characters took ${ms.toFixed(0)} ms`)
+})
+
+// ── Round 27: files, shapes, the site walk and the write chain ─────────────
+
+test("a config link whose target is gone is not the default window", () => {
+  // open() answers ENOENT for a missing file and for a link whose target is
+  // gone; read as "no file" the second became the default window, and the
+  // claim moved to a time the user never named. lstat sees the link.
+  const dir = tmpDir("msmoli-dangle-cfg-")
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  const cfg = join(dir, "msmoli.json")
+  symlinkSync(join(dir, "gone.json"), cfg)
+  process.env.MAGPIE_MSMOLI_CONFIG = cfg
+  try {
+    assert.equal(testables.windowIn(dir), null, "a link that points at nothing is unreadable, not absent")
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
+})
+
+test("an alias file that cannot be seen is not the same as one that says no alias", () => {
+  const dir = tmpDir("msmoli-dangle-alias-")
+  const providers = join(dir, "providers.json")
+  const label = "API key …0000"
+  assert.equal(testables.aliasOf("msmoli", dir, label), "", "no file is a fresh install")
+  writeFileSync(providers, "{}")
+  assert.equal(testables.aliasOf("msmoli", dir, label), "", "an empty store has no aliases and is safe to write")
+  writeFileSync(providers, JSON.stringify({ providerList: [] }))
+  assert.equal(testables.aliasOf("msmoli", dir, label), undefined, "a container we do not know is 'could not look'")
+  writeFileSync(providers, JSON.stringify({ providers: {} }))
+  assert.equal(testables.aliasOf("msmoli", dir, label), undefined, "a known name of the wrong type is unreadable")
+  rmSync(providers)
+  symlinkSync(join(dir, "gone.json"), providers)
+  assert.equal(testables.aliasOf("msmoli", dir, label), undefined, "a dangling link is there and unreadable")
+})
+
+test("a renamed ledger key fails the read instead of settling an empty day", () => {
+  assert.deepEqual(testables.recordsOf({ success: true, data: { records: [] } }), [], "an empty records is the empty ledger")
+  assert.deepEqual(testables.recordsOf({ success: true, data: { available_balance: 3 } }), [], "a balance answer carries no ledger")
+  assert.throws(
+    () => testables.recordsOf({ success: true, data: { rows: [{ type: "EARN", gmt_created: today }] } }),
+    /没有 records/,
+    "rows under another name are a ledger we cannot read",
+  )
+})
+
+test("a day of rows the check-in cannot type says so instead of claiming no credits", async () => {
+  const token = "ms-unknown-type-0000-0000-000000000031"
+  await withWindow(false, `${today} 09:30:00`, async () => {
+    await withFetch(
+      {
+        [TX_PATH]: { body: { success: true, data: { records: [{ ...day(), type: "earn" }], total: 1 } } },
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+      },
+      async () => {
+        const r = await auth.checkin(async () => ({ type: "api", key: token }))
+        assert.equal(r.outcome, "inactive", JSON.stringify(r))
+        assert.match(r.message, /未识别/, r.message)
+      },
+    )
+  })
+})
+
+test("a lowercase nickname is a nickname too", async () => {
+  // The login layer answers in Pascal case today, the OpenAPI layer in lower
+  // case. The nickname was read only in the Pascal spelling: a lower-case
+  // answer left the card on the key's tail, and nothing was written back.
+  const dir = tmpDir("msmoli-nickname-lower-")
+  const writes = []
+  const token = "ms-nickname-0000-0000-000000000032"
+  // the window off, as the suite's neighbors: the shifted-clock mode runs at
+  // 08:00 Beijing, where the default 08:30 window answers "not yet"
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  try {
+    const p = await MsmoliPlugin({
+      directory: dir,
+      client: { auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async (a) => writes.push(a.body) }, app: { log: () => {} } },
+    })
+    await withDirectory(dir, async () => {
+      await withFetch(
+        {
+          [TX_PATH]: { body: { success: true, data: { records: [day()] } } },
+          "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { nickname: "小明" } } },
+        },
+        async () => {
+          const r = await p.auth.checkin(async () => ({ type: "api", key: token }))
+          assert.equal(r.outcome, "done", JSON.stringify(r))
+        },
+      )
+    })
+    assert.equal(writes.length, 1, "the name is written back once")
+    assert.equal(writes[0].accountId, "小明", JSON.stringify(writes))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a card falls back to the sign-in's own accountId before the key's tail", async () => {
+  const token = "ms-cardname-0000-0000-000000000033"
+  testables.names.clear()
+  try {
+    await withFetch(
+      {
+        [BALANCE_PATH]: { body: { success: true, data: { available_balance: 5 } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => {
+        const u = await auth.usage(async () => ({ type: "api", key: token, accountId: "Alice" }))
+        assert.equal(u.user, "Alice", JSON.stringify(u))
+      },
+    )
+  } finally {
+    testables.names.clear()
+  }
+})
+
+test("a success envelope with no data sends the walk to the other site", async () => {
+  // The domestic endpoint answered {"success":true} and nothing else. Cached
+  // as the token's site, every later ask started there, failed, and never
+  // tried the site that could read the account.
+  const token = "ms-intl-0000-0000-000000000034"
+  testables.sites.clear()
+  try {
+    await withUrlFetch(
+      {
+        [BALANCE_PATH]: (origin) =>
+          origin === CN_ORIGIN
+            ? { body: { success: true } }
+            : { body: { success: true, data: { available_balance: 9 } } },
+        [TX_PATH]: { body: { success: true, data: { records: [] } } },
+      },
+      async () => {
+        const u = await auth.usage(async () => ({ type: "api", key: token }))
+        assert.equal(u.error, undefined, JSON.stringify(u))
+        assert.equal(u.balance, "9 魔粒可用", JSON.stringify(u))
+        assert.equal(testables.sites.get(token)?.site, INTL_ORIGIN, "only the site that could be read is remembered")
+      },
+    )
+  } finally {
+    testables.sites.clear()
+  }
+})
+
+test("a body abandoned mid-read is cancelled through its reader", async () => {
+  // Cancelling the stream from outside fails once readBounded holds a reader
+  // (a locked stream rejects cancel()); the abort must cancel through that
+  // reader or the transport stays open past the hook.
+  const realFetch = globalThis.fetch
+  let cancels = 0
+  const stream = new ReadableStream({
+    pull() {
+      return new Promise(() => {})
+    },
+    cancel() {
+      cancels += 1
+    },
+  })
+  globalThis.fetch = async () => ({
+    status: 200,
+    url: `${CN_ORIGIN}/p`,
+    headers: { get: () => null },
+    body: stream,
+    text: async () => "",
+  })
+  try {
+    await pinClock(async () => {
+      const deadline = Date.now() + 30
+      await assert.rejects(() => json(CN_ORIGIN, "ms-body-cancel-0000-0000-000000000035", "/p", deadline), /超时|预算/)
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    assert.equal(cancels, 1, "the stream was cancelled exactly once")
+    assert.equal(stream.locked, false, "the reader released the lock")
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("a second write for the same token waits for the first to settle", async () => {
+  const token = "ms-writechain-0000-0000-000000000036"
+  const dir = tmpDir("msmoli-writechain-")
+  const calls = []
+  let release
+  let first = true
+  const client = {
+    auth: {
+      get: () => Promise.resolve({ type: "api", key: token }),
+      set: () => {
+        calls.push(calls.length + 1)
+        if (first) {
+          first = false
+          return new Promise((resolve) => {
+            release = resolve
+          })
+        }
+        return Promise.resolve()
+      },
+    },
+    app: { log: () => {} },
+  }
+  const getAuth = async () => ({ type: "api", key: token })
+  try {
+    await withDirectory(dir, async () => {
+      const p1 = testables.rememberAccountFields(client, token, { name: "A", profile: null, probeDone: false }, { type: "api", key: token }, dir, Infinity, getAuth)
+      const p2 = testables.rememberAccountFields(client, token, { name: "", profile: { id: "msmoli", site: "https://modelscope.ai", where: "国际站" }, probeDone: true }, { type: "api", key: token }, dir, Infinity, getAuth)
+      // past the hook's own cap: the first hook has stopped waiting, and a
+      // chain that only followed the hook would have started the second write
+      // while the first set was still pending
+      await new Promise((r) => setTimeout(r, 3050))
+      assert.equal(calls.length, 1, "the second write is still queued after the hook's cap")
+      release()
+      await Promise.all([p1, p2])
+      assert.equal(calls.length, 2, "and runs after the first set settles")
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a write queued past the hook's budget does not go out", async () => {
+  const token = "ms-writebudget-0000-0000-000000000037"
+  let calls = 0
+  const client = {
+    auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async () => { calls += 1 } },
+    app: { log: () => {} },
+  }
+  const dir = tmpDir("msmoli-writebudget-")
+  try {
+    await testables.rememberAccountFields(client, token, { name: "A", profile: null, probeDone: false }, { type: "api", key: token }, dir, testables.monoNow() - 1, async () => ({ type: "api", key: token }))
+    assert.equal(calls, 0, "a write whose queue would start after the budget is not sent")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a second check-in for the same token is refused while the first runs", async () => {
+  const token = "ms-concurrent-0000-0000-000000000038"
+  let login = 0
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    if (String(url).includes("login/info")) login += 1
+    await new Promise((r) => setTimeout(r, 30))
+    return reply({ body: { success: true, data: { records: [] } } })
+  }
+  try {
+    await withWindow(false, `${today} 09:30:00`, async () => {
+      const get = async () => ({ type: "api", key: token })
+      const [a, b] = await Promise.all([auth.checkin(get), auth.checkin(get)])
+      assert.equal(login, 1, "the login touch went out once")
+      const busy = [a, b].filter((r) => /正在进行/.test(r.message ?? ""))
+      assert.equal(busy.length, 1, JSON.stringify([a, b]))
+      assert.equal(busy[0].outcome, "failed", "the second ask is the one the host retries")
+    })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("a host that answers false refused the write, and the retry happens", async () => {
+  const token = "ms-setfalse-0000-0000-000000000039"
+  const dir = tmpDir("msmoli-setfalse-")
+  const logs = []
+  let calls = 0
+  writeFileSync(join(dir, "msmoli.json"), JSON.stringify({ checkinWindow: false }))
+  try {
+    const p = await MsmoliPlugin({
+      directory: dir,
+      client: {
+        auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async () => { calls += 1; return false } },
+        app: { log: (line) => logs.push(line) },
+      },
+    })
+    await withDirectory(dir, async () => {
+      await withFetch(
+        {
+          [TX_PATH]: { body: { success: true, data: { records: [day()] } } },
+          "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+        },
+        async () => {
+          await p.auth.checkin(async () => ({ type: "api", key: token }))
+          assert.equal(calls, 1, "the first write was attempted")
+          await p.auth.checkin(async () => ({ type: "api", key: token }))
+          assert.equal(calls, 2, "the false answer cleared the cooldown and the next ask retried")
+        },
+      )
+    })
+    assert.ok(
+      logs.some((l) => /写入被宿主拒绝/.test(l?.body?.message ?? "")),
+      JSON.stringify(logs),
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a missing plugin directory says the name write-back is off", async () => {
+  const token = "ms-nodir-0000-0000-000000000040"
+  const logs = []
+  const client = {
+    auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async () => {} },
+    app: { log: (line) => logs.push(line) },
+  }
+  const p = await MsmoliPlugin({ client })
+  await withWindow(false, `${today} 09:30:00`, async () => {
+    await withFetch(
+      {
+        [TX_PATH]: { body: { success: true, data: { records: [day()] } } },
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+      },
+      async () => {
+        await p.auth.checkin(async () => ({ type: "api", key: token }))
+      },
+    )
+  })
+  assert.ok(
+    logs.some((l) => /没有提供插件目录/.test(l?.body?.message ?? "")),
+    "a host without input.directory must be told, not silently skip the write: " + JSON.stringify(logs),
+  )
+})
+
+test("a key past the length ceiling is refused, not sent", async () => {
+  const token = "ms-" + "a".repeat(5000)
+  const calls = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (url) => {
+    calls.push(String(url))
+    return reply({ body: { success: true, data: { records: [] } } })
+  }
+  try {
+    await withWindow(false, `${today} 09:30:00`, async () => {
+      const r = await auth.checkin(async () => ({ type: "api", key: token }))
+      assert.equal(r.outcome, "failed", JSON.stringify(r))
+      assert.match(r.message, /令牌过长/, r.message)
+      assert.equal(calls.length, 0, "nothing went out")
+      const u = await auth.usage(async () => ({ type: "api", key: token }))
+      assert.match(u.error, /令牌过长/, JSON.stringify(u))
+      assert.equal(calls.length, 0, "nothing went out for the card either")
+    })
+  } finally {
+    globalThis.fetch = realFetch
+  }
+})
+
+test("plan reads the clock it is given, not the wall clock", () => {
+  const win = { start: 510, end: 600 }
+  const eight = Date.parse(`${today}T08:00:00+08:00`)
+  const noon = Date.parse(`${today}T12:00:00+08:00`)
+  const realNow = Date.now
+  Date.now = () => noon
+  try {
+    assert.equal(testables.plan(win, "tok", today, eight).due, false, "08:00 has not reached a 08:30-10:00 window")
+    assert.equal(testables.plan(win, "tok", today, noon).due, true, "12:00 has")
+  } finally {
+    Date.now = realNow
+  }
+})
+
+test("a UTF-16BE config is read, not replaced by the default", () => {
+  const dir = tmpDir("msmoli-utf16be-")
+  const saved = process.env.MAGPIE_MSMOLI_CONFIG
+  const cfg = join(dir, "msmoli.json")
+  const body = JSON.stringify({ checkinWindow: ["22:00", "23:00"] })
+  const le = Buffer.from(body, "utf16le")
+  const be = Buffer.alloc(le.length)
+  for (let i = 0; i < le.length; i += 2) {
+    be[i] = le[i + 1]
+    be[i + 1] = le[i]
+  }
+  writeFileSync(cfg, Buffer.concat([Buffer.from([0xfe, 0xff]), be]))
+  process.env.MAGPIE_MSMOLI_CONFIG = cfg
+  try {
+    assert.deepEqual(testables.windowIn(dir), { start: 1320, end: 1380 }, "a UTF-16BE config kept its window")
+  } finally {
+    if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
+    else process.env.MAGPIE_MSMOLI_CONFIG = saved
+  }
 })

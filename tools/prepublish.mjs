@@ -35,6 +35,7 @@ import {
   clockMarkers,
   fileVerdict,
   runnerMissing,
+  missingPackedImports,
 } from "./gate-logic.mjs"
 
 const missing = FILES.filter((f) => !existsSync(f))
@@ -179,6 +180,16 @@ for (const m of modes) {
   if (skipped > 0) {
     process.stdout.write(`${m.name}: ${skipped} test${skipped === 1 ? "" : "s"} skipped by the runner, counted as present; each row's reason is printed above.\n`)
   }
+  // Bun runs the whole suite in one process and has its own runtime skips
+  // (t.mock.timers missing, a timer spy not visible). The per-file rooms were
+  // counted on Node; a Bun that lost those abilities would skip the budget
+  // tests and still sit inside MIN_PASS's margin. Its own allowance is the
+  // three legitimate skips it has today.
+  if (m.name === "bun test" && skipped > 3) {
+    process.stdout.write(`FAILED: ${m.name}: ${skipped} tests skipped against a Bun allowance of 3; a runtime skip the gate counted on Node is silently swallowed here.\n`)
+    failed = true
+    continue
+  }
   if (m.expectsExtraTest && present <= plain) {
     process.stdout.write(`FAILED: ${m.name}: ${present} tests, no more than the plain run's ${plain}; the mode's own probe did not run, so its clock shim may be inert.\n`)
     failed = true
@@ -277,7 +288,16 @@ process.stdout.write("\n$ npm pack --dry-run --json --ignore-scripts\n")
       process.stdout.write(`FAILED: the tarball would ${missing.length ? `miss ${missing.join(", ")}` : ""}${missing.length && stray.length ? " and " : ""}${stray.length ? `carry ${stray.join(", ")}` : ""}.\n`)
       failed = true
     } else {
-      process.stdout.write(`tarball packs ${files.length} files: ${MUST_PACK.join(", ")} and no test or tooling file.\n`)
+      // the exact set says which files are there, not that they can be
+      // loaded: a new internal module is absent from `files`, the set still
+      // matches, and the published package fails on its first import.
+      const unclosed = missingPackedImports(files)
+      if (unclosed.length) {
+        process.stdout.write(`FAILED: the tarball would miss ${unclosed.map((u) => u.target).join(", ")} (imported by ${[...new Set(unclosed.map((u) => u.file))].join(", ")}).\n`)
+        failed = true
+      } else {
+        process.stdout.write(`tarball packs ${files.length} files: ${MUST_PACK.join(", ")} and no test or tooling file.\n`)
+      }
     }
   }
 }
