@@ -145,7 +145,8 @@ All notable changes to this project are documented here. The format follows
 - With `HOME` set but empty, the config path is no longer a relative
   `.config/magpie/msmoli.json` resolved against magpie's working folder:
   there is no config file to read, the same way the CLI refuses a relative
-  home.
+  home. On Windows the home lookup throws when the variables are empty; a
+  lookup that cannot answer is read as no home too.
 - The ledger and the balance are read in the key case the envelope already
   accepts: a body that spells its keys `Records`/`Total` (the login layer
   answers in Pascal case) read as an empty ledger, the card said "今日用 0 /

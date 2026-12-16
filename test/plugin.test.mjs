@@ -17505,7 +17505,11 @@ test("a megabyte of text is masked in roughly linear time", { timeout: 60_000 },
   const small = cpuOf(() => testables.maskAll(rows(256 * 1024), true))
   const big = cpuOf(() => testables.maskAll(rows(1024 * 1024), true))
   assert.ok(big < 20_000, `1 MB of key rows took ${big.toFixed(0)} ms`)
-  assert.ok(big < Math.max(50, small * 6), `four times the text took ${big.toFixed(0)} ms against ${small.toFixed(0)} ms: not linear`)
+  // four times the text at linear cost is ~4x the time on any engine; the
+  // quadratic arm this guards was 16x. The margin is eight rather than the
+  // measured four because a cache-thrashed run inflates the larger page more
+  // (measured 2.5-4.4x on an idle machine), and eight still separates the two.
+  assert.ok(big < Math.max(100, small * 8), `four times the text took ${big.toFixed(0)} ms against ${small.toFixed(0)} ms: not linear`)
   // mixed full width, the shape a proxied Chinese error page has
   const wide = (n) => "ＡｂＣｄ１２３４ＥｆＧｈ５６７８ＩｊＫｌ９０１２ｍｎｏｐ３４５６ ".repeat(1 + Math.floor(n / 48)).slice(0, n)
   const ms2 = cpuOf(() => testables.maskAll(wide(256 * 1024), true))
@@ -21040,9 +21044,15 @@ test("an empty HOME names no config file rather than one beside the process", (t
   try {
     // Bun resolves homedir() once at startup and ignores HOME set afterwards;
     // a runtime that cannot be made to answer "" is skipped with the reason,
-    // not silently passed.
-    if (homedir() !== "") {
-      t.skip(`this runtime does not read the home variables at call time (homedir() is ${JSON.stringify(homedir())})`)
+    // not silently passed. win32's uv_os_homedir THROWS (ENOENT) when the
+    // variables are empty rather than answering "" — the plugin reads that as
+    // no home too, and the assertion below covers it.
+    let current = ""
+    try {
+      current = homedir()
+    } catch {}
+    if (current !== "") {
+      t.skip(`this runtime does not read the home variables at call time (homedir() is ${JSON.stringify(current)})`)
       return
     }
     assert.equal(testables.configPath(undefined), "", "no home, no file")

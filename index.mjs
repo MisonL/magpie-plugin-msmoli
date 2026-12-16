@@ -890,7 +890,12 @@ function configPath(dir) {
   // msmoli.json" resolved against whatever folder magpie was started in,
   // which is not the user's config. Answer with no path; the reader treats it
   // as no file, the same way the CLI's rooted() refuses a relative home.
-  const home = homedir()
+  // win32's uv_os_homedir goes further and THROWS (ENOENT) when the home
+  // variables are empty; a home lookup that cannot answer is no home either.
+  let home = ""
+  try {
+    home = homedir()
+  } catch {}
   const base = dir || (rooted ? join(xdg, "magpie") : home ? join(home, ".config", "magpie") : "")
   return base ? join(base, "msmoli.json") : ""
 }
