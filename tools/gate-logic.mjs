@@ -94,7 +94,7 @@ export const PER_FILE = [
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 16 },
+  { file: "test/gate.test.mjs", min: 17 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -241,6 +241,16 @@ export const runnerMissing = (r, usedShell) => {
   if (r.error) return r.error.code === "ENOENT"
   return usedShell === true && (r.status === 127 || r.status === 9009)
 }
+
+// Bun runs the suite in one process and reports its own skips, which are
+// shaped by the platform: Linux skips the two case-folding-volume checks and
+// the three HOME-rewriting checks (5); macOS runs the case-folding pair on
+// its case-insensitive volume and skips the three HOME checks, since Bun
+// caches homedir() there too (3); Windows skips its POSIX-only set (10).
+// Measured on Bun 1.4.4. A count above the platform's own means a runtime
+// ability the suite relies on was lost to a skip. A single number calibrated
+// on macOS failed every ubuntu CI job on 2026-12-16.
+export const bunSkipAllowance = (platform) => (platform === "win32" ? 10 : platform === "darwin" ? 3 : 5)
 
 // One file's verdict, as a list of reasons — pure, so the boundary cases
 // (a short file, a skip past the platform's allowance, a critical test

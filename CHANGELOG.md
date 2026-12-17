@@ -35,6 +35,10 @@ All notable changes to this project are documented here. The format follows
   clock the budget already uses, so a wall-clock rollback extends neither.
 - Two terminal timing guards read CPU time like the rest of the suite
   (`Date.now` is ticked a second per read in the ticking-clock run).
+- The publish gate's Bun skip allowance follows the platform (macOS 3, Linux
+  5, Windows 10), and a failing gate exits through `process.exitCode` so the
+  mode output is no longer truncated on a pipe; the linear-time masking guard
+  takes the best of three runs per size.
 - A provider is matched by its chat's `https` scheme; the engine reads the
   card's and the CLI's echoed-escape rules from one shape, kept in step.
 

@@ -17578,8 +17578,18 @@ test("a megabyte of text is masked in roughly linear time", { timeout: 60_000 },
     return (spent.user + spent.system) / 1000
   }
   const rows = (n) => "token=ghp_AbCd1234EfGh5678IjKl9012MnOp3456\n".repeat(Math.ceil(n / 46)).slice(0, n)
-  const small = cpuOf(() => testables.maskAll(rows(256 * 1024), true))
-  const big = cpuOf(() => testables.maskAll(rows(1024 * 1024), true))
+  // the best of three runs per size: one run on a shared runner can catch a
+  // GC pause or a throttled slice (measured on the Windows Bun runner
+  // 2026-12-16: 1 MB at 547 ms against 63 ms for the quarter-size page, while
+  // the whole test took 375 ms on the run before). The minimum is the page's
+  // own cost; a quadratic arm is slower on every run, so the ratio still bites.
+  const best = (n) => {
+    let ms = Infinity
+    for (let i = 0; i < 3; i += 1) ms = Math.min(ms, cpuOf(() => testables.maskAll(rows(n), true)))
+    return ms
+  }
+  const small = best(256 * 1024)
+  const big = best(1024 * 1024)
   assert.ok(big < 20_000, `1 MB of key rows took ${big.toFixed(0)} ms`)
   // four times the text at linear cost is ~4x the time on any engine; the
   // quadratic arm this guards was 16x. The margin is eight rather than the

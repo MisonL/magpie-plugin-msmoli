@@ -36,6 +36,7 @@ import {
   fileVerdict,
   runnerMissing,
   missingPackedImports,
+  bunSkipAllowance,
 } from "./gate-logic.mjs"
 
 const missing = FILES.filter((f) => !existsSync(f))
@@ -183,10 +184,16 @@ for (const m of modes) {
   // Bun runs the whole suite in one process and has its own runtime skips
   // (t.mock.timers missing, a timer spy not visible). The per-file rooms were
   // counted on Node; a Bun that lost those abilities would skip the budget
-  // tests and still sit inside MIN_PASS's margin. Its own allowance is the
-  // three legitimate skips it has today.
-  if (m.name === "bun test" && skipped > 3) {
-    process.stdout.write(`FAILED: ${m.name}: ${skipped} tests skipped against a Bun allowance of 3; a runtime skip the gate counted on Node is silently swallowed here.\n`)
+  // tests and still sit inside MIN_PASS's margin. Its legitimate skips are
+  // shaped by the platform: Linux skips the two case-folding-volume tests
+  // and the three HOME-rewriting tests (5); macOS runs the pair and skips
+  // the three HOME checks (3); Windows skips its POSIX-only set (10). The
+  // allowance is the count that platform's Bun actually reports (measured on
+  // 1.4.4): one more means an ability was lost. A single number calibrated
+  // on macOS failed every ubuntu CI job on 2026-12-16.
+  const bunSkips = bunSkipAllowance(process.platform)
+  if (m.name === "bun test" && skipped > bunSkips) {
+    process.stdout.write(`FAILED: ${m.name}: ${skipped} tests skipped against a Bun allowance of ${bunSkips} on ${process.platform}; a runtime skip the gate counted on Node is silently swallowed here.\n`)
     failed = true
     continue
   }
@@ -304,6 +311,10 @@ process.stdout.write("\n$ npm pack --dry-run --json --ignore-scripts\n")
 
 if (failed) {
   process.stdout.write("\nprepublish: at least one mode failed; nothing was published.\n")
-  process.exit(1)
+  // exitCode, not process.exit(1): the modes' output is buffered on a pipe
+  // and process.exit discards whatever has not drained yet — the 2026-12-16
+  // CI failure lost every FAILED line and the reason for the red job.
+  process.exitCode = 1
+} else {
+  process.stdout.write("\nprepublish: every mode passed.\n")
 }
-process.stdout.write("\nprepublish: every mode passed.\n")

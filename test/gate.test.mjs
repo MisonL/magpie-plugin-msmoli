@@ -22,6 +22,7 @@ import {
   clockMarkers,
   fileVerdict,
   runnerMissing,
+  bunSkipAllowance,
 } from "../tools/gate-logic.mjs"
 
 // The publish gate is a safety net over the suite, and until this file it had
@@ -162,7 +163,7 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1281)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1282)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // skip allowances and critical names only on files the gate runs
@@ -267,4 +268,16 @@ test("a packed file that imports a module the tarball does not carry fails the p
   )
   // a package file that is not JS is not read for imports
   assert.deepEqual(missingPackedImports(["README.md"], () => 'import "./no.mjs"'), [])
+})
+
+test("the Bun skip allowance is the count each platform's own suite reports", () => {
+  // Bun's skips are platform-shaped: Linux skips the two case-folding-volume
+  // checks and the three HOME-rewriting checks (5); macOS runs the pair and
+  // skips the three HOME checks (3); Windows skips its POSIX-only set (10).
+  // A single macOS number failed every ubuntu prepublish job on 2026-12-16.
+  assert.equal(bunSkipAllowance("linux"), 5)
+  assert.equal(bunSkipAllowance("darwin"), 3)
+  assert.equal(bunSkipAllowance("win32"), 10)
+  // any other POSIX platform gets the Linux allowance, not the macOS one
+  assert.equal(bunSkipAllowance("freebsd"), 5)
 })
