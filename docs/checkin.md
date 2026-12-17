@@ -28,7 +28,7 @@ flowchart LR
 
 When the touch went through but the ledger still shows nothing, the plugin
 asks magpie to look again half an hour later (`until`), once per account per
-Beijing day — the promises are kept per account, at most 64 at a time (the
+Beijing day — the promises are kept per account, at most 256 at a time (the
 oldest dropped), and one given yesterday is not one given today. Before
 Beijing noon magpie's own 30-minute re-ask already covers it.
 

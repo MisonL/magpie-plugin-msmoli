@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1258 tests: all of them run on a case-folding volume, and
+// Today's suite is 1296 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1256 passing and 2 skipped. The floor leaves room
+// so a full run there is 1294 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a vanished
 // plugin or sync file.
 // The count is what the runner reports present — passing plus skipped — because
@@ -24,7 +24,7 @@ export const MIN_TESTS = 1156
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1258 minus a margin wider than any
+// has a second, passing-only bound: today's 1296 minus a margin wider than any
 // legitimate runtime skip (bun's one, and the few Windows adds).
 export const MIN_PASS = 1147
 
@@ -45,7 +45,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (764 / 493 / 8 / 15); keep them
+// floor of its own. The numbers are today's counts (768 / 501 / 8 / 19); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -89,12 +89,12 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 764 },
-  { file: "test/sync.test.mjs", min: 493 },
+  { file: "test/plugin.test.mjs", min: 768 },
+  { file: "test/sync.test.mjs", min: 501 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 17 },
+  { file: "test/gate.test.mjs", min: 19 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -102,6 +102,13 @@ export const PER_FILE = [
 // last two guards could have gone out unnoticed. Each floor is today's
 // count; a legitimate consolidation updates the count and the floor
 // together.
+export const suiteTotal = (files = PER_FILE) => files.reduce((n, e) => n + e.min, 0)
+// A test file the suite's folder holds but FILES does not name runs in the
+// mode loop (and clears the global floor) while being held to no floor of its
+// own: every test in it could be switched to skip and the gate would pass. The
+// gate refuses to start when the folder and FILES disagree.
+export const strayTestFiles = (names, files = FILES) =>
+  names.filter((n) => typeof n === "string" && n.endsWith(".test.mjs") && !files.includes(`test/${n}`))
 
 // What npm would actually publish, not what the working tree holds. The suite
 // runs from the checkout; the tarball is built from `files`, and a whitelist
@@ -119,7 +126,7 @@ export const MUST_PACK = ["package.json", "index.mjs", "bin/sync.mjs", "README.m
 // files are the whole package: a new internal module imported by index.mjs
 // is simply not in `files`, so the tarball matches MUST_PACK and fails the
 // moment it is imported. The check reads the packed sources themselves.
-export const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"']+)["']/g
+export const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`](\.{1,2}\/[^"'`]+)["'`]/g
 export function missingPackedImports(files, read = readFileSync) {
   const set = new Set(files)
   const missing = []
@@ -131,6 +138,7 @@ export function missingPackedImports(files, read = readFileSync) {
       continue
     }
     for (const m of source.matchAll(IMPORT_SPEC)) {
+      if (m[1].includes("${")) continue
       const target = posix.normalize(posix.join(posix.dirname(file), m[1]))
       if (!set.has(target)) missing.push({ file, spec: m[1], target })
     }
@@ -197,7 +205,11 @@ export const cancelledOf = (out) => lastSummary(out, SUMMARY_CANCELLED) || 0
 // is registered, not that its assertions or the clock mode are real (measured:
 // a no-op ticking shim with assertion-free probes still printed 825/826/826).
 // A gate that reads output cannot read the test it is reading the output of;
-// a fully forged "✔ name (0.3ms)" line matches too.
+// a fully forged "✔ name (0.3ms)" line matches too. What it CAN read is the
+// observed value, so the shifted probe prints todayCN's answer beside the raw
+// clock (see clockMarkers.shifted) — the day the plugin's own reading makes of
+// the shifted moment, which a broken reading gets wrong even when the shim
+// works.
 export const probeRan = (out, name) => {
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
   const spec = new RegExp(`^\\s*[✔✓] ${esc} \\(\\d+(?:\\.\\d+)?\\s?ms\\)$`, "m")
@@ -216,9 +228,17 @@ export const probeRan = (out, name) => {
 // nothing, and the same run printed "every mode passed" on the strength of a
 // count alone").
 export const clockMarkers = {
-  shifted: (out, shift) => {
+  shifted: (out, shift, day) => {
     const m = /^#? ?MSMOLI-CLOCK-SHIFT (\d+)\s*$/m.exec(out)
-    return m !== null && Number(m[1]) >= Number(shift)
+    if (m === null || Number(m[1]) < Number(shift)) return false
+    // With a day given, the run must also print the day the plugin's own
+    // reading makes of that clock: a probe that only echoes Date.now proves
+    // the shim moved, not that the reading the mode exists to exercise works.
+    // What no output check can prove is the probe body itself (a forged line
+    // is a forged line); this makes the honest body prove more.
+    if (day === undefined) return true
+    const d = /^#? ?MSMOLI-CLOCK-DAY (\d{4}-\d{2}-\d{2})\s*$/m.exec(out)
+    return d !== null && d[1] === day
   },
   ticking: (out) => {
     const m = /^#? ?MSMOLI-CLOCK-TICK (\d+) (\d+)\s*$/m.exec(out)

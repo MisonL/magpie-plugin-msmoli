@@ -16,7 +16,8 @@ import {
   findConfigDir,
   findMagpieBin,
   isMain,
-  main,
+  main as syncMain,
+  stampOf,
   looksLikeMagpie,
   mask,
   planToPlugin,
@@ -36,6 +37,13 @@ const B = "ms-bbbb1111-cccc-2222-dddd-333344445555"
 const C = "ms-cccc1111-dddd-2222-eeee-333344445555"
 
 const presetOf = (key = A, id = "modelscope") => ({ id, preset: "modelscope", key })
+
+// An injected spawner has no executable on disk; its identity is injected too.
+const main = (opts = {}) => syncMain({
+  ...(typeof opts.spawn === "function" ? { stamp: (path) => ({ path, dev: 1, ino: 1, size: 1, mtimeMs: 1 }) } : {}),
+  ...opts,
+})
+
 
 test("mask keeps only the ends, as magpie's own display does", () => {
   assert.equal(mask(A), "ms-a…5555")
@@ -859,13 +867,15 @@ test("a child that closes its stdin early is not a binary that would not run", a
       env: {},
       home: dir,
       log: (s) => out.push(s),
-      spawn: () => ({ status: 0, signal: null, stdout: "", stderr: "", error: e }),
+      spawn: (_bin, argv) => {
+        if (argv.includes("logout")) writeFileSync(join(dir, "data", "plugin-auth.json"), "{}")
+        return { status: 0, signal: null, stdout: "", stderr: "", error: e }
+      },
     })
     const text = out.join("\n")
     assert.ok(!text.includes("\u8dd1\u4e0d\u52a8"), text)
     assert.equal(code, 1, text)
-    // the read-back is what answers: the fake child wrote nothing, and the
-    // file still holds the old token
+    // Logout succeeds; the closed stdin leaves the login unwritten.
     assert.match(text, /\u56de\u8bfb\u6ca1\u627e\u5230\u76ee\u6807\u4ee4\u724c/, text)
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -1759,7 +1769,7 @@ test("a read-back that cannot read the file says so by name, not 'not found'", a
       const text = out.join("\n")
       assert.equal(code, 1, text)
       assert.match(text, new RegExp(`${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} 读不出来`), `the read-back must name ${file}: ${text}`)
-      assert.match(text, /写入已执行/, `and say the write may have landed: ${text}`)
+      assert.match(text, /写入已执行|前面的步骤已经执行/, `and say the write may have landed: ${text}`)
       assert.doesNotMatch(text, /没找到目标/, "unreadable is not 'the token is not there'")
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -5211,8 +5221,10 @@ test("a read-back that finds two accounts says the old one was not logged out", 
     })
     assert.equal(code, 1)
     const text = out.join("\n")
-    assert.match(text, /✗ 回读发现插件现在有 2 个账号（msmoli、msmoli#extra）。/)
-    assert.match(text, /  旧账号没被登出，login 追加了一个。请在 magpie 里删掉多余账号后重试。/)
+    assert.match(text, /登出之后 .* 里仍有 msmoli/)
+    assert.match(text, /也可能是 logout 没有生效/, "a no-op logout is named as a cause, not blamed on a phantom sign-in")
+    assert.match(text, /没有执行/)
+    assert.equal(pluginAccounts(readJson(join(dir, "plugin-auth.json"))).length, 1, "a no-op logout cannot cause a second login")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -5231,6 +5243,7 @@ test("a read-back that cannot be read says which page to check", async () => {
       argv: ["--dir", dir, "--to-plugin", "--force", "--magpie", "/nonexistent"],
       log: (s) => out.push(s),
       spawn: (_cmd, argv) => {
+        if (argv.includes("logout")) writeFileSync(join(dir, "plugin-auth.json"), "{}")
         if (argv.includes("login")) writeFileSync(join(dir, "plugin-auth.json"), "{ broken")
         return { status: 0, stdout: "", stderr: "" }
       },
@@ -5414,6 +5427,7 @@ test("the read-back asks the same exists the pre-check did", async () => {
       log: (s) => out.push(s),
       exists: (p) => p === join(dir, "providers.json") || p === join(dir, "plugin-auth.json"),
       spawn: (_cmd, argv) => {
+        if (argv.includes("logout")) writeFileSync(join(dir, "plugin-auth.json"), "{}")
         // right after login the file is briefly not on disk; exists still answers "yes", so the read cannot read it
         if (argv.includes("login")) rmSync(join(dir, "plugin-auth.json"))
         return { status: 0, stdout: "", stderr: "" }
@@ -6334,6 +6348,7 @@ test("an id that is another vendor's key is masked in the ambiguity, bare and re
       // magpie folder on this machine (measured: that line was where it died)
       argv: ["--dir", dir2, "--to-plugin", "--force", "--magpie", "/nonexistent"],
       spawn: (b, a) => {
+        if (a[1] === "logout") writeFileSync(join(dir2, "plugin-auth.json"), "{}")
         if (a[0] === "plugin" && a[1] === "login") {
           writeFileSync(
             join(dir2, "plugin-auth.json"),
@@ -11980,6 +11995,9 @@ test("a binary swapped between the checks and the spawn is a different stamp", (
 
 test("a plugin-auth file with content but no sign-in of ours is a shape, not zero accounts", () => {
   assert.equal(pluginAuthDrift({}), false, "an empty store is simply not signed in")
+  assert.equal(pluginAuthDrift({ codar: { type: "api", key: "sk-other" } }), false, "another provider shares the host store")
+  assert.equal(pluginAuthDrift({ "codar#2": { type: "oauth", access: "synthetic" } }), false, "other providers' extra accounts are valid too")
+
   assert.equal(pluginAuthDrift({ msmoli: { type: "api", key: A } }), false, "one of ours")
   assert.equal(pluginAuthDrift({ "msmoli#2": { type: "api", key: B } }), false, "a second of ours")
   assert.equal(pluginAuthDrift({ accounts: { msmoli: {} } }), true, "entries moved under a wrapper")
@@ -12003,4 +12021,106 @@ test("--from may read an http row, but --to-preset will not write into one", () 
   assert.equal(unsafePresetDestination("preset", https), false)
   assert.equal(unsafePresetDestination("plugin", http), false, "reading the key sends nothing to that chat")
   assert.equal(unsafePresetDestination("preset", null), false)
+})
+
+
+test("a binary rewritten in place is a different content stamp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-stamp-content-"))
+  try {
+    const bin = join(dir, "magpie")
+    writeFileSync(bin, "first")
+    const before = binaryStamp(bin)
+    writeFileSync(bin, "replacement-content")
+    assert.equal(before.ino, binaryStamp(bin).ino, "the inode was not replaced")
+    assert.equal(sameStamp(before, binaryStamp(bin)), false, "the checked content changed")
+    assert.equal(sameStamp(before, { ...before, mtimeMs: before.mtimeMs + 1 }), false, "a same-size rewrite changes the timestamp")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a Windows extensionless program is stamped as the exe that runs", () => {
+  const seen = []
+  const identity = { path: "C:/apps/magpie.exe", dev: 1, ino: 1, size: 2, mtimeMs: 3 }
+  const stamp = (p) => { seen.push(p); return p.endsWith(".exe") ? identity : null }
+  assert.equal(stampOf("C:/apps/magpie", "win32", stamp), identity)
+  // runnable's order: libuv tries .com before .exe, so the stamp must too
+  assert.deepEqual(seen, ["C:/apps/magpie", "C:/apps/magpie.com", "C:/apps/magpie.exe"])
+  seen.length = 0
+  assert.equal(stampOf("C:/apps/magpie", "linux", stamp), null)
+  assert.deepEqual(seen, ["C:/apps/magpie"])
+})
+
+test("system-wide installations precede a stale per-user Applications copy", () => {
+  const home = "/Users/synthetic"
+  const personal = join(home, "Applications", "magpie.app", "Contents", "MacOS", "magpie")
+  assert.equal(findMagpieBin({ os: "darwin", home, exists: (p) => p === personal || p === "/opt/homebrew/bin/magpie" }), "/opt/homebrew/bin/magpie")
+})
+
+test("the first plugin login accepts a store holding only another provider", async () => {
+  const dir = fixture("msmoli-first-other-", [presetOf(A)], { codar: { type: "api", key: "sk-other" } })
+  const calls = []
+  const out = []
+  try {
+    const code = await main({ argv: ["--dir", dir, "--to-plugin", "--magpie", "/nonexistent"], log: (s) => out.push(s), spawn: (_bin, argv, opts) => {
+      calls.push(argv)
+      assert.equal(opts.input, A + "\n")
+      writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ codar: { type: "api", key: "sk-other" }, msmoli: { type: "api", key: A } }))
+      return { status: 0, stdout: "", stderr: "" }
+    } })
+    assert.equal(code, 0, out.join("\n"))
+    assert.deepEqual(calls, [["plugin", "login", "msmoli"]])
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("a program absent at the initial stamp cannot receive the key after creation", async () => {
+  const dir = fixture("msmoli-latebin-")
+  const path = join(dir, "late-magpie")
+  let spawned = 0
+  const out = []
+  try {
+    const code = await syncMain({ argv: ["--dir", dir, "--to-plugin", "--magpie", path], log: (s) => {
+      out.push(s)
+      if (s.includes("将把内置预设")) writeFileSync(path, Buffer.from([1, 2, 3]))
+    }, exists: (p) => p !== path && existsSync(p), spawn: () => { spawned += 1; return { status: 0, stdout: "", stderr: "" } } })
+    assert.equal(code, 1, out.join("\n"))
+    assert.equal(spawned, 0, "an unstamped program must never receive stdin")
+    assert.match(out.join("\n"), /程序不存在或读不到/)
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+})
+
+test("force stops between logout and login when another account appears", async () => {
+  for (const after of [{ msmoli: { type: "api", key: C } }, { accounts: { msmoli: { type: "api", key: C } } }, []]) {
+    const dir = fixture("msmoli-between-", [presetOf(A)], { msmoli: { type: "api", key: B } })
+    const calls = []
+    const out = []
+    try {
+      const code = await main({ argv: ["--dir", dir, "--to-plugin", "--force", "--magpie", "/nonexistent"], log: (s) => out.push(s), spawn: (_bin, argv) => {
+        calls.push(argv)
+        writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify(after))
+        return { status: 0, stdout: "", stderr: "" }
+      } })
+      assert.equal(code, 1, out.join("\n"))
+      assert.deepEqual(calls, [["plugin", "logout", "msmoli"]], "the next login must not run on changed or unreadable state")
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  }
+})
+
+test("unreadable accounts and a second-account noop name the actual rows", () => {
+  const bad = planToPlugin({ preset: presetOf(A), accounts: [{ name: "msmoli", token: "" }, { name: "msmoli#2", token: "" }], force: false })
+  assert.match(bad.lines.join("\n"), /msmoli、msmoli#2/)
+  const same = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli#2", token: A }], force: false })
+  assert.equal(same.action, "noop")
+  assert.match(same.lines.join("\n"), /没有 msmoli 主账号/)
+})
+
+test("compatibility dashes and invisible blocks cannot split a key on the CLI", () => {
+  const key = "AKIAIOSFODNN7EXAMPLE"
+  for (const sep of ["\uff0d", "\ufe63", "\u2010", "\u2065", "\u2066", "\u202e", "\u{10EAD}"]) {
+    const value = [...key].join(sep)
+    for (const door of [arg, (v) => scrub(v)]) {
+      assert.equal(door(value), "AKIA…MPLE", JSON.stringify(sep))
+    }
+  }
+  assert.equal(arg("daily limit exceeded for account 12345678"), "daily limit exceeded for account 12345678")
 })

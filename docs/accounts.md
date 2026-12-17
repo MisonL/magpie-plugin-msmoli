@@ -16,7 +16,7 @@ other way round), so the plugin works out each account's site from its token:
    403 (risk control) outranks every other failure however the sites were
    ordered; otherwise, when nothing else answers, the first answer is the one
    reported.
-3. The answer is remembered for the rest of the process (the last 64 tokens
+3. The answer is remembered for the rest of the process (the last 256 tokens
    seen, oldest evicted first), and an international
    one is also kept on the sign-in (`site`), so a restarted host goes straight
    there instead of paying the 401 again. A 401 from a remembered site drops

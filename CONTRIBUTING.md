@@ -489,7 +489,7 @@ versions. It is not submitted to the community marketplace.
   only when every site refused the token with a 401 is it reported expired.
   A stale remembered site's 401 is not proof of that (every token meets a 401
   on the site it does not belong to), so it never outranks another site's
-  answer. The result is cached per token (`sites`, the last 64,
+  answer. The result is cached per token (`sites`, the last 256,
   oldest evicted first), so polls do not re-probe.
   Everything that differs between the sites lives in a profile object —
   origin, the plan line, and the CN/INT-site word in the 401. Only

@@ -61,6 +61,14 @@ if (Number.isFinite(SHIFT)) {
     // probe edited down to no assertions still leaves the gate a value only a
     // working shift produces, not merely a passing row and a count
     console.log(`MSMOLI-CLOCK-SHIFT ${Date.now()}`)
+    // and the reading the mode exists for, not just the raw clock: todayCN is
+    // how the plugin turns a moment into the Beijing day its target and its
+    // ledger use. Printed beside the shift, the gate can hold the mode to the
+    // day prepublish's clock implies — a probe that only echoed Date.now
+    // proved the shim and left a broken day reading green.
+    const shiftedDay = new Date(SHIFT + 8 * 3600e3).toISOString().slice(0, 10)
+    assert.equal(testables.todayCN(), shiftedDay, `todayCN must read the shifted clock, got ${testables.todayCN()}`)
+    console.log(`MSMOLI-CLOCK-DAY ${testables.todayCN()}`)
   })
 }
 if (Date.name === "TickingDate") {
@@ -21336,6 +21344,18 @@ test("a renamed ledger key fails the read instead of settling an empty day", () 
     /没有 records/,
     "rows under another name are a ledger we cannot read",
   )
+  assert.throws(
+    () => testables.recordsOf({ success: true, data: { page: { rows: [{ type: "EARN", gmt_created: today }] } } }),
+    /没有 records/,
+    "a ledger wrapped one level down is the same foreign body",
+  )
+  // the nested arm asks for the day field alone: a balance answer's own
+  // typed rules array must not turn a readable page into a refusal
+  assert.deepEqual(
+    testables.recordsOf({ success: true, data: { info: { rules: [{ type: "DAILY", amount: 10 }] } } }),
+    [],
+    "an array under another name without a day field is not the ledger",
+  )
 })
 
 test("a day of rows the check-in cannot type says so instead of claiming no credits", async () => {
@@ -21405,6 +21425,22 @@ test("a card falls back to the sign-in's own accountId before the key's tail", a
     )
   } finally {
     testables.names.clear()
+  }
+})
+
+test("a card name survives a sign-in whose accountId getter throws", () => {
+  const token = "ms-cardname-0000-0000-000000000041"
+  const hostile = {
+    get accountId() {
+      throw new Error("boom")
+    },
+  }
+  try {
+    assert.equal(testables.cardName(token, hostile), "", "a throwing sign-in getter does not take the card down")
+    testables.names.set(token, "小明")
+    assert.equal(testables.cardName(token, hostile), "小明", "and the cached name still wins")
+  } finally {
+    testables.names.delete(token)
   }
 })
 
@@ -21499,11 +21535,47 @@ test("a second write for the same token waits for the first to settle", async ()
       // past the hook's own cap: the first hook has stopped waiting, and a
       // chain that only followed the hook would have started the second write
       // while the first set was still pending
-      await new Promise((r) => setTimeout(r, 3050))
+      await new Promise((r) => setTimeout(r, 3300))
       assert.equal(calls.length, 1, "the second write is still queued after the hook's cap")
       release()
       await Promise.all([p1, p2])
       assert.equal(calls.length, 2, "and runs after the first set settles")
+    })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a hook queued behind a pending write answers within its own budget", { timeout: 10000 }, async () => {
+  const token = "ms-writequeue-0000-0000-000000000042"
+  const dir = tmpDir("msmoli-writequeue-")
+  let calls = 0
+  let release
+  const client = {
+    auth: {
+      get: () => Promise.resolve({ type: "api", key: token }),
+      set: () => {
+        calls += 1
+        return new Promise((resolve) => {
+          release = resolve
+        })
+      },
+    },
+    app: { log: () => {} },
+  }
+  const getAuth = async () => ({ type: "api", key: token })
+  try {
+    await withDirectory(dir, async () => {
+      const p1 = testables.rememberAccountFields(client, token, { name: "A", profile: null, probeDone: false }, { type: "api", key: token }, dir, Infinity, getAuth)
+      const p2 = testables.rememberAccountFields(client, token, { name: "B", profile: null, probeDone: true }, { type: "api", key: token }, dir, testables.monoNow() + 150, getAuth)
+      // the first hook's set never settles here: a chain-following second
+      // answer would wait out the full WRITE_WAIT_MS, past its own budget
+      const quick = await Promise.race([p2.then(() => true), new Promise((r) => setTimeout(() => r(false), 2000))])
+      assert.equal(quick, true, "the second hook waited on the first write, past the budget it was given")
+      assert.equal(calls, 1, "and its queued write did not go out meanwhile")
+      release()
+      await Promise.all([p1, p2])
+      assert.equal(calls, 1, "nor once the queue freed, since its budget had passed")
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -21523,6 +21595,46 @@ test("a write queued past the hook's budget does not go out", async () => {
     assert.equal(calls, 0, "a write whose queue would start after the budget is not sent")
   } finally {
     rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a write whose wait has run out is not started and is not a failed write", { timeout: 10000 }, async () => {
+  const token = "ms-writezero-0000-0000-000000000043"
+  const dir = tmpDir("msmoli-writezero-")
+  const realDateNow = Date.now
+  const at = realDateNow()
+  let writes = 0
+  const logs = []
+  const client = {
+    auth: {
+      get: () => Promise.resolve({ type: "api", key: token }),
+      set: async () => {
+        writes += 1
+      },
+    },
+    app: { log: (line) => logs.push(line) },
+  }
+  // the first look answers at once; the read just before the write spends the
+  // rest of the budget, the way a store lock's wait does in the host
+  let reads = 0
+  const getAuth = async () => {
+    reads += 1
+    if (reads === 2) Date.now = () => at + 1000
+    return { type: "api", key: token }
+  }
+  try {
+    await testables.withMono(async () => {
+      Date.now = () => at
+      await testables.rememberAccountFields(client, token, { name: "A", profile: null, probeDone: false }, { type: "api", key: token }, dir, at + 200, getAuth)
+    })()
+    assert.equal(writes, 0, "a write that would get no wait at all is not started")
+    assert.equal(logs.length, 0, "and no failure is reported for a write that never went out")
+    assert.equal(testables.named.has(token), false, "the name's cooldown was not spent, so the next ask still writes it")
+  } finally {
+    Date.now = realDateNow
+    testables.named.delete(token)
+    rmSync(dir, { recursive: true, force: true })
+    await testables.withMono(async () => {})()
   }
 })
 
@@ -21589,8 +21701,9 @@ test("a host that answers false refused the write, and the retry happens", async
 test("a missing plugin directory says the name write-back is off", async () => {
   const token = "ms-nodir-0000-0000-000000000040"
   const logs = []
+  let writes = 0
   const client = {
-    auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async () => {} },
+    auth: { get: () => Promise.resolve({ type: "api", key: token }), set: async () => { writes += 1 } },
     app: { log: (line) => logs.push(line) },
   }
   const p = await MsmoliPlugin({ client })
@@ -21609,6 +21722,9 @@ test("a missing plugin directory says the name write-back is off", async () => {
     logs.some((l) => /没有提供插件目录/.test(l?.body?.message ?? "")),
     "a host without input.directory must be told, not silently skip the write: " + JSON.stringify(logs),
   )
+  // told about the gap and still offered a write would be the host's lock
+  // spent on a state the plugin cannot see
+  assert.equal(writes, 0, "nothing was written without the folder to check aliases in")
 })
 
 test("a key past the length ceiling is refused, not sent", async () => {
@@ -21667,4 +21783,15 @@ test("a UTF-16BE config is read, not replaced by the default", () => {
     if (saved === undefined) delete process.env.MAGPIE_MSMOLI_CONFIG
     else process.env.MAGPIE_MSMOLI_CONFIG = saved
   }
+})
+
+
+test("compatibility dashes and invisible blocks cannot split a key on a card", () => {
+  const key = "AKIAIOSFODNN7EXAMPLE"
+  for (const sep of ["\uff0d", "\ufe63", "\u2010", "\u2065", "\u2066", "\u202e", "\u{10EAD}"]) {
+    const value = [...key].join(sep)
+    assert.equal(testables.hostText(value), "AKIA…MPLE", JSON.stringify(sep))
+    assert.equal(testables.cardText(value, ""), "AKIA…MPLE", JSON.stringify(sep))
+  }
+  assert.equal(testables.hostText("daily limit exceeded for account 12345678"), "daily limit exceeded for account 12345678")
 })

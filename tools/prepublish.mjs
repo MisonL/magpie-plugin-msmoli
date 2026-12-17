@@ -17,7 +17,7 @@
 // the binary is missing, and the skip is printed loudly — never silently.
 
 import { spawnSync } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, readdirSync, writeSync } from "node:fs"
 // The gate's rules and output parsers live in tools/gate-logic.mjs so they
 // have tests of their own (test/gate.test.mjs); this file runs the modes.
 import {
@@ -37,12 +37,25 @@ import {
   runnerMissing,
   missingPackedImports,
   bunSkipAllowance,
+  strayTestFiles,
+  suiteTotal,
 } from "./gate-logic.mjs"
 
 const missing = FILES.filter((f) => !existsSync(f))
+// writeSync, not process.stdout.write: process.exit below drops whatever the
+// pipe has not drained, and a FAILED line nobody sees is a gate that failed
+// silently (the 2026-12-16 CI red lost its reason exactly this way).
 if (missing.length) {
-  process.stdout.write(`FAILED: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing; the suite would run short and still pass its floor.\n`)
+  writeSync(1, `FAILED: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing; the suite would run short and still pass its floor.\n`)
   process.exit(1)
+}
+// a test file the folder holds but FILES does not name is held to no floor
+{
+  const stray = strayTestFiles(readdirSync("test"))
+  if (stray.length) {
+    writeSync(1, `FAILED: test/${stray.join(", test/")} ${stray.length === 1 ? "is" : "are"} not in the gate's FILES; a file outside the per-file floors can lose every test and still pass. Add it to FILES and PER_FILE.\n`)
+    process.exit(1)
+  }
 }
 
 const FAKE_NOW = "1893456000000"
@@ -69,7 +82,7 @@ const modes = [
     args: ["--test"],
     env: { MSMOLI_FAKE_NOW: FAKE_NOW },
     probe: "the shifted clock is in effect for this run",
-    probeValue: (out) => clockMarkers.shifted(out, FAKE_NOW),
+    probeValue: (out) => clockMarkers.shifted(out, FAKE_NOW, new Date(Number(FAKE_NOW) + 8 * 3600e3).toISOString().slice(0, 10)),
     expectsExtraTest: true,
   },
   { name: "bun test", cmd: "bun", args: ["test"], optional: true },
@@ -191,6 +204,15 @@ for (const m of modes) {
   // allowance is the count that platform's Bun actually reports (measured on
   // 1.4.4): one more means an ability was lost. A single number calibrated
   // on macOS failed every ubuntu CI job on 2026-12-16.
+  // Bun runs the same four files in one process, so its present count is the
+  // suite's own total: the global floor leaves a margin wider than both small
+  // files, and the per-file floors are run on Node only. Exact is safe because
+  // a skip is counted as present (the platform allowance above covers those).
+  if (m.name === "bun test" && present !== suiteTotal()) {
+    process.stdout.write(`FAILED: ${m.name}: ${present} tests against the suite's ${suiteTotal()} (${PER_FILE.map((e) => e.min).join("/")}); a file went missing, or the floors were not updated with an addition.\n`)
+    failed = true
+    continue
+  }
   const bunSkips = bunSkipAllowance(process.platform)
   if (m.name === "bun test" && skipped > bunSkips) {
     process.stdout.write(`FAILED: ${m.name}: ${skipped} tests skipped against a Bun allowance of ${bunSkips} on ${process.platform}; a runtime skip the gate counted on Node is silently swallowed here.\n`)

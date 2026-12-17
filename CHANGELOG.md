@@ -26,6 +26,22 @@ All notable changes to this project are documented here. The format follows
 - A 401 whose key is spelled like a URL or a path says so first (`填的像是
   地址或路径，不是令牌`), ahead of the expired/invalid wording.
 
+- A compatibility dash (U+FF0D and the other dash punctuation) or an
+  invisible block (U+2065 and its neighbours) between a key's pieces no longer
+  splits it: the card and the CLI mask the joined value whole.
+- The CLI refuses a program that was absent at its identity check instead of
+  running a file another process created there in the meantime, and `--force`
+  stops between its logout and login when the store changed, became unreadable
+  or gained an account in that window.
+- The sign-in file may hold other providers' entries when the first
+  `--to-plugin` login runs; only a changed shape is a drift.
+- The card names an account from a sign-in whose `accountId` getter throws
+  instead of failing the card, and a write queued behind another hook's set
+  no longer holds this hook past its budget.
+- The publish gate reads static template-literal imports, refuses a test file
+  outside its named suite, holds bun to the exact suite total, and the shifted
+  clock probe prints the day the plugin's own reading makes of the shift.
+
 ### Changed
 
 - The card's check-in hint uses the moment the day was read at: at the

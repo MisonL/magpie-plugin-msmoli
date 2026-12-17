@@ -178,13 +178,31 @@ export function binaryStamp(bin, real = realpathSync, stat = statSync) {
   try {
     const path = real(bin)
     const st = stat(path)
-    return { path, dev: st.dev, ino: st.ino }
+    // dev/ino say which file it is; size and mtime say which content it is. An
+    // in-place rewrite (a launcher's exec line edited, same inode) passes the
+    // identity check alone, and the folder guard was decided from the old text.
+    return { path, dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs }
   } catch {
     return null
   }
 }
 export function sameStamp(a, b) {
-  return Boolean(a && b && a.path === b.path && a.dev === b.dev && a.ino === b.ino)
+  return Boolean(
+    a && b && a.path === b.path && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs,
+  )
+}
+// stampOf is the stamp of the file the spawn will really run: on Windows a
+// path without an extension runs as its .com or .exe (libuv's search, the
+// same order runnable uses), so a stamp of the bare path is null and the
+// pre-spawn check would be skipped.
+export function stampOf(bin, os = platform(), stamp = binaryStamp) {
+  const s = stamp(bin)
+  if (s || os !== "win32" || /\.[^\\/.]+$/.test(bin)) return s
+  for (const ext of [".com", ".exe"]) {
+    const found = stamp(bin + ext)
+    if (found) return found
+  }
+  return null
 }
 
 export function findMagpieBin({ env = process.env, os = platform(), exists = existsSync, home = safeHome() } = {}) {
@@ -193,17 +211,19 @@ export function findMagpieBin({ env = process.env, os = platform(), exists = exi
     cands.push(
       "/Applications/magpie.app/Contents/MacOS/magpie",
       "/Applications/Magpie.app/Contents/MacOS/magpie",
+      "/opt/homebrew/bin/magpie",
+      "/usr/local/bin/magpie",
+      "/opt/local/bin/magpie",
       // a per-user install (Homebrew cask without sudo, a drag into
       // ~/Applications) was not a candidate, so the probe said "no magpie"
+      // — but it sits after the system-wide paths: a stale bundle there must
+      // not shadow the Homebrew install a package upgrade refreshed.
       ...(rooted(home, os)
         ? [
             join(home, "Applications", "magpie.app", "Contents", "MacOS", "magpie"),
             join(home, "Applications", "Magpie.app", "Contents", "MacOS", "magpie"),
           ]
         : []),
-      "/opt/homebrew/bin/magpie",
-      "/usr/local/bin/magpie",
-      "/opt/local/bin/magpie",
       ...(rooted(home, os) ? [join(home, ".local", "bin", "magpie")] : []),
     )
   } else if (os === "win32") {
@@ -3511,7 +3531,7 @@ export const seamMerge = (s) => {
 }
 
 export function arg(v) {
-  const labeled = maskCredLabels(maskUrlCreds(String(v ?? "")))
+  const labeled = maskCredLabels(maskUrlCreds(compatGrid(String(v ?? ""))))
   const { text, names } = protectCredFields(labeled)
   // the fold reading runs on the finished text: a stretch a reader already
   // masked carries "…", which ends the b64 run, so it reads only what the
@@ -3974,13 +3994,31 @@ const sepSpacedCutCli = (text) => {
 // characters is as ordinary as four: the chain reader asks each cell to be a
 // key on its own (a hex group with no digit is not), so a uniform wide run is
 // this grid reader's, judged by the joined value like every other grid here.
+// The marks a display can cut a value with: the enumerated set, every dash
+// punctuation but ASCII "-" (a key's own), and the invisible/format and bidi
+// blocks a paste leaves behind (U+2065 among them). The round-28 review
+// measured the same key split by U+FF0D or U+2065 printed whole by arg.
+const CUT_MARKS =
+  ",:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}-"
+const CUT_MARK_RE = new RegExp("[" + CUT_MARKS + "]+", "u")
+const CUT_MARK_ONLY = new RegExp("^[" + CUT_MARKS + "]+$", "u")
+const CUT_MARK_HEAD = new RegExp("^[" + CUT_MARKS + "]+", "u")
+const CUT_MARK_TAIL = new RegExp("[" + CUT_MARKS + "]+$", "u")
+const CUT_CELLS = new RegExp("^[A-Za-z0-9\\/_]{1,24}(?:[" + CUT_MARKS + "]+[A-Za-z0-9\\/_]{1,24})+$", "u")
+const CUT_CELLS_SPLIT = new RegExp("[" + CUT_MARKS + "]+", "gu")
 const GRID_CELL = /^[A-Za-z0-9\/+_.=]{1,24}$/
 // a dash inside a group is the key's own (a cut one or two characters wide
 // leaves "ms-aa", "-a", "a-"), but a hyphenated word of prose must not start a
 // run: the start takes a dashed group only behind a bare front ("ms-aa")
 const GRID_WIDE = /^[A-Za-z0-9\/+_.=-]{1,24}$/
 const gridHead = (c) => GRID_CELL.test(c) && (!c.includes("-") || (VENDOR.test(c) && c.length <= 8))
-const SHORTGRID_GAP = /^(?:[ \t\u00a0\u3000]{0,8}[,\u3001\u3002\uff5c|;:\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]{1,3}[ \t\u00a0\u3000]{0,8}|[ \t\u00a0\u3000]{1,8})$/
+const SHORTGRID_GAP = new RegExp("^(?:[ \\t\\u00a0\\u3000]{0,8}[" + CUT_MARKS + "]{1,3}[ \\t\\u00a0\\u3000]{0,8}|[ \\t\\u00a0\\u3000]{1,8})$", "u")
+const compatGrid = (text) => {
+  if (!CUT_MARK_RE.test(text) || !/[^ -~]/.test(text)) return text
+  // Full-width letters belong to the existing fold reader, not an ASCII grid.
+  return text.replace(/[^\s]+/g, (w) =>
+    [...w].every((c) => /[A-Za-z0-9\/_]/.test(c) || CUT_MARK_ONLY.test(c)) ? shortGridCli(w) : w)
+}
 const shortGridCli = (text) => {
   if (text.length > 32 * 1024 || text.length < 16) return text
   // a grid written with no blanks at all ("AK·IA·QW·…") is one word, so the
@@ -3989,8 +4027,8 @@ const shortGridCli = (text) => {
     // the cell alphabet carries "_": without it "ghp_" as a cell could not
     // start or continue a grid, and every dash, colon or dot spelling of a
     // ghp_ key printed whole (the card's reader, round 14)
-    if (!/^[A-Za-z0-9\/_]{1,24}(?:[,:、。｜|;：，；.—–·•∙‧・-]+[A-Za-z0-9\/_]{1,24})+$/.test(w)) return w
-    const cells = w.split(/[,:、。｜|;：，；.—–·•∙‧・-]+/)
+    if (!CUT_CELLS.test(w)) return w
+    const cells = w.split(CUT_CELLS_SPLIT)
     // every cell the same width, except the last, which a display writes
     // short as often as not ("AKI:AIO:SFO:DNN:7EX:AMP:LE")
     if (cells.length < 5 || cells.some((c, n) => c.length !== cells[0].length && !(n === cells.length - 1 && c.length < cells[0].length))) return w
@@ -4010,10 +4048,10 @@ const shortGridCli = (text) => {
   if (words.length < 5) return text
   // this reader's own mark set: the shared MARK_* constants are the cell
   // readers' and adding ASCII - there changed a UUID cut by a spaced bar
-  const GM = /[,:、。｜|;：，；.—–·•∙‧・-]+/
-  const GM_ONLY = /^[,:、。｜|;：，；.—–·•∙‧・-]+$/
-  const GM_HEAD = /^[,:、。｜|;：，；.—–·•∙‧・-]+/
-  const GM_TAIL = /[,:、。｜|;：，；.—–·•∙‧・-]+$/
+  const GM = CUT_MARK_RE
+  const GM_ONLY = CUT_MARK_ONLY
+  const GM_HEAD = CUT_MARK_HEAD
+  const GM_TAIL = CUT_MARK_TAIL
   const cellOf = (w) => splitQuery(w.slice((w.match(GM_HEAD) || [""])[0].length, w.length - (w.match(GM_TAIL) || [""])[0].length))[0]
   // a cell's printed end sits before a query tail glued to it ("e4d3&page=2"):
   // the tail is frame, and it prints after the mask the run grows over
@@ -4369,6 +4407,7 @@ function argInner(v, allowGrid) {
   // whole-run readers): a mask they write first is opaque to maskCut, spacedKey
   // and splitKeys, and a key they only half-read printed its tail whole
   // ("sk-ant-…    … / UfJTZS28QD4" lost the slash-led end)
+  // A compatibility cut must be read before foldedSpans masks only its frame.
   const raw0 = wideCutCli(cutWords(cutMid(maskStructured(orig).replace(GLUE, ""))))
   // a key cut into very short cells is read before the grid: the grid wants
   // one width a cell, and a cut at one or two characters gives the chain
@@ -5800,15 +5839,31 @@ export function pluginAccounts(auth) {
 }
 
 // pluginAuthDrift tells "the file has content, but none of it is a sign-in this
-// plugin knows" from "there are no sign-ins yet". The first is a store whose
-// shape changed (entries moved under a wrapper); read as zero accounts it
-// planned a login for an account magpie itself can still read, adding a second
-// row for the same provider. null/undefined is an unreadable file the caller
+// plugin knows" from "there are no sign-ins yet". A file with other plugins'
+// providers in it is the second: magpie keeps every provider's sign-in in this
+// one file, keyed by provider id (host.js: "the first account is kept under
+// the provider's id ... the others under id#<slot>"), so a user who signed in
+// to another magpie plugin first has a store with content and no msmoli in it
+// — the first `--to-plugin` login must proceed, not be refused as a shape it
+// cannot read. Drift is what a shape change looks like: an entry that is not
+// an auth object (no type), or one that wraps entries under its own keys (our
+// id nested inside it). null/undefined is an unreadable file the caller
 // already refused, not a drift.
 export function pluginAuthDrift(auth) {
   if (!auth || typeof auth !== "object" || Array.isArray(auth)) return false
   const keys = Object.keys(auth)
-  return keys.length > 0 && !keys.some((k) => k === ID || k.startsWith(`${ID}#`))
+  if (keys.length === 0) return false
+  const ours = (k) => k === ID || k.startsWith(`${ID}#`)
+  if (keys.some(ours)) return false
+  for (const k of keys) {
+    const v = auth[k]
+    if (!v || typeof v !== "object" || Array.isArray(v)) return true
+    // entries moved under a wrapper: our id is one level down, not at the top
+    if (Object.keys(v).some(ours)) return true
+    // an auth entry is what host.js writes: OpenCode's auth.json shape
+    if (typeof v.type !== "string") return true
+  }
+  return false
 }
 
 // { action: "noop" | "run" | "refuse", lines: string[], cmds: [{ argv, stdin? }] }
@@ -5854,8 +5909,9 @@ export function planToPlugin({ preset, accounts, force }) {
   // read the plugin's side — and --force would not help: the file is the
   // problem, not the choice.
   if (accounts.every((a) => !a.token)) {
+    const unreadable = accounts.map((a) => arg(a.name)).join("、")
     lines.push(`✗ 插件里 ${ID} 的条目读不出令牌（type 不是 api，或 key 不是字符串）。`)
-    lines.push(`  magpie 也不会把它算作登录。${arg(accounts[0].name)} 那个条目请先删掉或重新登录，再重跑。`)
+    lines.push(`  magpie 也不会把它算作登录。${unreadable} 这些条目请先删掉或重新登录，再重跑。`)
     return { action: "refuse", lines, cmds: [] }
   }
   lines.push(`  插件现有：${accounts.map((a) => `${arg(a.name)}（${mask(a.token)}）`).join("、")}`)
@@ -5928,6 +5984,10 @@ export function planToPreset({ preset, accounts, force }) {
     }
     if (same) {
       lines.push(`✓ 插件的 ${arg(same.name)} 已与内置预设用同一把令牌（${mask(same.token)}），无需操作。`)
+      // the same token under a second account while the main row is absent is
+      // a legitimate state, but the line above must not read as "the main
+      // account is synced": say which row it is
+      if (same.name !== ID) lines.push(`  插件里只有 ${arg(same.name)} 这个第二账号，没有 ${ID} 主账号；两边令牌一致。`)
       return { action: "noop", lines, cmds: [] }
     }
     lines.push(`✗ 插件主账号（${ID}）没有登录，没有可同步的令牌。`)
@@ -6409,7 +6469,7 @@ export function scrub(out, ...secrets) {
   // first and read the raw text: a key with a paste mark before its padding
   // was half-masked here, and arg() then saw a mask instead of the key
   // (measured 2026-12-05, "AbCd…678+/IjKl9012==")
-  const labeled = maskCredLabels(maskUrlCreds(maskTagJoin(String(out ?? "").replace(GLUE, ""))))
+  const labeled = maskCredLabels(maskUrlCreds(maskTagJoin(compatGrid(String(out ?? "")).replace(GLUE, ""))))
   const { text: protectedText, names: credNames } = protectCredFields(labeled)
   // the early cut pass keeps the old yield guard: a span whose blank-carried
   // word joins it into a key is the whole-run readers' below, and masking it
@@ -6587,7 +6647,7 @@ export function scrub(out, ...secrets) {
 // that wants to end.
 const yieldToSignal = () => new Promise((r) => setTimeout(r, 5))
 
-async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_000 }) {
+async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_000, between = null }) {
   for (let i = 0; i < cmds.length; i++) {
     const { argv, stdin, secret } = cmds[i]
     // `also` is a secret this step handles without it being an argument: the
@@ -6664,6 +6724,18 @@ async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_00
     // magpie itself already displays the token masked; should that ever change,
     // this filters it again as a backstop
     for (const line of scrub(out, secret, ...secrets).split("\n")) if (line.trim()) log(`  ${line}`)
+    // a multi-step plan's next step can be invalidated by this one: --force
+    // logs out and then logs in, and an account signed in between (magpie's
+    // own retry, a second terminal) would make the login a second account.
+    // The caller re-reads the store in the window and stops the run there.
+    if (between && i + 1 < cmds.length) {
+      const stop = between(i)
+      if (stop) {
+        const e = new Error(stop)
+        e.recover = RECOVER
+        throw e
+      }
+    }
   }
   // and once after the last command: the read-back that follows is the same
   // turn as the final spawn, and a TERM that landed in it should reach the
@@ -6905,6 +6977,7 @@ export async function main({
   exists = existsSync,
   stat = (p) => statSync(p),
   spawn = spawnSync,
+  stamp = (p) => stampOf(p, os),
   log = (s) => process.stdout.write(`${s}\n`),
 } = {}) {
   const args = parseArgs(argv)
@@ -6940,7 +7013,7 @@ export async function main({
     return 1
   }
   const bin = args.magpie || findMagpieBin({ env, os, exists, home })
-  const binStamp = binaryStamp(bin)
+  const binStamp = stamp(bin)
   // what the messages below call the binary: the flag the user typed, or the
   // one discovery found. A guard that blames --magpie when it was never given
   // tells the user to remove a flag they never wrote.
@@ -7276,13 +7349,48 @@ export async function main({
   }
   // the program checked above is the program that runs: a swap after these
   // checks (a symlink repointed, the file replaced) is refused here
-  if (binStamp && !sameStamp(binStamp, binaryStamp(bin))) {
+  if (!args.dryRun && !binStamp) {
+    // A program absent at the initial read has no identity to compare.
+    // A preview does not execute the path, so it needs no stamp.
+    if (args.magpie) {
+      log(`✗ --magpie 指向的程序不存在或读不到（${arg(bin)}），无法确认它是不是 magpie，没有执行。`)
+      log(`  请确认路径存在、文件可读，再重试。`)
+    } else {
+      log(`✗ 自动找到的 magpie 程序读不到（${arg(bin)}），没有执行。`)
+      log(`  请确认路径存在、文件可读，再重试。`)
+    }
+    return 1
+  }
+  if (binStamp && !sameStamp(binStamp, stamp(bin))) {
     log("✗ magpie 程序在检查之后发生了变化（可能被替换或链接被改指），已拒绝执行。")
     log("  请确认路径指向的是你要用的那个程序，再重试。")
     return 1
   }
+  // --force's two steps are a logout and a login, and the store is a file
+  // another writer can touch in between: an account signed in after the
+  // logout would make the login a second account. The step in between is the
+  // only point the plugin can look.
+  const between =
+    plan.cmds[0]?.argv[0] === "plugin" && plan.cmds[0]?.argv[1] === "logout"
+      ? () => {
+          const after = readJson(join(dir, "plugin-auth.json"), exists)
+          if (after === undefined) return ""
+          if (after === null) {
+            return `登出之后 ${showPath(dir, "plugin-auth.json")} 读不出来了——不确定是不是又有账号登录，已停止，没有执行 login。请重跑同一条命令，按现在的状态重新计划。`
+          }
+          if (!shaped(after) || pluginAuthDrift(after)) {
+            return `登出之后 ${showPath(dir, "plugin-auth.json")} 的结构无法读取，已停止，没有执行 login。请重跑同一条命令，按现在的状态重新计划。`
+          }
+          const left = pluginAccounts(after)
+          if (left.length === 0) return ""
+          // Logout exiting 0 proves nothing about the store (the read-back
+          // tests cover a logout that never removed the entry), so the line
+          // names both readings instead of asserting a concurrent sign-in.
+          return `登出之后 ${showPath(dir, "plugin-auth.json")} 里仍有 ${left.map((a) => arg(a.name)).join("、")}——可能是又有账号登录（magpie 自己的重试或另一个终端），也可能是 logout 没有生效。再执行 login 会变成 ${left.length + 1} 个账号——没有执行。请重跑同一条命令，按现在的状态重新计划。`
+        }
+      : null
   try {
-    await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn })
+    await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn, between })
   } catch (e) {
     // a child's last lines ride inside the message; printed as one string
     // they reach the terminal unindented while the success path indents the
@@ -7495,7 +7603,24 @@ if (isMain()) {
       try {
         writeSync(2, note)
       } catch {}
-      process.exit(code)
+      // process.exit would drop a plan or report tail still buffered on a
+      // pipe, the same way the exit path at the bottom once did. One empty
+      // write's callback fires when everything ahead of it has drained; a
+      // closed or blocked pipe must not hold the exit, so a short timer ends
+      // the wait.
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        process.exit(code)
+      }
+      try {
+        process.stdout.write("", finish)
+      } catch {
+        finish()
+      }
+      const alarm = setTimeout(finish, 250)
+      if (alarm && typeof alarm.unref === "function") alarm.unref()
     })
   }
   // process.exit() while stdout is a pipe drops whatever is still buffered:

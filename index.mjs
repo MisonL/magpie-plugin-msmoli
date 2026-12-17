@@ -873,16 +873,22 @@ const recordsOf = (body) => {
     // one answer that ends the day. Only a list of row-like objects counts:
     // balance answers carry other arrays (or none), and a data object with no
     // ledger at all is still the empty ledger the keys being optional allows.
+    const rowLike = (r) =>
+      r !== null &&
+      typeof r === "object" &&
+      !Array.isArray(r) &&
+      (typeof r.gmt_created === "string" || typeof r.type === "string")
+    const rowList = (v) => Array.isArray(v) && v.some(rowLike)
+    // One level down as well: a ledger wrapped in another object
+    // ("data.ledger.rows", "data.page.records") is the same foreign body as
+    // one renamed at the top. The nested arm asks for the day field alone:
+    // other arrays under other names carry a `type` of their own (a balance's
+    // daily rules, a promotion list), and one of those must not turn a
+    // readable page into a refusal.
+    const rowDay = (r) => r !== null && typeof r === "object" && !Array.isArray(r) && typeof r.gmt_created === "string"
+    const nestedRowList = (v) => Array.isArray(v) && v.some(rowDay)
     const renamed = Object.values(data).some(
-      (v) =>
-        Array.isArray(v) &&
-        v.some(
-          (r) =>
-            r !== null &&
-            typeof r === "object" &&
-            !Array.isArray(r) &&
-            (typeof r.gmt_created === "string" || typeof r.type === "string"),
-        ),
+      (v) => rowList(v) || (v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).some(nestedRowList)),
     )
     if (renamed) throw new Error("账单格式不认识：没有 records")
     return []
@@ -1331,7 +1337,18 @@ function labelOf(auth, token) {
 // after the map dropped this token) used to show the key's tail even when the
 // sign-in already carried the user's own accountId. The sign-in's field is
 // the host's, and nameText judges it like any name.
-const cardName = (token, auth) => names.get(token) || (typeof auth?.accountId === "string" ? auth.accountId : "")
+const cardName = (token, auth) => {
+  const cached = names.get(token)
+  if (cached) return cached
+  // the sign-in is the host's object and a getter on it can throw (keptSiteOf
+  // documents the same hazard): a name is not worth the card it is printed on
+  try {
+    const id = auth?.accountId
+    return typeof id === "string" ? id : ""
+  } catch {
+    return ""
+  }
+}
 
 // aliasOf is the name the user gave this account in magpie's own
 // providers.json — "" when they haven't, undefined when the file could not be
@@ -4419,11 +4436,22 @@ const maskAll = (s, letters) => {
 // a key, and leaving it out of the stretch masked the piece before it and
 // printed the rest of the key behind the mask's own last four — measured on
 // "token=&#34;<key before middot>·<rest>&#34;")
-const SEPCUT = /[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]+/
+// The enumerated separators above are not the whole story: a copy can cut a
+// value with any character a key cannot hold. Every dash punctuation but ASCII
+// "-" (the key's own), and the invisible/format and bidi-control blocks a
+// paste leaves behind (U+2065 among them), are separators here too — measured
+// by the round-28 review, the same key split by U+FF0D or U+2065 printed whole
+// on the card, in hostText and on the terminal. A broader "anything but letters,
+// digits and the key's punctuation" reading was measured to cross closing
+// frames ("...W49P\"the" ate the quote and the next word); the enumerated
+// class and the new blocks keep every existing shape.
+const SEPCUT = /[,\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}]+/u
 // (the replace needs the g flag; the test must not have it — a global regexp
 // carries lastIndex between calls, and the next test() would start mid-string)
-const SEPCUT_ALL = new RegExp(SEPCUT.source, "g")
-const SEPSTRETCH = /[A-Za-z0-9+/=_.:-]|[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]/
+const SEPCUT_ALL = new RegExp(SEPCUT.source, "gu")
+// material and separator alike: the walk must step over the separator to see
+// what is on its other side
+const SEPSTRETCH = /[A-Za-z0-9+/=_.:-]|[,\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}]/u
 // cpOffsets maps code-point indices of a [...s] array back to UTF-16 offsets in
 // s. Every pass that walks code points (so an emoji or a rare CJK character is
 // one step) writes its output with s.slice(), which counts UTF-16 units: with a
@@ -5266,8 +5294,8 @@ const maskSepStretch = (s, letters = true) => {
   // 292c…"): the gap as the raw whitespace alone carried no mark, the chain
   // never started, and the seam between the stretch's mask and the next cell
   // kept eight characters of the key
-  const MARK_HEAD = new RegExp("^" + SEPCUT.source)
-  const MARK_TAIL = new RegExp(SEPCUT.source + "$")
+  const MARK_HEAD = new RegExp("^" + SEPCUT.source, SEPCUT.flags)
+  const MARK_TAIL = new RegExp(SEPCUT.source + "$", SEPCUT.flags)
   while (k < chars.length) {
     if (chars[k] === "&" || chars[k] === "%") {
       const to = entityAt(k)
@@ -7200,8 +7228,8 @@ function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = In
       write = p
     })
   }
-  const prev = writeChains.get(token) ?? Promise.resolve()
-  const started = prev.then(run, run)
+  const queued = writeChains.get(token)
+  const started = (queued ?? Promise.resolve()).then(run, run)
   // the chain entry is the real set's lifetime, not the hook's: bounded so a
   // store that never answers cannot hold the token's next write forever
   const settled = started.then(
@@ -7212,7 +7240,17 @@ function rememberAccountFields(client, token, learned, auth, dir, budgetEnd = In
   settled.then(() => {
     if (writeChains.get(token) === settled) writeChains.delete(token)
   })
-  return started
+  // The caller's await is the hook's own time: a write queued behind another
+  // hook's pending set (bounded at WRITE_CHAIN_MS) must not hold this hook's
+  // answer past the budget it was given. The write itself stays in the chain
+  // and runs when the queue frees; a run that starts past the budget above
+  // sends nothing.
+  // Only a queue can hold this answer: with no write before it, started is
+  // capped by this hook's own budget already (the reads and the set's wait are
+  // all taken against it). Arming a second timer for the common case would
+  // just leave it to be cleared.
+  if (!Number.isFinite(budgetEnd) || queued === undefined) return started
+  return bounded(started, Math.max(0, budgetEnd - monoNow()))
 }
 
 // lock, and two writes would take it twice.
@@ -7376,6 +7414,12 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
   // that API takes no cancel, and this is the last point the plugin can
   // stop at.
   if (cancelled?.()) return
+  // The budget can run out between the last read and here (that read may have
+  // waited on the store's lock). A write that would get no wait at all is not
+  // started: the next ask retries, no cooldown is spent, and a write that
+  // landed behind a zero-length wait is not reported as failed.
+  const cap = Math.max(0, Math.min(WRITE_WAIT_MS, budgetEnd - monoNow()))
+  if (cap <= 0) return
   if (wantName) {
     named.delete(token)
     named.set(token, monoNow())
@@ -7416,7 +7460,6 @@ async function rememberAccountFieldsNow(client, token, learned, auth, dir, budge
     // that spent its reads right up to the budget must not spend three more
     // seconds waiting for a lock, or the whole hook outlives the number the
     // scope.md promises. A write still pending then finishes behind the hook.
-    const cap = Math.max(0, Math.min(WRITE_WAIT_MS, budgetEnd - monoNow()))
     writing.catch(failed)
     try {
       // the cap ending the wait is a failed write as much as a rejection is:
@@ -9713,6 +9756,6 @@ export async function MsmoliPlugin(input) {
 // exporting them as functions: magpie's loader treats every exported function
 // as a plugin entry (see windowOf above), but an object it skips. The tests
 // are the only reader.
-export const testables = { windowOf, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, configPath, stateMax: STATE_MAX, aliasOf, recordsOf, cardName, rememberAccountFields, names }
+export const testables = { windowOf, todayCN, windowIn, keyBody, plan, streakOf, onDay, isDay, prevDay, cnTime, CN, INTL, sites, deferred, named, maskAll, cardText, nameText, hostText, awaitsSignIn, gate, json, monoNow, withMono, seamMerge, idOf, configPath, stateMax: STATE_MAX, aliasOf, recordsOf, cardName, rememberAccountFields, names }
 
 export default MsmoliPlugin
