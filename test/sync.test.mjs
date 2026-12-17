@@ -117,6 +117,22 @@ test("presetCandidates ignores a provider with no key", () => {
   assert.deepEqual(presetCandidates([{ id: "modelscope", preset: "modelscope" }]), [])
 })
 
+test("--from cannot pick a provider whose chat points somewhere else", () => {
+  // The default search asks for a safe chat before it takes a row. --from
+  // picked a row by id alone, so a row that merely DECLARES preset:
+  // modelscope while its chat points at a third party passed — and its key
+  // (that party's key) was logged into the plugin, which then sends it to
+  // modelscope.cn as a cookie. --from names a row; it does not widen what a
+  // row may be.
+  const ps = [
+    { id: "relay", preset: "modelscope", chat: "https://api.openai.com/v1", key: "sk-third-party" },
+    { id: "plain", preset: "modelscope", key: A },
+  ]
+  assert.deepEqual(presetCandidates(ps, "relay"), [], "a third party's chat is not a ModelScope row")
+  assert.deepEqual(presetCandidates(ps, "plain").map((p) => p.id), ["plain"], "a row without a chat is still ours")
+  assert.deepEqual(presetCandidates(ps, "modelscope"), [], "and the default search agrees")
+})
+
 test("pluginAccounts picks the main key and its extra accounts, nothing else", () => {
   const auth = {
     msmoli: { type: "api", key: A },
@@ -3870,6 +3886,26 @@ test("--to-plugin refuses a key the plugin itself could not send", async () => {
   assert.equal(planToPlugin({ preset: presetOf(A), accounts: [], force: false }).action, "run")
 })
 
+test("a key past the length the plugin can carry is refused, not logged in", () => {
+  // index.mjs refuses a sign-in longer than MAX_TOKEN (4096) as unusable —
+  // signInFacts' tooLong — so a key this tool copies into the plugin's store
+  // past that length is a login that reports ✓ and a card that stays signed
+  // out. The bound is the plugin's, so the CLI has to carry the same one.
+  const long = `ms-${"a".repeat(5000)}`
+  const atLimit = `ms-${"a".repeat(4093)}`
+  assert.equal(atLimit.length, 4096, "the fixture is exactly the plugin's bound")
+  assert.equal(planToPlugin({ preset: presetOf(long), accounts: [], force: false }).action, "refuse", "--to-plugin")
+  assert.equal(
+    planToPreset({ preset: { id: "modelscope", preset: "modelscope", key: "" }, accounts: [{ name: "msmoli", token: long, site: "" }], force: true }).action,
+    "refuse",
+    "--to-preset",
+  )
+  // the bound is the plugin's own: exactly MAX_TOKEN is still usable there
+  assert.notEqual(planToPlugin({ preset: presetOf(atLimit), accounts: [], force: false }).action, "refuse", "a key at the limit is not refused")
+  const said = planToPlugin({ preset: presetOf(long), accounts: [], force: false }).lines.join("\n")
+  assert.match(said, /太长/, `the refusal must say why: ${said}`)
+})
+
 test("--help wins over an argument it does not know", () => {
   for (const argv of [["--help", "--nope"], ["--nope", "--help"]]) {
     const r = spawnSync(process.execPath, [bin, ...argv], { encoding: "utf8", timeout: 30_000 })
@@ -5225,6 +5261,74 @@ test("a read-back that finds two accounts says the old one was not logged out", 
     assert.match(text, /也可能是 logout 没有生效/, "a no-op logout is named as a cause, not blamed on a phantom sign-in")
     assert.match(text, /没有执行/)
     assert.equal(pluginAccounts(readJson(join(dir, "plugin-auth.json"))).length, 1, "a no-op logout cannot cause a second login")
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("a launcher repointed between the two --force steps stops the second", async () => {
+  // The identity of the program is checked once before the run, but a --force
+  // sequence spends seconds inside its logout: a symlink repointed during that
+  // child is the program the LOGIN runs as, and the plan was built against the
+  // one that was checked. The step's own re-check is what closes that window.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-swap-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    let ino = 1
+    const ran = []
+    const out = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-plugin", "--force", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      stamp: (path) => ({ path, dev: 1, ino, size: 1, mtimeMs: 1 }),
+      spawn: (_cmd, args) => {
+        ran.push(args.join(" "))
+        if (args.includes("logout")) {
+          ino = 2 // the same path is a different program now
+          writeFileSync(join(dir, "plugin-auth.json"), "{}")
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    assert.equal(code, 1)
+    assert.deepEqual(ran, ["plugin logout msmoli"], `the login ran on the replaced program: ${JSON.stringify(ran)}`)
+    const text = out.join("\n")
+    assert.match(text, /在步骤之间发生了变化/, `the refusal must name what changed: ${text}`)
+    assert.doesNotMatch(text, /\$ magpie plugin login/, `the next command must not be printed before the guard speaks: ${text}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("another provider's entry in the store does not stop a --force login", async () => {
+  // The window between --force's logout and its login asks one question:
+  // did an msmoli account come back? Asking a second one — "is this store a
+  // shape this tool recognises" — refused the login over another provider's
+  // entry, which magpie writes in whatever shape that plugin handed over
+  // (host.js: "all[key] = body"). The login is the step the user asked for.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-other-"))
+  try {
+    writeFileSync(join(dir, "providers.json"), JSON.stringify({ providers: [presetOf(A)] }))
+    writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ msmoli: { type: "api", key: B } }))
+    const out = []
+    const argv = []
+    const code = await main({
+      argv: ["--dir", dir, "--to-plugin", "--force", "--magpie", "/nonexistent"],
+      log: (s) => out.push(s),
+      spawn: (_cmd, args) => {
+        argv.push(args.join(" "))
+        if (args.includes("logout")) {
+          // the logout ran and another plugin's sign-in is in the store now
+          writeFileSync(join(dir, "plugin-auth.json"), JSON.stringify({ codar: { access: "legacy" } }))
+        }
+        return { status: 0, stdout: "", stderr: "" }
+      },
+    })
+    const text = out.join("\n")
+    assert.ok(argv.some((a) => a.includes("login")), `the login never ran: ${JSON.stringify(argv)} ${text}`)
+    assert.doesNotMatch(text, /结构无法读取/, `another provider's entry stopped the run: ${text}`)
+    assert.equal(code, 1, "the read-back cannot confirm the write, which is its own answer")
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
@@ -10710,6 +10814,67 @@ test("a SIGTERM with stderr already closed still exits 143", { timeout: 40_000 }
   }
 })
 
+test("a SIGTERM with stdout already closed exits 143 and does not run the next step", { timeout: 40_000 }, async (t) => {
+  // `sync --to-plugin --force | head -1` closes the pipe: the EPIPE handler
+  // then replaces process.stdout.write with a stub, and the signal handler's
+  // drain callback ("write an empty string, exit when it drains") never fires
+  // — the stub never calls a callback. The exit timer that stood in for it
+  // was unref'd, so nothing held the loop: the run went on to the NEXT step
+  // (the login of a --force pair) and answered with the plan's own exit code.
+  // A Ctrl-C that lands between the logout and the login therefore signed the
+  // account in anyway, and the shell saw 0 instead of 143.
+  if (process.platform === "win32") return t.skip("a shell script and a delivered SIGTERM need a POSIX runner")
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-sigout-"))
+  const data = join(dir, "data")
+  mkdirSync(data)
+  const fake = join(dir, "magpie")
+  const calls = join(dir, "calls.log")
+  const auth = join(data, "plugin-auth.json")
+  // the logout really signs out (the store loses its entry), so the plan's
+  // own guard lets the login follow — the interruption is what must stop it
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nif [ "$1" = plugin ] && [ "$2" = logout ]; then printf '{}' > '${auth}'; fi\nsleep 3\nexit 0\n`)
+  chmodSync(fake, 0o755)
+  writeFileSync(join(data, "providers.json"), JSON.stringify({ providers: [{ id: "modelscope", preset: "modelscope", key: A }] }))
+  writeFileSync(auth, JSON.stringify({ msmoli: { type: "api", key: B } }))
+  writeFileSync(join(data, "plugins.json"), "{}")
+  try {
+    const child = spawn(process.execPath, [BIN_PATH, "--dir", data, "--magpie", fake, "--to-plugin", "--force"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let err = ""
+    child.stderr.on("data", (c) => (err += c))
+    // the pipe's read end is gone before the plan writes anything: every
+    // write from here on raises EPIPE and the stub takes over
+    child.stdout.destroy()
+    // the first step's own record is the proof that the run reached the
+    // commands; a fixed sleep raced the child's startup
+    const reached = await Promise.race([
+      (async () => {
+        for (;;) {
+          if (existsSync(calls)) return true
+          await new Promise((r) => setTimeout(r, 50))
+        }
+      })(),
+      new Promise((r) => setTimeout(() => r(false), 8000)),
+    ])
+    assert.ok(reached, "the CLI never reached the commands")
+    const done = new Promise((r) => child.once("exit", (code, sig) => r({ code, sig })))
+    child.kill("SIGTERM")
+    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 12000))])
+    if (race === "PENDING") {
+      child.kill("SIGKILL")
+      assert.fail("the CLI ignored SIGTERM and never exited")
+    }
+    assert.equal(race.code, 143, `a closed stdout turned the 143 into ${JSON.stringify(race)} with stderr ${JSON.stringify(err)}`)
+    // the plan must stop where it was interrupted: the logout ran, the login
+    // must not
+    const ran = existsSync(calls) ? readFileSync(calls, "utf8").split("\n").filter(Boolean) : []
+    assert.equal(ran.length, 1, `the interrupted run went on to the next step: ${JSON.stringify(ran)}`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test("a SIGTERM after a step wrote says --status can prove what happened", { timeout: 40_000 }, async (t) => {
   // spawnSync blocks the loop, so a TERM lands only after the child exits —
   // and the child may have written the store before that (the fake does).
@@ -12004,6 +12169,19 @@ test("a plugin-auth file with content but no sign-in of ours is a shape, not zer
   assert.equal(pluginAuthDrift(null), false, "an unreadable file is the caller's own refusal")
 })
 
+test("another provider's own entry shape is not a shape change", () => {
+  // The host saves what a plugin gives it, as it is: magpie's own auth.set
+  // writes the body the plugin handed over (host.js: "all[key] = body"), so
+  // another plugin's entry need not carry OpenCode's `type`. Reading that as
+  // a shape change refused the whole run — and, in the window between a
+  // --force's logout and its login, it refused the login itself over a
+  // provider this tool never touches.
+  assert.equal(pluginAuthDrift({ codar: { access: "legacy" } }), false, "a foreign entry without a type is still an entry")
+  assert.equal(pluginAuthDrift({ codar: { tokens: { a: 1 } } }), false, "and one with a shape of its own")
+  assert.equal(pluginAuthDrift({ codar: "a token" }), true, "an entry that is not an object is not a sign-in store")
+  assert.equal(pluginAuthDrift({ codar: ["a"] }), true, "and a list is not one either")
+})
+
 test("a per-user Applications install is a candidate", () => {
   const home = "/Users/someone"
   const expected = join(home, "Applications", "magpie.app", "Contents", "MacOS", "magpie")
@@ -12112,6 +12290,31 @@ test("unreadable accounts and a second-account noop name the actual rows", () =>
   const same = planToPreset({ preset: presetOf(A), accounts: [{ name: "msmoli#2", token: A }], force: false })
   assert.equal(same.action, "noop")
   assert.match(same.lines.join("\n"), /没有 msmoli 主账号/)
+})
+
+test("a key cut into groups behind its field is masked on the CLI", () => {
+  // The card's twin: the grid behind a field's name is read, the name stays,
+  // and a run of capitalised words behind a non-credential field stays prose.
+  const key = "AKIAIOSFODNN7EXAMPLE"
+  const sep = "\u2010"
+  const groups = [key.slice(0, 4), key.slice(4, 8), key.slice(8, 12), key.slice(12, 16), key.slice(16)]
+  const values = [
+    "token=" + groups.join(` ${sep} `),
+    "token=" + groups.join(sep),
+    "token=" + [...key].join(sep),
+    "token=" + [key.slice(0, 3), key.slice(3, 8), key.slice(8, 12), key.slice(12, 20)].join(sep),
+  ]
+  for (const v of values) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material of ${JSON.stringify(v)}: ${JSON.stringify(out)}`)
+      assert.ok(out.startsWith("token="), `${tag} took the field's name into the mask: ${JSON.stringify(out)}`)
+    }
+  }
+  const name = "method=" + ["Mary", "Jose", "phin", "vand", "erke"].join(` ${sep} `)
+  assert.equal(arg(name), name, "a method name is prose, not a key")
+  // a two-letter field's colon cut is the digest reader's own shape: the
+  // grid's frame is a word of three letters or more, so the tail stays
+  assert.equal(arg("id=9f8e:7d6c:5b4a:3928:1706:f5e4:d3c2:b1a0:x"), "id=9f8e\u2026b1a0:x")
 })
 
 test("compatibility dashes and invisible blocks cannot split a key on the CLI", () => {

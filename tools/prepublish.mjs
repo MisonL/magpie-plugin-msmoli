@@ -18,6 +18,7 @@
 
 import { spawnSync } from "node:child_process"
 import { existsSync, readdirSync, writeSync } from "node:fs"
+import { join, relative } from "node:path"
 // The gate's rules and output parsers live in tools/gate-logic.mjs so they
 // have tests of their own (test/gate.test.mjs); this file runs the modes.
 import {
@@ -49,9 +50,15 @@ if (missing.length) {
   writeSync(1, `FAILED: ${missing.join(", ")} ${missing.length === 1 ? "is" : "are"} missing; the suite would run short and still pass its floor.\n`)
   process.exit(1)
 }
-// a test file the folder holds but FILES does not name is held to no floor
+// a test file the folder holds but FILES does not name is held to no floor.
+// readdirSync is recursive with withFileTypes (Node 18.17+): node --test walks
+// the folder the same way, so a nested file gets its own floor or a refusal.
+const testFilesUnder = (dir, base = dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+  const path = join(dir, e.name)
+  return e.isDirectory() ? testFilesUnder(path, base) : [relative(base, path)]
+})
 {
-  const stray = strayTestFiles(readdirSync("test"))
+  const stray = strayTestFiles(testFilesUnder("test"))
   if (stray.length) {
     writeSync(1, `FAILED: test/${stray.join(", test/")} ${stray.length === 1 ? "is" : "are"} not in the gate's FILES; a file outside the per-file floors can lose every test and still pass. Add it to FILES and PER_FILE.\n`)
     process.exit(1)

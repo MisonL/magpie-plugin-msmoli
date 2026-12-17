@@ -45,10 +45,11 @@ The terms and risks are in
   ("请先登录", "登录状态已失效"), an empty JSON object), or a 200 envelope
   whose `Code`/`code` is 401 — and never when it names the path instead
   ("proxy authentication required", a gateway's page, a bodyless 401). The
-  mark is carried on a usage read (`signIn`), which magpie keeps; a
-  check-in's answer cannot carry it, because the host reads only its outcome,
-  credit, streak, message and time — so when the refusal arrives there, the
-  message says it ("但登录已失效（HTTP 401），请重新登录"). A 403 is reported
+  mark is carried on a usage read (`signIn`), which magpie keeps. A
+  check-in's answer carries it too, and the current host reads it
+  (`["expired", "kept", "renewed"].includes(r.signIn)`); an older host a user
+  has not updated drops it, so when the refusal arrives there the message
+  says it as well ("但登录已失效（HTTP 401），请重新登录"). A 403 is reported
   as ModelScope's risk control only when it carries ModelScope's shape; a
   proxy's 403 page is reported as an ordinary refusal. A sign-in that was
   refused after the day's credits landed reports the expiry but keeps the

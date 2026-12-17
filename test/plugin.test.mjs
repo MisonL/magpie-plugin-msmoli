@@ -21349,6 +21349,11 @@ test("a renamed ledger key fails the read instead of settling an empty day", () 
     /没有 records/,
     "a ledger wrapped one level down is the same foreign body",
   )
+  assert.throws(
+    () => testables.recordsOf({ success: true, data: { result: { page: { rows: [{ type: "EARN", gmt_created: today }] } } } }),
+    /没有 records/,
+    "a ledger wrapped again is still not an empty day",
+  )
   // the nested arm asks for the day field alone: a balance answer's own
   // typed rules array must not turn a readable page into a refusal
   assert.deepEqual(
@@ -21785,6 +21790,36 @@ test("a UTF-16BE config is read, not replaced by the default", () => {
   }
 })
 
+
+test("a key cut into groups behind its field is masked on the card", () => {
+  // Round-29 parity sweep: a display cut "token=AKIA ‐ IOSF ‐ ODNN ‐ 7EXA ‐
+  // MPLE" (or the same groups with no blanks) printed whole on the card
+  // while the terminal masked it — the grid reader could not see the cells
+  // behind the field's name, and the name itself may not enter the mask.
+  const key = "AKIAIOSFODNN7EXAMPLE"
+  const sep = "\u2010"
+  const groups = [key.slice(0, 4), key.slice(4, 8), key.slice(8, 12), key.slice(12, 16), key.slice(16)]
+  const values = [
+    "token=" + groups.join(` ${sep} `),
+    "token=" + groups.join(sep),
+    "token=" + [key.slice(0, 3), key.slice(3, 8), key.slice(8, 12), key.slice(12, 20)].join(sep),
+  ]
+  for (const v of values) {
+    for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material of ${JSON.stringify(v)}: ${JSON.stringify(out)}`)
+      assert.ok(out.startsWith("token="), `${tag} took the field's name into the mask: ${JSON.stringify(out)}`)
+    }
+  }
+  // ...and a run of capitalised words behind a field that names no credential
+  // is prose: the same reader must leave a name as written
+  const name = "method=" + ["Mary", "Jose", "phin", "vand", "erke"].join(` ${sep} `)
+  for (const [tag, out] of [["card", testables.cardText(name, "")], ["host", testables.hostText(name)]]) {
+    assert.equal(out, name, `${tag} masked a method name: ${JSON.stringify(out)}`)
+  }
+  // the field that names a credential keeps the mask, whatever the body's shape
+  const secret = "token=" + ["Mary", "Jose", "phin", "vand", "erke"].join(` ${sep} `)
+  assert.equal(leakOfKey(testables.cardText(secret, ""), "MaryJosephinvanderke"), "", "a credential field's value keeps its mask")
+})
 
 test("compatibility dashes and invisible blocks cannot split a key on a card", () => {
   const key = "AKIAIOSFODNN7EXAMPLE"

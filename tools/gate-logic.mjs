@@ -19,14 +19,14 @@
 import { readFileSync } from "node:fs"
 import { posix } from "node:path"
 
-export const MIN_TESTS = 1156
+export const MIN_TESTS = 1305
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
 // has a second, passing-only bound: today's 1296 minus a margin wider than any
 // legitimate runtime skip (bun's one, and the few Windows adds).
-export const MIN_PASS = 1147
+export const MIN_PASS = 1296
 
 // The count floor alone does not say which file a loss came from, and it
 // stops naming the culprit once the other files grow: at today's floor a
@@ -89,12 +89,12 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 768 },
-  { file: "test/sync.test.mjs", min: 501 },
+  { file: "test/plugin.test.mjs", min: 769 },
+  { file: "test/sync.test.mjs", min: 508 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 19 },
+  { file: "test/gate.test.mjs", min: 20 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -106,9 +106,19 @@ export const suiteTotal = (files = PER_FILE) => files.reduce((n, e) => n + e.min
 // A test file the suite's folder holds but FILES does not name runs in the
 // mode loop (and clears the global floor) while being held to no floor of its
 // own: every test in it could be switched to skip and the gate would pass. The
-// gate refuses to start when the folder and FILES disagree.
+// gate refuses to start when the folder and FILES disagree. `names` are paths
+// RELATIVE to test/ — a recursive readdir — because node --test walks the
+// folder recursively and collects .test.mjs, .js, .mjs and .cjs at every
+// depth. Reading only direct .test.mjs names let a helpers/fixture.mjs or a
+// sub/extra.test.mjs run with no floor of its own (measured: a .mjs with no
+// `test` in its name is still collected and reported as its own test file).
 export const strayTestFiles = (names, files = FILES) =>
-  names.filter((n) => typeof n === "string" && n.endsWith(".test.mjs") && !files.includes(`test/${n}`))
+  names.filter(
+    (n) =>
+      typeof n === "string" &&
+      /\.(?:test\.mjs|js|mjs|cjs)$/.test(n) &&
+      !files.includes(`test/${n.replace(/\\/g, "/")}`),
+  )
 
 // What npm would actually publish, not what the working tree holds. The suite
 // runs from the checkout; the tarball is built from `files`, and a whitelist
@@ -138,7 +148,14 @@ export function missingPackedImports(files, read = readFileSync) {
       continue
     }
     for (const m of source.matchAll(IMPORT_SPEC)) {
-      if (m[1].includes("${")) continue
+      // a relative template specifier ("import(`./${name}.mjs`)") names no
+      // file this gate can check: the tarball is an exact set, so a packed
+      // source that can load a module the set does not carry is refused here
+      // rather than at the consumer's first run
+      if (m[1].includes("${")) {
+        missing.push({ file, spec: m[1], target: m[1] })
+        continue
+      }
       const target = posix.normalize(posix.join(posix.dirname(file), m[1]))
       if (!set.has(target)) missing.push({ file, spec: m[1], target })
     }
@@ -227,9 +244,20 @@ export const probeRan = (out, name) => {
 // two ("measured: `# MSMOLI-CLOCK-SHIFT 1893456000175` on 18.20.8 matched
 // nothing, and the same run printed "every mode passed" on the strength of a
 // count alone").
+// The marker's LAST occurrence: a run that prints the marker twice (a probe
+// that reports a value before and after the shift, a mode echoed twice) is
+// judged on what it printed last, which is the run's answer. The first match
+// passed a run on a stale value.
+const lastMatch = (re, out) => {
+  const g = new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g")
+  let m
+  let last = null
+  while ((m = g.exec(out)) !== null) last = m
+  return last
+}
 export const clockMarkers = {
   shifted: (out, shift, day) => {
-    const m = /^#? ?MSMOLI-CLOCK-SHIFT (\d+)\s*$/m.exec(out)
+    const m = lastMatch(/^#? ?MSMOLI-CLOCK-SHIFT (\d+)\s*$/m, out)
     if (m === null || Number(m[1]) < Number(shift)) return false
     // With a day given, the run must also print the day the plugin's own
     // reading makes of that clock: a probe that only echoes Date.now proves
@@ -237,7 +265,7 @@ export const clockMarkers = {
     // What no output check can prove is the probe body itself (a forged line
     // is a forged line); this makes the honest body prove more.
     if (day === undefined) return true
-    const d = /^#? ?MSMOLI-CLOCK-DAY (\d{4}-\d{2}-\d{2})\s*$/m.exec(out)
+    const d = lastMatch(/^#? ?MSMOLI-CLOCK-DAY (\d{4}-\d{2}-\d{2})\s*$/m, out)
     return d !== null && d[1] === day
   },
   ticking: (out) => {

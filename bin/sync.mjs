@@ -1173,7 +1173,20 @@ export function presetCandidates(providers, from = "", keyed = true) {
   // gets to say
   const entry = (p) => p !== null && typeof p === "object" && !Array.isArray(p)
   const usable = (p) => entry(p) && (!keyed || keyedOf(p))
-  if (from) return out(list.filter((p) => usable(p) && p.id === from && oursOf(p)))
+  // --from names a row; it does not relax the rule that makes a row ours.
+  // It used to take the row by id alone, so a row that merely DECLARES
+  // preset: modelscope while its chat points at a third party passed — and
+  // its key (that party's key) was logged into the plugin, which then sends
+  // it to modelscope.cn as a cookie. The named row's chat must be ours, or
+  // the row has no chat at all (a hand-built one). The scheme is the write
+  // side's question, not the read's: an http row on our host is still a row
+  // of ours to read, and unsafePresetDestination refuses to write into it.
+  const namedOurs = (p) => {
+    if (!oursOf(p)) return false
+    if (p.chat === undefined || p.chat === null || p.chat === "") return true
+    return hostOf(p.chat) === HOST
+  }
+  if (from) return out(list.filter((p) => usable(p) && p.id === from && namedOurs(p)))
   const byId = list.filter((p) => usable(p) && (p.id === PRESET || p.preset === PRESET) && safeChat(p.chat))
   if (byId.length) return out(byId)
   return out(list.filter((p) => usable(p) && safeChat(p.chat) && hostOf(p.chat) === HOST))
@@ -4013,22 +4026,54 @@ const GRID_CELL = /^[A-Za-z0-9\/+_.=]{1,24}$/
 const GRID_WIDE = /^[A-Za-z0-9\/+_.=-]{1,24}$/
 const gridHead = (c) => GRID_CELL.test(c) && (!c.includes("-") || (VENDOR.test(c) && c.length <= 8))
 const SHORTGRID_GAP = new RegExp("^(?:[ \\t\\u00a0\\u3000]{0,8}[" + CUT_MARKS + "]{1,3}[ \\t\\u00a0\\u3000]{0,8}|[ \\t\\u00a0\\u3000]{1,8})$", "u")
+// A field's name in front of the cells ("token=AKIA - IOSF - …", "key: A-K-I-…"):
+// the name is the text's and the grid behind it is the value's. The card's
+// grid reader takes the run behind its label; without this the framed grid
+// printed whole here while the card masked it (round-29 parity sweep). A name
+// that carries no lower-case letter of its own is a cell and not a field's
+// ("AKIA:IOSF:ODNN:7EXA:MPLE" is one grid), and a body that starts at a slash
+// is a path's, not a field's.
+const GRID_FRAME = /^([^A-Za-z0-9]*)([A-Za-z_][A-Za-z0-9_.-]{0,15})([=:([{"'`<])/
+const framedCells = (w) => {
+  const m = GRID_FRAME.exec(w)
+  if (!m) return ["", w]
+  if (!/[a-z]/.test(m[2])) return ["", w]
+  const rest = w.slice(m[0].length)
+  if (!rest || PATHY.test(rest) || /^[\\/]/.test(rest)) return ["", w]
+  // a field's name is a word of three letters or more: a shorter one is the
+  // grid's own first cell ("g:h:p:_:a:b:…" is one character a cell) or a hex
+  // pair's ("ab:cd:ef:…" is a digest cut in groups of two), and the digest
+  // reader behind this one keeps the frame's own shape ("id=9f8e:7d6c:…"
+  // masks the groups and leaves ":x" beside the mask).
+  if (m[2].length < 3) return ["", w]
+  return [m[0], rest]
+}
+
 const compatGrid = (text) => {
   if (!CUT_MARK_RE.test(text) || !/[^ -~]/.test(text)) return text
   // Full-width letters belong to the existing fold reader, not an ASCII grid.
-  return text.replace(/[^\s]+/g, (w) =>
-    [...w].every((c) => /[A-Za-z0-9\/_]/.test(c) || CUT_MARK_ONLY.test(c)) ? shortGridCli(w) : w)
+  return text.replace(/[^\s]+/g, (w) => {
+    // a field's name in front of the cells is the text's: the cells behind it
+    // are read and the name keeps its own shape
+    const [frame, body] = framedCells(w)
+    const rest = frame ? body : w
+    if (![...rest].every((c) => /[A-Za-z0-9\/_]/.test(c) || CUT_MARK_ONLY.test(c))) return w
+    return frame ? frame + shortGridCli(body) : shortGridCli(w)
+  })
 }
 const shortGridCli = (text) => {
   if (text.length > 32 * 1024 || text.length < 16) return text
   // a grid written with no blanks at all ("AK·IA·QW·…") is one word, so the
   // spaced walk below never sees its cells: the word is read whole first
   text = text.replace(/[^\s]+/g, (w) => {
+    // a field's name in front of the cells is the text's: the cells behind it
+    // are read and the name keeps its own shape
+    const [frame, body] = framedCells(w)
     // the cell alphabet carries "_": without it "ghp_" as a cell could not
     // start or continue a grid, and every dash, colon or dot spelling of a
     // ghp_ key printed whole (the card's reader, round 14)
-    if (!CUT_CELLS.test(w)) return w
-    const cells = w.split(CUT_CELLS_SPLIT)
+    if (!CUT_CELLS.test(body)) return w
+    const cells = body.split(CUT_CELLS_SPLIT)
     // every cell the same width, except the last, which a display writes
     // short as often as not ("AKI:AIO:SFO:DNN:7EX:AMP:LE")
     if (cells.length < 5 || cells.some((c, n) => c.length !== cells[0].length && !(n === cells.length - 1 && c.length < cells[0].length))) return w
@@ -4042,7 +4087,11 @@ const shortGridCli = (text) => {
     // joins to 13 characters and the body behind a ghp_ is the key's)
     const vendored = VENDOR.test(joined) && joined.length >= 12
     if (!vendored && (joined.length < 16 || !(VENDOR.test(joined) || digest || slashed || isKey(joined, false)))) return w
-    return mask(joined)
+    // a run of capitalised words behind a field that names no credential is
+    // prose, not a key ("method=Some-Long-Name"); the field that does name
+    // one keeps the mask, whatever the body's shape
+    if (frame && !CRED_NAME.test(frame) && wordyCamel(joined)) return w
+    return frame + mask(joined)
   })
   const words = [...text.matchAll(/[^\s]+/g)]
   if (words.length < 5) return text
@@ -4063,7 +4112,11 @@ const shortGridCli = (text) => {
   let from = 0
   for (let i = 0; i < words.length; i += 1) {
     if (words[i].index < from) continue
-    const c0 = cellOf(words[i][0])
+    // the run's first cell may carry a field's name in front of it
+    // ("token=AKIA IOSF ODNN 7EXA MPLE"): the name is the text's and the cells
+    // behind it are the value's
+    const [frame0, c0body] = framedCells(cellOf(words[i][0]))
+    const c0 = c0body
     if (!gridHead(c0)) continue
     const cells = [c0]
     let last = i
@@ -4127,7 +4180,11 @@ const shortGridCli = (text) => {
     const digest = joined.length >= 16 && /^[0-9a-f]+$/i.test(joined) && /[a-f]/i.test(joined) && /\d/.test(joined)
     const slashed = joined.includes("/") && joined.length >= 16 && /\d/.test(joined) && /[a-z]/.test(joined) && /[A-Z]/.test(joined)
     if (joined.length < 16 || !(VENDOR.test(joined) || digest || slashed || isKey(joined, false))) { i = last; continue }
-    out.push(text.slice(from, words[i].index), mask(joined))
+    // a run of capitalised words behind a field that names no credential is
+    // prose, not a key ("method=Some Long Name"); the field that does name one
+    // keeps the mask, whatever the body's shape
+    if (frame0 && !CRED_NAME.test(frame0) && wordyCamel(joined)) { i = last; continue }
+    out.push(text.slice(from, words[i].index + frame0.length), mask(joined))
     from = end
     i = last
   }
@@ -5763,6 +5820,12 @@ const argWords = (x) =>
 // plugin will later send, so both refuse it here — a success this tool
 // reports for a key that cannot work is worse than the refusal.
 const SENDABLE = /^[\x21-\x7e]+$/
+// MAX_TOKEN is the plugin's own bound (index.mjs's MAX_TOKEN, read by
+// signInFacts): a sign-in past 4096 characters is refused as unusable, and a
+// megabyte of pasted text is what a store that carries one holds. This tool
+// writes keys into that store, so it refuses the same length here — a login
+// the plugin cannot send is a ✓ the user cannot use.
+const MAX_TOKEN = 4096
 
 function hostOf(chat) {
   const c = chatOf(chat)
@@ -5845,10 +5908,13 @@ export function pluginAccounts(auth) {
 // the provider's id ... the others under id#<slot>"), so a user who signed in
 // to another magpie plugin first has a store with content and no msmoli in it
 // — the first `--to-plugin` login must proceed, not be refused as a shape it
-// cannot read. Drift is what a shape change looks like: an entry that is not
-// an auth object (no type), or one that wraps entries under its own keys (our
-// id nested inside it). null/undefined is an unreadable file the caller
-// already refused, not a drift.
+// cannot read. Drift is what a shape change looks like: our id moved under
+// another key (entries wrapped), or a value that is not an entry at all. A
+// foreign entry's own FIELDS are not ours to judge: magpie saves what a plugin
+// gives it, as it is (host.js: "all[key] = body"), so another plugin's sign-in
+// need not carry OpenCode's `type` — reading that as a drift refused the run
+// over a provider this tool never touches. null/undefined is an unreadable
+// file the caller already refused, not a drift.
 export function pluginAuthDrift(auth) {
   if (!auth || typeof auth !== "object" || Array.isArray(auth)) return false
   const keys = Object.keys(auth)
@@ -5860,8 +5926,6 @@ export function pluginAuthDrift(auth) {
     if (!v || typeof v !== "object" || Array.isArray(v)) return true
     // entries moved under a wrapper: our id is one level down, not at the top
     if (Object.keys(v).some(ours)) return true
-    // an auth entry is what host.js writes: OpenCode's auth.json shape
-    if (typeof v.type !== "string") return true
   }
   return false
 }
@@ -5885,6 +5949,11 @@ export function planToPlugin({ preset, accounts, force }) {
   // holding the same key with a space in it are "the same" and unusable, and
   // reporting noop would tell the user everything is fine while every
   // check-in reports a token it cannot recognise.
+  if (preset.key.length > MAX_TOKEN) {
+    lines.push(`✗ 内置预设的 key 太长了（${preset.key.length} 个字符，插件最多用 ${MAX_TOKEN} 个），插件发不出去，不登录。`)
+    lines.push(`  先修好内置那边的 key（magpie provider key ${arg(preset.id)} <key>）。`)
+    return { action: "refuse", lines, cmds: [] }
+  }
   if (!SENDABLE.test(preset.key)) {
     lines.push(`✗ 内置预设的 key 含空格、换行或非 ASCII 字符，插件发不出去，不登录。`)
     // the provider the user actually has, not the preset's default id: a
@@ -6016,6 +6085,11 @@ export function planToPreset({ preset, accounts, force }) {
   // it would go out in an Authorization header). Writing such a key into the
   // preset would break chat requests while this tool reported success — and
   // "both sides already hold this key" is not a healthy state to call done.
+  if (main.token.length > MAX_TOKEN) {
+    lines.push(`✗ 插件里那把令牌太长了（${main.token.length} 个字符，插件最多用 ${MAX_TOKEN} 个），发不出去，不写进内置预设。`)
+    lines.push(`  先修好插件那边的登录（magpie plugin login ${ID}）。`)
+    return { action: "refuse", lines, cmds: [] }
+  }
   if (!SENDABLE.test(main.token)) {
     lines.push(`✗ 插件里那把令牌含空格、换行或非 ASCII 字符，发不出去，不写进内置预设。`)
     lines.push(`  先修好插件那边的登录（magpie plugin login ${ID}）。`)
@@ -6218,6 +6292,14 @@ const RECOVER = `注意：前面的步骤已经执行，现有登录可能已被
 // tell a one-step --to-plugin run (a login only) that its account was signed
 // out, and the recovery advice differs with it
 let logoutRan = false
+
+// signalled is the exit code a SIGINT/SIGTERM handler chose, 0 while no signal
+// arrived. spawnSync blocks the event loop, so a signal that lands inside a
+// child is only RUN after that child returns — and the run then stands at the
+// top of the next step with a plan that is already wrong. The plan reads this
+// before it spawns anything: an interrupted --force must not log the account
+// back in on the way out, and must not answer with its own verdict afterwards.
+let signalled = 0
 
 function hidden(argv, secret, log) {
   // show() and not the raw argument: an id read out of providers.json can be
@@ -6647,9 +6729,35 @@ export function scrub(out, ...secrets) {
 // that wants to end.
 const yieldToSignal = () => new Promise((r) => setTimeout(r, 5))
 
-async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_000, between = null }) {
+async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_000, between = null, stamp = null, binStamp = null }) {
   for (let i = 0; i < cmds.length; i++) {
+    // a signal that landed during an earlier step ends the plan here: the
+    // handler has already said its piece, and the step about to run is the one
+    // the user just asked not to run
+    if (signalled) throw Object.assign(new Error("被信号打断，后面的命令没有执行。"), { interrupted: true })
     const { argv, stdin, secret } = cmds[i]
+    // every question the next command could invalidate is asked HERE, at the
+    // top of the step, and before the command is printed: the plan line reads
+    // as a promise that this command runs, so a guard that stops it must speak
+    // first. A --force sequence spends seconds inside its logout, and a
+    // repointed launcher or a signed-in account can appear in exactly that
+    // window; the checks below the last spawn only ever saw the moment before
+    // the whole run.
+    if (!dryRun) {
+      if (stamp && binStamp && !sameStamp(binStamp, stamp(bin))) {
+        const e = new Error("magpie 程序在步骤之间发生了变化（可能被替换或链接被改指），已停止，没有执行接下来的命令。")
+        e.recover = RECOVER
+        throw e
+      }
+      if (between && i > 0) {
+        const stop = between(i - 1)
+        if (stop) {
+          const e = new Error(stop)
+          e.recover = RECOVER
+          throw e
+        }
+      }
+    }
     // `also` is a secret this step handles without it being an argument: the
     // preset key a `provider key` replaces, the token a `logout` signs out.
     const secrets = [...new Set(cmds.slice(0, i + 1).flatMap((c) => [c.secret, c.also]).filter(Boolean))]
@@ -6724,18 +6832,6 @@ async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_00
     // magpie itself already displays the token masked; should that ever change,
     // this filters it again as a backstop
     for (const line of scrub(out, secret, ...secrets).split("\n")) if (line.trim()) log(`  ${line}`)
-    // a multi-step plan's next step can be invalidated by this one: --force
-    // logs out and then logs in, and an account signed in between (magpie's
-    // own retry, a second terminal) would make the login a second account.
-    // The caller re-reads the store in the window and stops the run there.
-    if (between && i + 1 < cmds.length) {
-      const stop = between(i)
-      if (stop) {
-        const e = new Error(stop)
-        e.recover = RECOVER
-        throw e
-      }
-    }
   }
   // and once after the last command: the read-back that follows is the same
   // turn as the final spawn, and a TERM that landed in it should reach the
@@ -7235,8 +7331,16 @@ export async function main({
         log(`✗ "${arg(args.from)}" 在，但${keyNote(bare[0]) === "key 不是文本" ? " key 不是文本（providers.json 里的值类型不对）" : "还没有 key"}，没有可同步的令牌。`)
         log(`  用 magpie provider key ${arg(args.from)} <key> 写入。`)
       } else if (any.length) {
-        log(`✗ "${arg(args.from)}" 在，但它不是 ModelScope：chat 不指向 ${HOST}，id/preset 也不是 ${PRESET}。`)
-        log(`  这个工具只同步内置的 ModelScope 预设与插件登录态之间的令牌。`)
+        // a row that names itself ModelScope but points its chat elsewhere is
+        // not the same as a row that is plainly somebody else's
+        const other = any.filter((p) => oursOf(p) && !safeChat(p.chat))
+        if (other.length) {
+          log(`✗ "${arg(args.from)}" 的 chat 不指向 ${HOST}，这个工具不会把它的令牌发出去。`)
+          log(`  这个工具只同步内置的 ModelScope 预设与插件登录态之间的令牌。`)
+        } else {
+          log(`✗ "${arg(args.from)}" 在，但它不是 ModelScope：chat 不指向 ${HOST}，id/preset 也不是 ${PRESET}。`)
+          log(`  这个工具只同步内置的 ModelScope 预设与插件登录态之间的令牌。`)
+        }
       } else {
         log(`✗ 内置侧没有 id 为 "${arg(args.from)}" 的 provider。`)
         log(`  用 --status 看现有的，或先 magpie provider add ${arg(args.from)} <key>。`)
@@ -7378,6 +7482,15 @@ export async function main({
           if (after === null) {
             return `登出之后 ${showPath(dir, "plugin-auth.json")} 读不出来了——不确定是不是又有账号登录，已停止，没有执行 login。请重跑同一条命令，按现在的状态重新计划。`
           }
+          // The store must still be one this tool can read: our id nested
+          // under another key ("{"accounts":{"msmoli":…}}") means something
+          // wrapped the entries between the two steps, and the login would
+          // write into a store whose shape this tool does not know. Another
+          // plugin's sign-in in its own shape ({"codar":{"access":"legacy"}})
+          // is NOT a drift: magpie saves what a plugin gives it (host.js:
+          // "all[key] = body"), so another provider's entry need not carry
+          // OpenCode's `type`, and reading that as a change of shape refused
+          // the login over a provider this tool never touches.
           if (!shaped(after) || pluginAuthDrift(after)) {
             return `登出之后 ${showPath(dir, "plugin-auth.json")} 的结构无法读取，已停止，没有执行 login。请重跑同一条命令，按现在的状态重新计划。`
           }
@@ -7390,8 +7503,17 @@ export async function main({
         }
       : null
   try {
-    await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn, between })
+    await run(plan.cmds, bin, { dryRun: args.dryRun, log, spawn, between, stamp, binStamp })
+    // a signal that landed on the LAST step never reached the check inside the
+    // loop, and the read-back that follows is a question the interrupted run no
+    // longer owns: it can answer "the write is not there yet" about a command
+    // the user just stopped. The note already points at --status for that.
+    if (signalled) return signalled
   } catch (e) {
+    // An interruption is not a failed command: the signal handler already
+    // printed the note the user needs, and the run's own verdict would be a
+    // guess about a write it did not wait for. The shell gets the signal's code.
+    if (e.interrupted) return signalled
     // a child's last lines ride inside the message; printed as one string
     // they reach the terminal unindented while the success path indents the
     // child's own output two spaces
@@ -7592,6 +7714,18 @@ if (isMain()) {
   // showing a silent 130/143 and a signed-out account.
   for (const [sig, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
     process.on(sig, () => {
+      // the plan reads this before its next spawn: a signal that lands while a
+      // child is running is only delivered when the loop turns, which is
+      // exactly the point between the logout and the login of a --force run.
+      // Without it the interrupted run signed the account back in and answered
+      // with its own verdict (measured: the login ran after the TERM).
+      signalled = code
+      // the code is decided here, not only at the exit below: a closed stdout
+      // means the empty write's callback never runs (the EPIPE handler above
+      // replaced write with a stub that ignores it), and an unref'd alarm does
+      // not hold the loop — without this the process would end at the plan's
+      // own verdict instead of the signal's
+      process.exitCode = code
       const note = logoutRan
         ? `\nmagpie-plugin-msmoli: 被 ${sig} 中断。如果正在 --force 的登出→登录之间，现有登录可能已被登出；\n${RECOVER}\n若命令其实已经执行完，--status 会显示两边一致（${sig} 只表示这次运行被打断）。\n`
         : `\nmagpie-plugin-msmoli: 被 ${sig} 中断。命令可能没有执行完；\n重新运行同一条命令即可，它会按现状重新检查。\n若命令其实已经执行完，--status 会显示两边一致（${sig} 只表示这次运行被打断）。\n`

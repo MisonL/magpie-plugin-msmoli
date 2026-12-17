@@ -886,10 +886,19 @@ const recordsOf = (body) => {
     // daily rules, a promotion list), and one of those must not turn a
     // readable page into a refusal.
     const rowDay = (r) => r !== null && typeof r === "object" && !Array.isArray(r) && typeof r.gmt_created === "string"
-    const nestedRowList = (v) => Array.isArray(v) && v.some(rowDay)
-    const renamed = Object.values(data).some(
-      (v) => rowList(v) || (v !== null && typeof v === "object" && !Array.isArray(v) && Object.values(v).some(nestedRowList)),
-    )
+    // Bounded deeper than one level: a ledger wrapped twice
+    // ("data.result.page.records") read as an empty one just the same, and
+    // the empty answer is the one that settles the day. The test is the
+    // strict one at every depth (the day field alone — a balance's own lists
+    // carry a `type`), and the walk is bounded so a deep page is not scanned
+    // to its leaves.
+    const rowDayDeep = (v, depth) => {
+      if (depth > 3) return false
+      if (Array.isArray(v)) return v.some(rowDay)
+      if (v !== null && typeof v === "object") return Object.values(v).some((w) => rowDayDeep(w, depth + 1))
+      return false
+    }
+    const renamed = Object.values(data).some((v) => rowList(v) || rowDayDeep(v, 0))
     if (renamed) throw new Error("账单格式不认识：没有 records")
     return []
   }
@@ -1190,7 +1199,7 @@ const windowIn = (dir) => {
   return cfg === undefined ? null : windowOf(cfg)
 }
 function windowOf(cfg) {
-  const raw = cfg.checkinWindow
+  const raw = cfg?.checkinWindow
   if (raw === false) return null
   // "～" (U+FF5E) is the full-width tilde a Chinese IME produces for the "~"
   // key; it is a different code point from the ASCII one and was falling
@@ -4028,9 +4037,15 @@ const wideCut = (s, letters) => {
 // value as a key, and that is the reading this one takes. A list of captions
 // either side of the card's own separator ("Qwen3-Max | Qwen3-Coder") and a
 // table's columns are not keys one by one and stay as written.
-const SEPCUT_SPACED_GAP = /^[ \t\u00a0\u3000]{0,2}[,、。｜|;：，；—–·•∙‧・]{1,3}[ \t\u00a0\u3000]{0,2}$/
+// One character class for every reader that joins a cut: the punctuation a
+// keyboard writes, the display's marks, and the compatibility/invisible forms
+// a paste leaves inside a value. See SEPCUT below for what it leaves out and
+// why; the same string builds the card's grid gaps and the CLI's CUT_MARKS.
+const SEPCUT_CHARS =
+  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}"
+const SEPCUT_SPACED_GAP = new RegExp("^[ \\t\\u00a0\\u3000]{0,2}[" + SEPCUT_CHARS + "]{1,3}[ \\t\\u00a0\\u3000]{0,2}$", "u")
 const sepSpacedCut = (s, letters) => {
-  if (typeof s !== "string" || s.length > 32 * 1024 || !/[,、。｜|;：，；—–·•∙‧・]/.test(s)) return s
+  if (typeof s !== "string" || s.length > 32 * 1024 || !SEPCUT.test(s)) return s
   const words = [...s.matchAll(/[^\s]+/g)]
   if (words.length < 2) return s
   const sideKey = (w) =>
@@ -4436,22 +4451,42 @@ const maskAll = (s, letters) => {
 // a key, and leaving it out of the stretch masked the piece before it and
 // printed the rest of the key behind the mask's own last four — measured on
 // "token=&#34;<key before middot>·<rest>&#34;")
-// The enumerated separators above are not the whole story: a copy can cut a
-// value with any character a key cannot hold. Every dash punctuation but ASCII
-// "-" (the key's own), and the invisible/format and bidi-control blocks a
-// paste leaves behind (U+2065 among them), are separators here too — measured
-// by the round-28 review, the same key split by U+FF0D or U+2065 printed whole
-// on the card, in hostText and on the terminal. A broader "anything but letters,
-// digits and the key's punctuation" reading was measured to cross closing
-// frames ("...W49P\"the" ate the quote and the next word); the enumerated
-// class and the new blocks keep every existing shape.
-const SEPCUT = /[,\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}]+/u
+// SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
+// the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
+// both widths) and the display's own marks, it holds the families a paste or a
+// justified copy leaves INSIDE a value: the compatibility and invisible forms
+// (U+FF0D, U+FE63, U+00AD, U+061C, U+180E, U+200E/F, U+2061-U+206F with
+// U+2065 among them, U+034F), the dash punctuation (U+2010-U+2015, U+2E17,
+// U+2E3A/B, U+301C, U+3030, U+10EAD and the rest of that block) and the line
+// and bidi separators (U+2028-U+202E). The round-28 review measured the same
+// key split by U+FF0D or U+2065 printed whole on the card, in hostText and on
+// the terminal; the round-29 parity sweep measured the same for a typographic
+// dash and for a cut whose groups are not all one width. A broader "anything
+// but letters, digits and the key's punctuation" class was measured to cross
+// closing frames ("...\"the" ate the quote and the next word), so the members
+// stay enumerated.
+// What keeps prose readable is not a narrower class but the question each
+// reader asks of the JOINED body: a run of capitalised words is a name, and a
+// join behind a field that names no credential refuses it (see wordyCamel),
+// while the terminal's joins refuse it outright. Dropping characters from the
+// class instead was measured to lose keys: "AKI-IOSFO-DNN7E-XAMP-LE" printed
+// whole on the card and masked on the terminal.
+// The grid's class adds the marks a cell cut writes that the prose walks never
+// take: a dot, a colon, an ASCII hyphen, the dot operator.
+const CARD_GAP_CHARS = ".:," + SEPCUT_CHARS + "\u22c5-"
+const CARD_CELLS = new RegExp("^[A-Za-z0-9\/_]{1,24}(?:[" + CARD_GAP_CHARS + "]+[A-Za-z0-9\/_]{1,24})+$", "u")
+const CARD_CELLS_SPLIT = new RegExp("[" + CARD_GAP_CHARS + "]+", "gu")
+const CARD_GAP_ONLY = new RegExp("^[" + CARD_GAP_CHARS + "]+$", "u")
+const CARD_GAP_HEAD = new RegExp("^[" + CARD_GAP_CHARS + "]+", "u")
+const CARD_GAP_TAIL = new RegExp("[" + CARD_GAP_CHARS + "]+$", "u")
+const SEPCUT = new RegExp("[" + SEPCUT_CHARS + "]+", "u")
 // (the replace needs the g flag; the test must not have it — a global regexp
 // carries lastIndex between calls, and the next test() would start mid-string)
-const SEPCUT_ALL = new RegExp(SEPCUT.source, "gu")
+const SEPCUT_ALL = new RegExp("[" + SEPCUT_CHARS + "]+", "gu")
+const SEPCUT_TAIL = new RegExp("[" + SEPCUT_CHARS + "]+$", "u")
 // material and separator alike: the walk must step over the separator to see
 // what is on its other side
-const SEPSTRETCH = /[A-Za-z0-9+/=_.:-]|[,\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}]/u
+const SEPSTRETCH = new RegExp("[A-Za-z0-9+/=_.:-]|[" + SEPCUT_CHARS + "]", "u")
 // cpOffsets maps code-point indices of a [...s] array back to UTF-16 offsets in
 // s. Every pass that walks code points (so an emoji or a rare CJK character is
 // one step) writes its output with s.slice(), which counts UTF-16 units: with a
@@ -4555,7 +4590,7 @@ const maskSepChainHits = (s, letters) => {
   // mark that rode on a word's own edge ("9f8e7d6c5b·  4a39…") leaves the
   // hop as blanks alone, which is still a cut when one of the two cells
   // carried the mark on its edge
-  const gapQ = (g, marked) => (/^[ \t\u00a0\u3000]*[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・⋅/]{1,3}[ \t\u00a0\u3000]*$/.test(g) || (marked && /^[ \t\u00a0\u3000]+$/.test(g)))
+  const gapQ = (g, marked) => (new RegExp("^[ \\t\\u00a0\\u3000]*[" + SEPCUT_CHARS + "\\u22c5/]{1,3}[ \\t\\u00a0\\u3000]*$", "u").test(g) || (marked && /^[ \t\u00a0\u3000]+$/.test(g)))
   const hits = []
   let used = -1
   // a cell that carries no digit and no capital (a sentence's own word,
@@ -4678,8 +4713,36 @@ const GRIDW_CELL = /^[A-Za-z0-9\/+_.=]{1,24}$/
 // leaves "ms-aa", "-a", "a-"), but a hyphenated word of prose must not start a
 // run: the start takes a dashed group only behind a bare front ("ms-aa")
 const GRIDW_WIDE = /^[A-Za-z0-9\/+_.=-]{1,24}$/
+// A field's name in front of the cells ("token=AKIA - IOSF - …", "key: A-K-I-…"):
+// the name is the text's and the grid behind it is the value's. The terminal's
+// cell reader takes the run behind its label (maskCut); without this the
+// framed grid printed whole on both doors (round-29 parity sweep). A name that
+// carries no lower-case letter of its own is a cell and not a field's
+// ("AKIA:IOSF:ODNN:7EXA:MPLE" is one grid), and a body that starts at a slash
+// is a path's, not a field's.
+const GRID_FRAME = /^([^A-Za-z0-9]*)([A-Za-z_][A-Za-z0-9_.-]{0,15})([=:([{"'`<])/
+const framedCells = (w) => {
+  const m = GRID_FRAME.exec(w)
+  if (!m) return ["", w]
+  if (!/[a-z]/.test(m[2])) return ["", w]
+  const rest = w.slice(m[0].length)
+  if (!rest || PATHY.test(rest) || /^[\\/]/.test(rest)) return ["", w]
+  // a field's name is a word of three letters or more: a shorter one is the
+  // grid's own first cell ("g:h:p:_:a:b:…" is one character a cell) or a hex
+  // pair's ("ab:cd:ef:…" is a digest cut in groups of two), and the digest
+  // reader behind this one keeps the frame's own shape ("id=9f8e:7d6c:…"
+  // masks the groups and leaves ":x" beside the mask).
+  if (m[2].length < 3) return ["", w]
+  return [m[0], rest]
+}
 const gridWHead = (c) => GRIDW_CELL.test(c) && (!c.includes("-") || (VENDOR.test(c) && c.length <= 8))
-const SHORTGRID_GAP = /^(?:[ \t\u00a0\u3000]{0,8}[,\u3001\u3002\uff5c|;:\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]{1,3}[ \t\u00a0\u3000]{0,8}|[ \t\u00a0\u3000]{1,8})$/
+// the grid gap is the CELL class, not the prose class: a display that cut a key
+// into groups with a typographic dash between them is the same grid as one cut
+// with a comma, and the name behind the walk's own question (the joined body has
+// to read as a key) is what keeps "Mary ‐ Joseph ‐ …" as written. The terminal's
+// grid reader takes its wide class here too; the narrow one left that key whole
+// on the card while the CLI masked it (round-29 parity sweep).
+const SHORTGRID_GAP = new RegExp("^(?:[ \\t\\u00a0\\u3000]{0,8}[" + CARD_GAP_CHARS + "]{1,3}[ \\t\\u00a0\\u3000]{0,8}|[ \\t\\u00a0\\u3000]{1,8})$", "u")
 const shortGrid = (s, letters = true) => {
   if (typeof s !== "string" || s.length > 32 * 1024 || s.length < 16) return s
   // a grid written with no blanks at all ("A-K-I-A-…", "Ab:Cd:12:…") is one
@@ -4695,8 +4758,11 @@ const shortGrid = (s, letters = true) => {
   }
   s = s.replace(/[^\s]+/g, (w, at) => {
     if (behindMark(at)) return w
-    if (!/^[A-Za-z0-9\/_]{1,24}(?:[,:、。｜|;：，；.—–·•∙‧・-]+[A-Za-z0-9\/_]{1,24})+$/.test(w)) return w
-    const cells = w.split(/[,:、。｜|;：，；.—–·•∙‧・-]+/)
+    // a field's name in front of the cells is the text's: the cells behind it
+    // are read and the name keeps its own shape
+    const [frame, body] = framedCells(w)
+    if (!CARD_CELLS.test(body)) return w
+    const cells = body.split(CARD_CELLS_SPLIT)
     // every cell the same width, except the last: a display writes the cut's
     // final group short as often as not ("AKI:AIO:SFO:DNN:7EX:AMP:LE"), and
     // the joined run is still asked the same question below
@@ -4708,13 +4774,17 @@ const shortGrid = (s, letters = true) => {
     // joins to 13 characters and the body behind a ghp_ is the key's
     const vendored = VENDOR.test(joined) && joined.length >= 12
     if (!vendored && (joined.length < 16 || !(VENDOR.test(joined) || digest || slashed || isKeyWord(joined, letters) || isKeyWord(joined.replace(/\//g, ""), letters)))) return w
-    return maskToken(joined)
+    // a run of capitalised words behind a field that names no credential is
+    // prose, not a key ("method=Some-Long-Name"); the field that does name
+    // one keeps the mask, whatever the body's shape
+    if (frame && !CRED_NAME.test(frame) && wordyCamel(joined)) return w
+    return frame + maskToken(joined)
   })
   const words = [...s.matchAll(/[^\s]+/g)]
   if (words.length < 5) return s
-  const MARKONLY = /^[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+$/
-  const MARKHEAD = /^[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+/
-  const MARKTAIL = /[,:\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b.\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u22c5-]+$/
+  const MARKONLY = CARD_GAP_ONLY
+  const MARKHEAD = CARD_GAP_HEAD
+  const MARKTAIL = CARD_GAP_TAIL
   const cellOf = (w) => splitQuery(w.slice((w.match(MARKHEAD) || [""])[0].length, w.length - (w.match(MARKTAIL) || [""])[0].length))[0]
   // a cell's printed end sits before a query tail glued to it ("e4d3&page=2"):
   // the tail is frame, and it prints after the mask the run grows over
@@ -4745,7 +4815,11 @@ const shortGrid = (s, letters = true) => {
       const prev = words[back - 1][0]
       if (/[=:([{,"'`<>]/.test(prev) && /[A-Za-z0-9]$/.test(prev)) continue
     }
-    const c0 = cellOf(words[i][0])
+    // the run's first cell may carry a field's name in front of it
+    // ("token=AKIA IOSF ODNN 7EXA MPLE"): the name is the text's and the cells
+    // behind it are the value's
+    const [frame0, c0body] = framedCells(cellOf(words[i][0]))
+    const c0 = c0body
     if (!gridWHead(c0)) continue
     // a cell wider than the short grid's four ("rXUt", "IK7M") is the same
     // display's cut on a longer line: the walk takes it with the short ones,
@@ -4821,12 +4895,13 @@ const shortGrid = (s, letters = true) => {
       const shortOk =
         cells.length >= 2 &&
         short.length >= 16 &&
+        !(frame0 && !CRED_NAME.test(frame0) && wordyCamel(short)) &&
         (digestShort ||
           (short.length >= 16 &&
             (short.match(/[a-z][A-Z]/g) ?? []).length >= 2 &&
             VENDOR.test(short)))
       if (shortOk) {
-        out.push(s.slice(from, words[i].index), maskToken(short))
+        out.push(s.slice(from, words[i].index + frame0.length), maskToken(short))
         from = end
         i = last
         continue
@@ -4842,7 +4917,11 @@ const shortGrid = (s, letters = true) => {
     const digest = joined.length >= 16 && /^[0-9a-f]+$/i.test(joined) && /[a-f]/i.test(joined) && /\d/.test(joined)
     const slashed = joined.includes("/") && joined.length >= 16 && /\d/.test(joined) && /[a-z]/.test(joined) && /[A-Z]/.test(joined)
     if (joined.length < 16 || !(VENDOR.test(joined) || digest || slashed || isKeyWord(joined, letters) || isKeyWord(joined.replace(/\//g, ""), letters))) { i = last; continue }
-    out.push(s.slice(from, words[i].index), maskToken(joined))
+    // a run of capitalised words behind a field that names no credential is
+    // prose, not a key ("method=Some Long Name"); the field that does name one
+    // keeps the mask, whatever the body's shape
+    if (frame0 && !CRED_NAME.test(frame0) && wordyCamel(joined)) { i = last; continue }
+    out.push(s.slice(from, words[i].index + frame0.length), maskToken(joined))
     from = end
     i = last
   }
@@ -5261,7 +5340,7 @@ const applyHits = (s, hits) => {
 }
 // the marks a stretch can ride on: SEPSTRETCH's own set, less the body's
 // characters (letters, digits and the key alphabet's =_.:-)
-const SPACED_MARK = /[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]/
+const SPACED_MARK = SEPCUT
 const maskSepStretch = (s, letters = true) => {
   if (typeof s !== "string" || !SEPCUT.test(s)) return s
   const chars = [...s]
@@ -5359,7 +5438,7 @@ const maskSepStretch = (s, letters = true) => {
       // a cut is the separator's own here: a stretch carrying none is the word
       // passes' business, and asking it again only costs them their reading
       if (!SEPCUT.test(piece)) return null
-      const tail = (piece.match(/[,、。｜|;：，；—–​-‍⁠﻿]+$/) ?? [""])[0]
+      const tail = (piece.match(SEPCUT_TAIL) ?? [""])[0]
       const core = piece.slice(0, piece.length - tail.length).replace(SEPCUT_ALL, "").replace(/ /g, "")
       // a frame's name in front of a vendor front ("token=ghp_…",
       // "Qqqqqqq=ms-…") is not key material: the stretch is the front's and
@@ -7124,8 +7203,11 @@ const nameShape = (name) => {
 // answer is told about an expiry the walk met on the way (`marks`), which the
 // walk records because a claim that already landed still has to reach the
 // host as "the token was refused".
-// The host's checkinOf reads outcome, credit, streak, message and until, and
-// nothing else: `signIn` is a field this plugin writes and the host drops, so a
+// The host's checkinOf reads outcome, credit, streak, message and until; the
+// current build also reads `signIn` (host.js:
+// `["expired", "kept", "renewed"].includes(r.signIn)`), but an older host the
+// user has not updated drops it — which is why the sentence below still rides
+// in the message, so a
 // refusal found after the claim landed reached no card at all — the day read
 // "今日已领取 200 魔粒" beside a token the site had already refused. The
 // message carries it, because the message is the one channel the host shows.
@@ -7686,10 +7768,17 @@ const gate = (profile, res, body, parsed, token, what, risk = RISK) => {
 }
 
 // todayEarn are today's credit grants, by the day ModelScope records them.
-// The day is read at each call, on purpose: a check-in that crosses midnight
-// between its reads reports what its touch granted on the new day, which is
-// true, where diffing both reads against the old day would answer inactive.
+// Each call reads the day once, at its start: a check-in that crosses midnight
+// between its reads reports what its touch granted on the day it touched for,
+// and the hook's own midnight roll (see todayCN() !== before.day below) is what
+// moves the answer to the new day.
 async function todayEarn(token, deadline, opts = {}) {
+  // The day is read at the START of the call. Reading it after the response
+  // (as this did) meant a read that crossed Beijing midnight — the touch
+  // landed at 23:59:59.9 and the answer arrived at 00:00:00.3 — filtered the
+  // rows of the day the grant was written for against the new day, and the
+  // reward this hook itself caused reported as "今天没有到账记录".
+  const day = todayCN()
   const { profile, res, body, parsed } = await siteRead(token, `${TXNS}?page=1&page_size=${PAGE_SIZE}`, deadline, {
     remember: false,
     validate: (got) => {
@@ -7699,7 +7788,6 @@ async function todayEarn(token, deadline, opts = {}) {
   })
   gate(profile, res, body, parsed, token, "账单查询失败")
   rememberSite(token, profile)
-  const day = todayCN()
   const first = recordsOf(body)
   const { all, pages, complete, scanComplete, last, seenPages, seenRows, total, firstDupes, merged, lastPageRows, refused, reason } = await dayRows(profile, token, day, first, deadline, body, opts)
   return {
@@ -8569,7 +8657,13 @@ async function streakOf(records, day, total, readPage, deadline, dupes = 0, last
 // answers with a page that is not a list. A page error must not fail the
 // check-in: the claim has already happened, and the answer it deserves is the
 // one already computed, not a failure the host retries half an hour later.
+// ledgerReader reads the streak's pages. `profile` is the site to ask; it is
+// read AGAIN before every page, because the hook may have moved to the other
+// site while the walk runs (siteRead's fallback). A reader that asked the site
+// the hook started on got a 401 from the site the token does not belong to, and
+// marked a day it had just claimed as expired.
 const ledgerReader = (profile, token, deadline, from = 1, first = null, seenPages = null, seenRows = null, marks = null) => {
+  const site = () => (typeof profile === "function" ? profile() : profile)
   let page = from
   let left = Math.max(0, STREAK_PAGES - from)
   // every page and row the day walk read, not just the page it stopped on: a
@@ -8585,8 +8679,9 @@ const ledgerReader = (profile, token, deadline, from = 1, first = null, seenPage
     left -= 1
     page += 1
     try {
-      const { res, body, parsed } = await json(profile.site, token, `${TXNS}?page=${page}&page_size=${PAGE_SIZE}`, deadline)
-      gate(profile, res, body, parsed, token, "账单查询失败")
+      const now = site()
+      const { res, body, parsed } = await json(now.site, token, `${TXNS}?page=${page}&page_size=${PAGE_SIZE}`, deadline)
+      gate(now, res, body, parsed, token, "账单查询失败")
       const rows = recordsOf(body)
       // a page already read (the server ignoring the page number, or cycling)
       // is not the walk's next step: counted again it fills the ledger's
@@ -9104,7 +9199,7 @@ export async function MsmoliPlugin(input) {
                 credit: bornToday.credit,
                 message: `领取 ${bornToday.credit} 魔粒：${bornToday.which}` + (before.complete ? "" : "；账单未读完，数字偏低" + (before.reason ? `（${before.reason}）` : "")),
                 ...(marks.expired ? { signIn: "expired" } : {}),
-              }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
+              }, await streakOf(before.all, before.day, before.total, ledgerReader(() => probe, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
             }
             if (!before.complete) {
               return { outcome: "failed", message: "账单读取不完整，稍后自动重试" + (before.reason ? `（${before.reason}）` : ""), ...(marks.expired ? { signIn: "expired" } : {}) }
@@ -9121,7 +9216,7 @@ export async function MsmoliPlugin(input) {
           // one place so a change to it cannot land in one branch only. (Declared
           // before the branches: the claimed one below answers through it too.)
           const claimedNow = async (page, gain) => {
-            const streak = await streakOf(page.all, page.day, page.total, ledgerReader(profile, token, deadline, page.pages, page.last, page.seenPages, page.seenRows, marks), deadline, page.firstDupes + page.merged, page.lastPageRows)
+            const streak = await streakOf(page.all, page.day, page.total, ledgerReader(() => probe, token, deadline, page.pages, page.last, page.seenPages, page.seenRows, marks), deadline, page.firstDupes + page.merged, page.lastPageRows)
             return withStreak({
               outcome: "claimed",
               credit: gain.credit,
@@ -9222,7 +9317,7 @@ export async function MsmoliPlugin(input) {
                 (shown === null ? "；到账金额读不出来，数字略过" : "") +
                 (before.complete ? "" : "；账单未读完，数字偏低" + (before.reason ? `（${before.reason}）` : "")) + afterWhy,
               ...(marks.expired ? { signIn: "expired" } : {}),
-            }, await streakOf(before.all, before.day, before.total, ledgerReader(profile, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
+            }, await streakOf(before.all, before.day, before.total, ledgerReader(() => probe, token, deadline, before.pages, before.last, before.seenPages, before.seenRows, marks), deadline, before.firstDupes + before.merged, before.lastPageRows), marks)
           }
 
           const fresh = noted(await todayEarn(token, deadline, { expiry: false }))

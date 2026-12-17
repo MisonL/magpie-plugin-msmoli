@@ -6,6 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A run interrupted between two magpie steps (SIGINT/SIGTERM) no longer goes
+  on to the next step: the plan stops at the interruption, and the exit code
+  is the signal's (143), not the success of a run that never finished.
+- A first `--force` login no longer refuses because another provider's sign-in
+  sits in `plugin-auth.json` in its own shape (magpie saves what a plugin
+  gives it, so that entry need not carry OpenCode's `type`). What still
+  refuses the run: our id nested under another key, or a value that is not an
+  entry at all.
+- `--force` checks the store and the program's identity right before each
+  spawn instead of once between the two steps, so an account signed in or a
+  launcher swapped in that window is caught.
+- A preset key or a plugin token past the length the plugin can send
+  (4096 characters) is refused before anything is written, in both
+  directions.
+- `--from` no longer picks a row that merely declares `preset: modelscope`
+  while its chat points at a third party (its key would be logged into the
+  plugin and sent to modelscope.cn). A named row's chat must be ours, or the
+  row has no chat at all; an http row on our host is still ours to read, and
+  `--to-preset` still refuses to write into one.
+- A key cut into groups by any punctuation mark — the compatibility dashes
+  and invisible blocks included, the typographic ones now too — is masked on
+  both doors in every shape the sweep covers: one character a cell, groups of
+  four, uneven groups, groups spaced with blanks, and all of it behind a
+  field's name (`token=…`), which stays outside the mask. A run of
+  capitalised words behind a field that names no credential stays prose.
+- The ledger reader follows the site a walk switched to, a day crossing
+  Beijing midnight reports what its touch granted on the day it touched for,
+  a ledger wrapped twice (`data.result.page.records`) fails the read instead
+  of settling an empty day, and `windowOf(null)` is the default window.
+- The publish gate sees a test file nested under `test/` or named `.js`,
+  `.cjs`; its floors follow the suite (1305 tests, per file 769/508/8/20);
+  a packed source's relative template import (`import(\`./${name}.mjs\`)`)
+  is refused instead of skipped; the clock markers are read at their last
+  occurrence.
+
 ### Added
 
 - `docs/` manual, split out of the README; the README is now the landing page.
