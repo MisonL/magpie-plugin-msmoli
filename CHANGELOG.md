@@ -33,12 +33,53 @@ All notable changes to this project are documented here. The format follows
   four, uneven groups, groups spaced with blanks, and all of it behind a
   field's name (`token=…`), which stays outside the mask. A run of
   capitalised words behind a field that names no credential stays prose.
+- The spaced-cut chains on both doors now read the same wide mark class the
+  grid does: a key cut into uneven groups by a typographic dash, a paste's
+  compatibility form, a full-width or astral mark between the groups is
+  masked whole on the card, in the host log line and on the terminal. The
+  mask spans the value, not a part of it: a vendor-fronted cut behind a
+  prose word is masked from its front to its end (the round-30 follow-up
+  review measured "HTTP ghp_…" leaving the value's middle raw), a value's
+  own vendor head ("AKIA IOSFODN ‐ …") joins the mask instead of being
+  printed beside it, a field's name (`token=`) stays printed, a value whose
+  tail is another blank-joined cell is handed back to the space readers
+  whole rather than half-masked with the tail raw, and the sentence's full
+  stop behind the mask prints once. A source constant with underscore
+  groups ("HTTP_STATUS : VERSION_2 : MAX_SIZE") is a word, not a grid: a
+  list of them stays readable on both doors, and a 32 KiB page of them is
+  read once instead of walked from every mark (4.5 s of CPU on the card and
+  2.7 s on the terminal before the fix measured against HEAD's 0.3 s; the
+  reading is back at HEAD's cost). On the terminal a nine-unit blank gap is
+  a gap again (a folded key behind an indented line break printed whole), a
+  mark the word split counts as whitespace (U+FEFF, U+2028, U+2029) is the
+  space readers' own rather than a cut spelling, the mark step-over keeps
+  the span's 96-character bound (a three-hundred-character constant behind
+  a mark was asked as a key), and the caps join measures its gap in
+  characters, not UTF-16 units, so one astral mark in the gap no longer
+  breaks the join. The wider class keeps the reading's established
+  tradeoff — a key-shaped pair such as "GMT+8 ‐ Qwen3-Coder" is masked on
+  the card as the en-dash spelling already was — while a capitalised-word
+  list behind a field that names no credential stays prose.
+- The residual shapes the round-30 corpus sweep left open are closed. On the
+  terminal a framed value is masked at every occurrence in the line, not the
+  first one a scan reaches (a list of three whole keys printed its last two
+  raw). The card's spaced gap accepts a mark run the next group's own leading
+  hyphen continues, so a UUID dilated with blanks masks like the same line
+  without the hyphen. On the terminal a quoted list's comma is read as a cut
+  spelling rather than a frame, so `("AKIAIOSF", "AKIAIOSFODNN7EXA")` and a
+  key split across three quoted items mask whole, bounded to a list of short
+  cells whose far side is a key piece — an order-number list and a
+  `["Qwen3-Max", "Qwen3-Coder"]` pair stay printed, and one value per item
+  keeps one mask per value. Two vendor-fronted cells beside one another join
+  as one key only when each is a key on its own, so a fronted fragment
+  printed ahead of its key no longer pulls a second, unrelated front into the
+  same mask.
 - The ledger reader follows the site a walk switched to, a day crossing
   Beijing midnight reports what its touch granted on the day it touched for,
   a ledger wrapped twice (`data.result.page.records`) fails the read instead
   of settling an empty day, and `windowOf(null)` is the default window.
 - The publish gate sees a test file nested under `test/` or named `.js`,
-  `.cjs`; its floors follow the suite (1305 tests, per file 769/508/8/20);
+  `.cjs`; its floors follow the suite (1312 tests, per file 772/512/8/20);
   a packed source's relative template import (`import(\`./${name}.mjs\`)`)
   is refused instead of skipped; the clock markers are read at their last
   occurrence.

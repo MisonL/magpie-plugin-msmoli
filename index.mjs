@@ -3532,7 +3532,7 @@ const maskCaps = (s, letters) => {
       j + 1 < words.length &&
       allCaps &&
       joined < CAP &&
-      s.slice(end(j), at(j + 1)).length <= 2 &&
+      [...s.slice(end(j), at(j + 1))].length <= 2 &&
       /^[A-Z0-9]{2,}$/.test(words[j + 1][0].replace(TAIL, "")) &&
       // a word of three or more letters beside a word of five or more is the
       // text's ("CHRISTOPHER LEE 2026" is a name, and its words joined read
@@ -3561,7 +3561,7 @@ const maskCaps = (s, letters) => {
       // the run past the cap is the same key's: read on to its end
       while (
         j + 1 < words.length &&
-        s.slice(end(j), at(j + 1)).length <= 2 &&
+        [...s.slice(end(j), at(j + 1))].length <= 2 &&
         /^[A-Z0-9]{2,}$/.test(words[j + 1][0].replace(TAIL, ""))
       ) {
         j += 1
@@ -4043,26 +4043,96 @@ const wideCut = (s, letters) => {
 // why; the same string builds the card's grid gaps and the CLI's CUT_MARKS.
 const SEPCUT_CHARS =
   ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}"
-const SEPCUT_SPACED_GAP = new RegExp("^[ \\t\\u00a0\\u3000]{0,2}[" + SEPCUT_CHARS + "]{1,3}[ \\t\\u00a0\\u3000]{0,2}$", "u")
+
+// SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
+// the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
+// both widths) and the display's own marks, it holds the families a paste or a
+// justified copy leaves INSIDE a value: the compatibility and invisible forms
+// (U+FF0D, U+FE63, U+00AD, U+061C, U+180E, U+200E/F, U+2061-U+206F with
+// U+2065 among them, U+034F), the dash punctuation (U+2010-U+2015, U+2E17,
+// U+2E3A/B, U+301C, U+3030, U+10EAD and the rest of that block) and the line
+// and bidi separators (U+2028-U+202E). The round-28 review measured the same
+// key split by U+FF0D or U+2065 printed whole on the card, in hostText and on
+// the terminal; the round-29 parity sweep measured the same for a typographic
+// dash and for a cut whose groups are not all one width. A broader "anything
+// but letters, digits and the key's punctuation" class was measured to cross
+// closing frames ("...\"the" ate the quote and the next word), so the members
+// stay enumerated.
+// What keeps prose readable is not a narrower class but the question each
+// reader asks of the JOINED body: a run of capitalised words is a name, and a
+// join behind a field that names no credential refuses it (see wordyCamel),
+// while the terminal's joins refuse it outright. Dropping characters from the
+// class instead was measured to lose keys: "AKI-IOSFO-DNN7E-XAMP-LE" printed
+// whole on the card and masked on the terminal.
+// The grid's class adds the marks a cell cut writes that the prose walks never
+// take: a dot, a colon, an ASCII hyphen, the dot operator, and the paste forms
+// of the same marks a copy leaves between a cut's groups (the middot forms
+// U+22C5, U+FE52, U+FF0E, U+2024, U+FE55, U+2F02, the turned comma U+201B and
+// U+02D7, the full-width and small forms of the colon).
+// A source constant ("HTTP_STATUS", "DEFAULT_TIMEOUT_") is one word a
+// spreadsheet display cuts into all-caps groups: read as a chain of key cells
+// a line of them was masked ("HTTP\u2026SIZE") and a page of them was quadratic
+// (round-30 review: 32 KiB took 4.5 s of CPU on the card and 2.7 s on the
+// terminal against HEAD's 0.3 s). Every arm that admits a cell asks
+// CELL_CONST first, as the dense reader's own all-caps-underscore guard
+// already did; a key's groups ("AKIA", "IOSFODN") never carry the underscore.
+const CELL_CONST = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+_?$/
+const CARD_GAP_CHARS = ".:," + SEPCUT_CHARS + "\u22c5\ufe52\uff0e\u2024\ufe55\u2f02\u201b\u02d7-"
+// a spaced cut's gap is marks with blanks around them, and the marks come in
+// as readily as two runs: the next group's own leading hyphen stands behind
+// the bar ("123e4567-e89b-12d3  |  -a456-426614174000"). One run of marks read
+// that gap as no cut at all, the pair masked only the half behind it, and
+// the UUID's first sixteen characters printed beside the ellipsis (the
+// round-30 residual sweep, measured on the round-30 tree)
+const SEPCUT_SPACED_GAP = new RegExp("^(?:[ \\t\\u00a0\\u3000]{0,2}[" + CARD_GAP_CHARS + "]{1,3}){1,2}[ \\t\\u00a0\\u3000]{0,2}$", "u")
+const CARD_GAP_TEST = new RegExp("[" + CARD_GAP_CHARS + "]", "u")
+const CARD_CELLS = new RegExp("^[A-Za-z0-9\/_]{1,24}(?:[" + CARD_GAP_CHARS + "]+[A-Za-z0-9\/_]{1,24})+$", "u")
+const CARD_CELLS_SPLIT = new RegExp("[" + CARD_GAP_CHARS + "]+", "gu")
+const CARD_GAP_ONLY = new RegExp("^[" + CARD_GAP_CHARS + "]+$", "u")
+const CARD_GAP_HEAD = new RegExp("^[" + CARD_GAP_CHARS + "]+", "u")
+const CARD_GAP_TAIL = new RegExp("[" + CARD_GAP_CHARS + "]+$", "u")
+const SEPCUT = new RegExp("[" + SEPCUT_CHARS + "]+", "u")
+// (the replace needs the g flag; the test must not have it — a global regexp
+// carries lastIndex between calls, and the next test() would start mid-string)
+const SEPCUT_ALL = new RegExp("[" + SEPCUT_CHARS + "]+", "gu")
+const SEPCUT_TAIL = new RegExp("[" + SEPCUT_CHARS + "]+$", "u")
+// material and separator alike: the walk must step over the separator to see
+// what is on its other side
+const SEPSTRETCH = new RegExp("[A-Za-z0-9+/=_.:-]|[" + SEPCUT_CHARS + "]", "u")
 const sepSpacedCut = (s, letters) => {
-  if (typeof s !== "string" || s.length > 32 * 1024 || !SEPCUT.test(s)) return s
+  if (typeof s !== "string" || s.length > 32 * 1024 || !CARD_GAP_TEST.test(s)) return s
   const words = [...s.matchAll(/[^\s]+/g)]
   if (words.length < 2) return s
   const sideKey = (w) =>
-    /^[A-Za-z0-9+/=_.-]+$/.test(w) && w.length >= 4 &&
+    /^[A-Za-z0-9+/=_.-]+$/.test(w) && w.length >= 4 && !CELL_CONST.test(w) &&
     (VENDOR.test(w) || UUID.test(w) || /^[0-9a-f]{24,}$/i.test(w) || keyBody.test(w) ||
       (w.match(/[a-z][A-Z]/g) ?? []).length >= 2 ||
       (/^[A-Z0-9+/=_.-]+$/.test(w) && /[A-Z]/.test(w) && w.length >= 8) ||
       (/^[0-9a-f-]+$/i.test(w) && /\d/.test(w) && /[a-f]/i.test(w)) || /^\d{8,}$/.test(w))
   const out = []
   let from = 0
-  const MARK_ONLY = /^[,、。｜|;：，；—–·•∙‧・]+$/
-  const MARK_HEAD = /^[,、。｜|;：，；—–·•∙‧・]+/
-  const MARK_TAIL = /[,、。｜|;：，；—–·•∙‧・]+$/
+  const MARK_ONLY = CARD_GAP_ONLY
+  const MARK_HEAD = CARD_GAP_HEAD
+  const MARK_TAIL = CARD_GAP_TAIL
   const cellOf = (w) => {
     const lead = (w.match(MARK_HEAD) || [""])[0].length
     const trail = (w.match(MARK_TAIL) || [""])[0].length
     return w.slice(lead, w.length - trail)
+  }
+  // a cut's cell inside a quoted or bracketed value ("("AKIA - ODNN7EXA MPLE")")
+  // is the material between the gap marks AND the frame characters around it:
+  // the frame is the text's, the mask stands for the cells (round-30 corpus
+  // sweep: the chain took " (" into the mask and the tail behind the closing
+  // frame printed whole beside the ellipsis)
+  const coreOf = (w) => {
+    let lead = (w.match(MARK_HEAD) || [""])[0].length
+    let trail = (w.match(MARK_TAIL) || [""])[0].length
+    let c = w.slice(lead, w.length - trail)
+    const head = c.match(/^[^A-Za-z0-9+/=_.-]+/)
+    if (head) { lead += head[0].length; c = c.slice(head[0].length) }
+    const edge = c.match(/[^A-Za-z0-9+/=_.-]+$/)
+    if (edge) { trail += edge[0].length; c = c.slice(0, c.length - edge[0].length) }
+    return { c, lead, trail }
   }
   // a run of key-material cells behind one mark is one key ("ghp_ , 16C7 ,
   // e42F , …", "AbCd1234, EfGh5678, IjKl9012"): pairing two cells at a
@@ -4079,7 +4149,7 @@ const sepSpacedCut = (s, letters) => {
   const nextNonCaption = new Array(words.length + 1)
   nextNonCaption[words.length] = words.length
   for (let i = words.length - 1; i >= 0; i -= 1) {
-    const c = cellOf(words[i][0])
+    const c = coreOf(words[i][0]).c
     nextNonCaption[i] = !c || MARK_ONLY.test(words[i][0]) || /^[A-Z][a-z]{2,}/.test(c) ? nextNonCaption[i + 1] : i
   }
   const chainOf = (i) => {
@@ -4090,7 +4160,7 @@ const sepSpacedCut = (s, letters) => {
     let end = 0
     for (let n = 0; n < 512 && at >= 0; n += 1) {
       const w = words[at][0]
-      const cell = cellOf(w)
+      const { c: cell, trail } = coreOf(w)
       if (!cell || !/^[A-Za-z0-9+/=_.-]+$/.test(cell)) break
       // acceptance asks every cell the same question; one that fails it
       // fails any chain through it, so the walk can stop (marked as failed:
@@ -4098,14 +4168,16 @@ const sepSpacedCut = (s, letters) => {
       if (!(sideKey(cell) || (cell.length >= 2 && /\d/.test(cell) && !isKeyWord(cell, letters)))) return { fail: true, cells: [], last: i, end: 0 }
       cells.push(cell)
       last = at
-      end = words[at].index + w.length - (w.match(MARK_TAIL) || [""])[0].length
+      end = words[at].index + w.length - trail
       let r = at + 1
       while (r < words.length && MARK_ONLY.test(words[r][0])) r += 1
       if (r >= words.length) break
-      const g =
-        (w.match(MARK_TAIL) || [""])[0] +
-        s.slice(words[at].index + w.length, words[r].index) +
-        (words[r][0].match(MARK_HEAD) || [""])[0]
+      // the gap is read between the cells' cores, not the words' edges: a
+      // frame standing between two cells is the text's, and a chain that steps
+      // over it puts one mask over a list of values (round-30 corpus sweep:
+      // the frames stripped from the cores let a quoted list's items link, and
+      // the joined mask's kept ends then folded eight characters of a key)
+      const g = s.slice(end, words[r].index + coreOf(words[r][0]).lead)
       if (!SEPCUT_SPACED_GAP.test(g) || !/[ \t\u00a0\u3000]/.test(g)) break
       at = r
     }
@@ -4116,27 +4188,79 @@ const sepSpacedCut = (s, letters) => {
   // chain from every word made the read quadratic (measured: 495 ms against
   // HEAD's 14 on that line, after the same guard in maskSepChainHits).
   const startsChain = (w) => {
-    const c = cellOf(w)
+    const c = coreOf(w).c
     return Boolean(c) && /^[A-Za-z0-9+/=_.-]+$/.test(c) && (/\d/.test(c) || sideKey(c))
+  }
+  // acceptance asks every cell the same question: a cell is key material on
+  // its own, or short material carrying a digit
+  const cellKey = (w) => !CELL_CONST.test(w) && (sideKey(w) || (w.length >= 2 && /\d/.test(w) && !isKeyWord(w, letters)))
+  // a run whose head carries a mark glued to a word of plain lower-case
+  // letters is a sentence's or a list's, not a cut's ("akia: \"AKIAIOSF…\"",
+  // "(\"sk-preset\", \"sk-foreign\")"): the label keeps its own shape and the
+  // value behind it is read by the per-word pass (round-30 corpus sweep)
+  const gluedHead = (w) => {
+    const core = coreOf(w)
+    return (w.match(MARK_TAIL) || [""])[0].length > 0 && /^[a-z][a-z0-9_-]*$/.test(core.c)
+  }
+  // two vendor fronts are two values ("sk-preset" beside "sk-foreign", two
+  // "ghp_" tokens in a list), never one key cut once: joining them wrote one
+  // mask over a list. A real cut carries the front once, at its head.
+  const twoFronts = (a, b) => VENDOR.test(a) && VENDOR.test(b)
+  // key-material cells joined by blanks alone after a chain or a pair are the
+  // rest of the same value ("AKIAIOSF - ODNN7EXA MPLE", quoted or bare). The
+  // run used to be handed back to the space readers, but those cannot see a
+  // value inside a frame: masking the cut's cells and printing the tail behind
+  // the closing quote left eight characters of the key in the clear (round-30
+  // corpus sweep). This reader takes the tail itself, and the frames print.
+  // a short all-capitals word is a key's last group as often as it is a word
+  // ("… ODNN7EXA MPLE"), and the tail cell carries no digit: the tail question
+  // sees it even though the chain's own sideKey keeps its eight-character floor
+  const runTail = (atW, stopAt) => {
+    const cells = []
+    let at = atW
+    let stop = stopAt
+    for (;;) {
+      let r = at + 1
+      while (r < words.length && MARK_ONLY.test(words[r][0])) r += 1
+      if (r >= words.length) break
+      const rw = words[r][0]
+      const core = coreOf(rw)
+      if (!core.c) break
+      if (!/^[ \t\u00a0\u3000]+$/.test(s.slice(stop, words[r].index + core.lead))) break
+      const c = core.c
+      if (!/^[A-Za-z0-9+/=_.-]+$/.test(c) || CELL_CONST.test(c)) break
+      if (!(sideKey(c) || (/^[A-Z0-9+/=_.-]+$/.test(c) && /[A-Z]/.test(c) && c.length >= 4))) break
+      cells.push(c)
+      at = r
+      stop = words[r].index + rw.length - core.trail
+    }
+    return { cells, at, stop }
   }
   for (let i = 0; i + 1 < words.length; i += 1) {
     if (startsChain(words[i][0])) {
       const { cells, last, end, fail } = chainOf(i)
       if (!fail && cells.length >= 2) {
-        const joined = cells.join("")
+        // a field's name in front of the first cell ("token=ghp_… ‐ …") is
+        // the text's and stays printed; the mask stands for the value behind
+        // it (round-30 review: the widened chain took "token=" into the mask)
+        const [frame0, body0] = framedCells(cells[0])
+        const parts = frame0 ? [body0, ...cells.slice(1)] : cells
+        const tail = runTail(last, end)
+        const joined = parts.concat(tail.cells).join("")
         // a cell that is a whole key on its own is a value, not a piece:
         // two of them are two keys, and joining them put one mask over both
-        const cellKey = (w) => sideKey(w) || (w.length >= 2 && /\d/.test(w) && !isKeyWord(w, letters))
         if (
           joined.length >= 16 &&
-          cells.every(cellKey) &&
-          !cells.every((w) => /^[A-Z][a-z]{2,}/.test(w)) &&
+          !gluedHead(words[i][0]) &&
+          !twoFronts(parts[0], parts[1] ?? "") &&
+          parts.every(cellKey) &&
+          !parts.every((w) => /^[A-Z][a-z]{2,}/.test(w)) &&
           (spanReadsKey(joined, letters) ||
             (joined.length >= 16 && /^[0-9a-f]+$/i.test(joined) && /[a-f]/i.test(joined) && /\d/.test(joined)))
         ) {
-          out.push(s.slice(from, words[i].index), maskToken(joined))
-          from = end
-          i = last
+          out.push(s.slice(from, words[i].index + coreOf(words[i][0]).lead + frame0.length), maskToken(joined))
+          from = tail.cells.length ? tail.stop : end
+          i = tail.cells.length ? tail.at : last
           continue
         }
       }
@@ -4149,18 +4273,24 @@ const sepSpacedCut = (s, letters) => {
     while (k < words.length && MARK_ONLY.test(words[k][0])) k += 1
     if (k >= words.length) continue
     const b = words[k][0]
-    const gap = s.slice(words[i].index + a.length, words[k].index)
-    if (!SEPCUT_SPACED_GAP.test(gap) || !/[ \t\u00a0\u3000]/.test(gap)) continue
-    const A = a.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
-    const B = b.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")
+    const ca = coreOf(a)
+    const cb = coreOf(b)
+    const A = ca.c
+    const B = cb.c
     if (!A || !B) continue
+    // the pair's gap is the cores' own, as the chain's: a frame between the
+    // two words is the text's and ends the cut
+    const gap = s.slice(words[i].index + a.length - ca.trail, words[k].index + cb.lead)
+    if (!SEPCUT_SPACED_GAP.test(gap) || !/[ \t\u00a0\u3000]/.test(gap)) continue
     if (/^[A-Z][a-z]{2,}/.test(A) && /^[A-Z][a-z]{2,}/.test(B)) continue
-    const joined = A + B
+    const tail = runTail(k, words[k].index + cb.lead + B.length)
+    const joined = A + B + tail.cells.join("")
     if (joined.length < 16 || !sideKey(A) || !sideKey(B)) continue
-    if (!spanReadsKey(joined, letters)) continue
-    out.push(s.slice(from, words[i].index), maskToken(joined))
-    from = words[k].index + B.length
-    i = k
+    if (gluedHead(a) || twoFronts(A, B)) continue
+    if (!spanReadsKey(A + B, letters) && !spanReadsKey(joined, letters)) continue
+    out.push(s.slice(from, words[i].index + ca.lead), maskToken(joined))
+    from = tail.cells.length ? tail.stop : words[k].index + cb.lead + B.length
+    i = tail.cells.length ? tail.at : k
   }
   return out.join("") + s.slice(from)
 }
@@ -4451,42 +4581,6 @@ const maskAll = (s, letters) => {
 // a key, and leaving it out of the stretch masked the piece before it and
 // printed the rest of the key behind the mask's own last four — measured on
 // "token=&#34;<key before middot>·<rest>&#34;")
-// SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
-// the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
-// both widths) and the display's own marks, it holds the families a paste or a
-// justified copy leaves INSIDE a value: the compatibility and invisible forms
-// (U+FF0D, U+FE63, U+00AD, U+061C, U+180E, U+200E/F, U+2061-U+206F with
-// U+2065 among them, U+034F), the dash punctuation (U+2010-U+2015, U+2E17,
-// U+2E3A/B, U+301C, U+3030, U+10EAD and the rest of that block) and the line
-// and bidi separators (U+2028-U+202E). The round-28 review measured the same
-// key split by U+FF0D or U+2065 printed whole on the card, in hostText and on
-// the terminal; the round-29 parity sweep measured the same for a typographic
-// dash and for a cut whose groups are not all one width. A broader "anything
-// but letters, digits and the key's punctuation" class was measured to cross
-// closing frames ("...\"the" ate the quote and the next word), so the members
-// stay enumerated.
-// What keeps prose readable is not a narrower class but the question each
-// reader asks of the JOINED body: a run of capitalised words is a name, and a
-// join behind a field that names no credential refuses it (see wordyCamel),
-// while the terminal's joins refuse it outright. Dropping characters from the
-// class instead was measured to lose keys: "AKI-IOSFO-DNN7E-XAMP-LE" printed
-// whole on the card and masked on the terminal.
-// The grid's class adds the marks a cell cut writes that the prose walks never
-// take: a dot, a colon, an ASCII hyphen, the dot operator.
-const CARD_GAP_CHARS = ".:," + SEPCUT_CHARS + "\u22c5-"
-const CARD_CELLS = new RegExp("^[A-Za-z0-9\/_]{1,24}(?:[" + CARD_GAP_CHARS + "]+[A-Za-z0-9\/_]{1,24})+$", "u")
-const CARD_CELLS_SPLIT = new RegExp("[" + CARD_GAP_CHARS + "]+", "gu")
-const CARD_GAP_ONLY = new RegExp("^[" + CARD_GAP_CHARS + "]+$", "u")
-const CARD_GAP_HEAD = new RegExp("^[" + CARD_GAP_CHARS + "]+", "u")
-const CARD_GAP_TAIL = new RegExp("[" + CARD_GAP_CHARS + "]+$", "u")
-const SEPCUT = new RegExp("[" + SEPCUT_CHARS + "]+", "u")
-// (the replace needs the g flag; the test must not have it — a global regexp
-// carries lastIndex between calls, and the next test() would start mid-string)
-const SEPCUT_ALL = new RegExp("[" + SEPCUT_CHARS + "]+", "gu")
-const SEPCUT_TAIL = new RegExp("[" + SEPCUT_CHARS + "]+$", "u")
-// material and separator alike: the walk must step over the separator to see
-// what is on its other side
-const SEPSTRETCH = new RegExp("[A-Za-z0-9+/=_.:-]|[" + SEPCUT_CHARS + "]", "u")
 // cpOffsets maps code-point indices of a [...s] array back to UTF-16 offsets in
 // s. Every pass that walks code points (so an emoji or a rare CJK character is
 // one step) writes its output with s.slice(), which counts UTF-16 units: with a
@@ -5342,7 +5436,7 @@ const applyHits = (s, hits) => {
 // characters (letters, digits and the key alphabet's =_.:-)
 const SPACED_MARK = SEPCUT
 const maskSepStretch = (s, letters = true) => {
-  if (typeof s !== "string" || !SEPCUT.test(s)) return s
+  if (typeof s !== "string" || !CARD_GAP_TEST.test(s)) return s
   const chars = [...s]
   const off = cpOffsets(chars)
   let out = ""
@@ -5375,6 +5469,9 @@ const maskSepStretch = (s, letters = true) => {
   // kept eight characters of the key
   const MARK_HEAD = new RegExp("^" + SEPCUT.source, SEPCUT.flags)
   const MARK_TAIL = new RegExp(SEPCUT.source + "$", SEPCUT.flags)
+  const MARK_ONLYG = CARD_GAP_ONLY
+  const MARK_HEADG = CARD_GAP_HEAD
+  const MARK_TAILG = CARD_GAP_TAIL
   while (k < chars.length) {
     if (chars[k] === "&" || chars[k] === "%") {
       const to = entityAt(k)
@@ -5510,7 +5607,7 @@ const maskSepStretch = (s, letters = true) => {
       // the chain's own question, the one sepSpacedCut's chain asks: a cell
       // is key material on its own, or short material carrying a digit
       const cellQ = (w) =>
-        /^[A-Za-z0-9+/=_.-]+$/.test(w) && w.length >= 4 &&
+        /^[A-Za-z0-9+/=_.-]+$/.test(w) && w.length >= 4 && !CELL_CONST.test(w) &&
         (VENDOR.test(w) || UUID.test(w) || /^[0-9a-f]{24,}$/i.test(w) || keyBody.test(w) ||
           (w.match(/[a-z][A-Z]/g) ?? []).length >= 2 ||
           // a short all-capitals cell is a key's group as often as a word
@@ -5522,7 +5619,7 @@ const maskSepStretch = (s, letters = true) => {
           (/^[A-Z0-9+/=_.-]+$/.test(w) && /[A-Z]/.test(w) && w.length >= 4) ||
           (/^[0-9a-f-]+$/i.test(w) && /\d/.test(w) && /[a-f]/i.test(w)) || /^\d{8,}$/.test(w)) ||
         (w.length >= 2 && /\d/.test(w) && !isKeyWord(w, letters))
-      const gapQ = (g) => SEPCUT_SPACED_GAP.test(g) && /[ \t\u00a0\u3000]/.test(g) && SEPCUT.test(g)
+      const gapQ = (g) => SEPCUT_SPACED_GAP.test(g) && /[ \t\u00a0\u3000]/.test(g) && CARD_GAP_TEST.test(g)
       const words = chainWords ?? (chainWords = [...s.matchAll(/[^\s]+/g)])
       let lo = 0
       let hi = words.length - 1
@@ -5534,7 +5631,7 @@ const maskSepStretch = (s, letters = true) => {
         else hi = mid - 1
       }
       if (wi < 0) return null
-      const cellOfW = (w) => w.replace(/^[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]+|[,、。｜|;；：，；—–​-‍⁠﻿·•∙‧・·]+$/g, "")
+      const cellOfW = (w) => w.replace(MARK_HEADG, "").replace(MARK_TAILG, "")
       // a mark standing in prose ("invalid · invalid") is no first cell, and
       // asking the chain from it grew the read out of the sentence: the seed
       // has to be key material before either direction is walked
@@ -5566,7 +5663,7 @@ const maskSepStretch = (s, letters = true) => {
           if (r < 0 || r >= words.length) break
           // a mark with blanks on each side is its own word (" • "); the next
           // cell stands past any such marks
-          while (r >= 0 && r < words.length && /^[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]+$/.test(words[r][0])) r += dir
+          while (r >= 0 && r < words.length && MARK_ONLYG.test(words[r][0])) r += dir
           if (r < 0 || r >= words.length) break
           const aW = Math.min(cur, r)
           const bW = Math.max(cur, r)
@@ -5591,6 +5688,33 @@ const maskSepStretch = (s, letters = true) => {
       for (const x of [...left].reverse()) cells.push(x)
       cells.push({ c: cellOfW(words[wi][0]), q: wi })
       for (const x of right) cells.push(x)
+      // a field's name in front of the first cell ("token=ghp_… ‐ …") is the
+      // text's and stays printed: the mask stands for the value behind it
+      // (round-30 review: the widened chain took "token=" into the mask)
+      {
+        const [f0, b0] = framedCells(cells[0].c)
+        if (f0) cells[0] = { c: b0, q: cells[0].q, frame: f0 }
+      }
+      // the chain may start one cell into the value: a vendor-fronted word (or
+      // a field's framed body) joined by blanks alone in front of it is the
+      // value's own head ("AKIA IOSFODN\u2010 N7EX\u2010 AMPLE", "token=AKIA
+      // IOSFODN - …"). The head joins the mask (its frame, if any, stays
+      // printed). The round-30 guard checked the seed's neighbour instead of
+      // the chain's own head and declined a chain whose first cell was its own
+      // value's start ("HTTP ghp_…"), which let a later reader mask half of it;
+      // a non-vendor head is still the space readers' run and declines.
+      if (!VENDOR.test(cells[0].c) && cells[0].q > 0) {
+        const pq = cells[0].q - 1
+        const pw = words[pq][0]
+        const g = s.slice(words[pq].index + pw.length, words[cells[0].q].index)
+        if (/^[ \t\u00a0\u3000\ufeff\u2028\u2029]+$/.test(g)) {
+          const [pf, pb] = framedCells(pw)
+          if (pb && /^[A-Za-z0-9+/=_.-]+$/.test(pb) && cellQ(pb)) {
+            if (VENDOR.test(pb)) cells.unshift(pf ? { c: pb, q: pq, frame: pf } : { c: pb, q: pq })
+            else return null
+          }
+        }
+      }
       if (cells.length < 3) return null
       // a caption either side of a separator is a list's, not a cut's
       if (cells.filter((x) => /^[A-Z][a-z]{2,}/.test(x.c)).length >= 2) return null
@@ -5599,10 +5723,32 @@ const maskSepStretch = (s, letters = true) => {
       if (cells.filter((x) => /^[A-Z][a-z]{2,}/.test(x.c)).some((x) => /^[A-Z][a-z]+[^0-9]*$/.test(x.c))) return null
       const joined = cells.map((x) => x.c).join("")
       const first = cells[0].q
+      const start = words[first].index + (cells[0].frame ?? "").length
+      // a chain that begins where the text was already printed is no chain of
+      // this walk: an earlier reader took the head it walks back into, and
+      // masking from there repeated the head beside the mask ("AKIA
+      // IOSFODNIOSF" + the mask, eight characters of the key in the clear)
+      if (start < off[at]) return null
+      // a key-material word joined by blanks alone after the last cell is the
+      // rest of the same value ("ghp_AbCdEfGh . IjKlMnOpQr StUvWx"): masking
+      // the head here wrote an ellipsis the space readers cannot see past,
+      // and the tail printed whole (round-30 review). The run is theirs.
+      {
+        const lq = cells[cells.length - 1].q
+        let r = lq + 1
+        while (r < words.length && MARK_ONLYG.test(words[r][0])) r += 1
+        if (r < words.length) {
+          const lw = words[lq][0]
+          const g = (lw.match(MARK_TAILG) ?? [""])[0] + s.slice(words[lq].index + lw.length, words[r].index)
+          if (/^[ \t\u00a0\u3000]+$/.test(g)) {
+            const nc = cellOfW(words[r][0])
+            if (nc && /^[A-Za-z0-9+/=_.-]+$/.test(nc) && cellQ(nc)) return null
+          }
+        }
+      }
       const lastW = words[cells[cells.length - 1].q]
-      const start = words[first].index
       const stopAt = lastW.index + lastW[0].length
-      const tail = (lastW[0].match(/[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]+$/) ?? [""])[0]
+      const tail = (lastW[0].match(MARK_TAILG) ?? [""])[0]
       const core = joined
       // the front plus a readable word is text, not a key ("ASIA,Documentation"):
       // the body behind the front is what says a key is there
@@ -5613,20 +5759,40 @@ const maskSepStretch = (s, letters = true) => {
       // call it a list
       const bare = core.length >= 16 && (isKeyWord(core, letters) || (core.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters)))
       if (!led && !bare) return null
-      return { from: start, to: stopAt - tail.length, core, tail }
+      return { from: start, to: stopAt, core, tail }
     })()
     if (chainHit) {
-      out += s.slice(off[at], off[chainHit.from]) + maskToken(chainHit.core) + chainHit.tail
-      at = chainHit.to
-      k = chainHit.to
+      // the chain's offsets are the words' (UTF-16) and the walk's are code
+      // points: with a surrogate pair in front of the chain the two disagreed
+      // and the slice repeated the text (the astral U+10EAD spaced cut printed
+      // its mask and then the whole value again)
+      const cpAt = (u16) => {
+        let lo = 0
+        let hi = chars.length
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1
+          if (off[mid] < u16) lo = mid + 1
+          else hi = mid
+        }
+        return lo
+      }
+      out += s.slice(off[at], off[cpAt(chainHit.from)]) + maskToken(chainHit.core) + chainHit.tail
+      at = cpAt(chainHit.to)
+      k = at
       continue
     }
     const extHit = ext > end ? read(ext) : null
     const hit = extHit ?? read(end)
     const stop = extHit ? ext : end
-    if (hit) out += s.slice(off[at], off[k]) + (hit.pre ?? "") + maskToken(hit.core) + hit.tail
-    else out += s.slice(off[at], off[stop])
-    at = stop
+    // a reading that finds nothing leaves the cursor where it was: the next
+    // chain may start in the text this scan just walked over (its value's
+    // head joins the mask — "AKIA IOSFODN : N7EX : AMPLE"), and a cursor
+    // advanced past the head would put the chain's start behind the output
+    // and reject it
+    if (hit) {
+      out += s.slice(off[at], off[k]) + (hit.pre ?? "") + maskToken(hit.core) + hit.tail
+      at = stop
+    }
     k = stop
   }
   return out + s.slice(off[at])

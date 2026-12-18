@@ -21830,3 +21830,162 @@ test("compatibility dashes and invisible blocks cannot split a key on a card", (
   }
   assert.equal(testables.hostText("daily limit exceeded for account 12345678"), "daily limit exceeded for account 12345678")
 })
+
+test("a key cut into uneven groups by a spaced mark is masked on the card", () => {
+  // Round-30: the spaced-chain readers kept a middot-era mark class where the
+  // grid's wide class belongs ("one character class for every reader that
+  // joins a cut"), so a cut the terminal masked printed whole on the card: a
+  // typographic dash, a paste's compatibility form, a CJK wave dash, the
+  // astral mark a copy leaves between the groups.
+  const marks = [
+    "\u2010", "\u2011", "\u2012", "\u2015", "\u2e17", "\u301c", "\u3030",
+    "\u034f",
+    "\ufe31", "\ufe58", "\ufe63", "\uff0d", "\u2065", "\u{10EAD}",
+    ":", ".", "\u22c5", "\ufe52", "\uff0e", "\u2024", "\ufe55", "\u2f02",
+    "\u201b", "\u02d7",
+  ]
+  const cases = [
+    ["AKIAIOSFODNN7EXAMPLE", ["AKIA", "IOSFODN", "N7EX", "AMPLE"]],
+    ["AKIAIOSFODNN7EXAMPLE", ["AKIAIOSF", "ODNN7EXA", "MPLE"]],
+    ["ghp_AbCdEfGhIjKlMnO", ["ghp_AbCd", "EfGhIj", "KlMnO"]],
+    ["ghp_AbCdEfGhIjKlMnOpQrStUvWx", ["ghp_AbCdEfGh", "IjKlMnOpQr", "StUvWx"]],
+  ]
+  for (const mark of marks) {
+    for (const [key, groups] of cases) {
+      const v = groups.join(" " + mark + " ")
+      for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+        assert.equal(leakOfKey(out, key), "", `${tag} left a cut by U+${mark.codePointAt(0).toString(16).toUpperCase()}: ${JSON.stringify(out)}`)
+      }
+    }
+  }
+  // a chain seeded inside the value printed the mask's own ends beside the
+  // raw head ("AKIA IOSF" — eight characters): a head that is a cell's word
+  // joined by blanks only belongs to the space readers, which take the run
+  // whole. A mark the word split counts as whitespace (U+FEFF, U+2028) glued
+  // to a cell's end is the same shape, and an astral mark is one character
+  // when the caps join measures its gap (counting the surrogate pair's two
+  // units broke the join and the id went out whole).
+  for (const mark of ["\u2010", "\uff0d", "\u2065", ":", "\ufeff", "\u2028", "\u{10EAD}"]) {
+    const v = "AKIA IOSFODN" + mark + " N7EX" + mark + " AMPLE"
+    for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+      assert.equal(leakOfKey(out, "AKIAIOSFODNN7EXAMPLE"), "", `${tag} seeded a chain inside the value: ${JSON.stringify(out)}`)
+    }
+  }
+  // prose behind the same marks stays the text's
+  for (const s of [
+    "Node18 \u2010 Node20 \u2010 Node22",
+    "Rebecca \u2013 Deborah \u2013 Bradford",
+    "the team \u2014 the project",
+    "Version 2.1 \u2014 2026",
+    "Qwen3-Max \u2010 Qwen3-Coder",
+    "GMT+8 \u2014 12:30",
+    "Mary \u2010 Jose \u2010 phin \u2010 vanderke",
+    "check-in \u2010 flows \u2010 through",
+  ]) {
+    assert.equal(testables.cardText(s, ""), s, `the card masked prose: ${JSON.stringify(s)}`)
+    assert.equal(testables.hostText(s), s, `the host log masked prose: ${JSON.stringify(s)}`)
+  }
+})
+
+
+test("a spaced chain that starts or ends inside a value is masked whole", () => {
+  // Round-30 follow-up (independent review): the widened mark class let the
+  // chain readers join runs the space readers used to take whole, and the
+  // shapes that fell through the seam were an ordinary word in front of a
+  // vendor front, the key's own head, a list of source constants, a field's
+  // name, the value's tail behind a blank, and the sentence's mark behind the
+  // mask's own end.
+  const key = "ghp_Ab2Cd4EfGh6Ij8Kl0Mn2Op4"
+  // a prose word in front of a vendor-fronted cut is no part of the value:
+  // the chain starts at the front, and a gap spelled with a mark the word
+  // split counts as whitespace is the same shape
+  for (const [input, want] of [
+    ["HTTP ghp_Ab2Cd4Ef , Gh6Ij8Kl0 , Mn2Op4", "HTTP ghp_…2Op4"],
+    ["HTTP  \ufeffghp_Ab2Cd4Ef , Gh6Ij8Kl0 , Mn2Op4", "HTTP  ghp_…2Op4"],
+  ]) {
+    for (const [tag, out] of [["card", testables.cardText(input, "")], ["host", testables.hostText(input)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(out)}`)
+      assert.equal(out, want, `${tag} masked past the value's front: ${JSON.stringify(out)}`)
+    }
+  }
+  // the key's own head, joined by blanks alone, belongs to the mask: the
+  // chain takes it or hands the run back whole (a mark standing as its own
+  // word between the cells is the same cut)
+  for (const mark of ["-", "\u22c5", ":", ","]) {
+    const v = "AKIA IOSFODN " + mark + " N7EX " + mark + " AMPLE"
+    for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+      assert.equal(leakOfKey(out, "AKIAIOSFODNN7EXAMPLE"), "", `${tag} seeded a chain inside the value: ${JSON.stringify(out)}`)
+      assert.equal(out, "AKIA…MPLE", `${tag} masked half of the value: ${JSON.stringify(out)}`)
+    }
+  }
+  // a key-material word behind a blank after the cut is the value's tail: the
+  // ellipsis written before it stopped the space readers and printed the tail
+  for (const [v, want] of [
+    ["AKIAIOSF - ODNN7EXA MPLE", "AKIA…MPLE"],
+    ["ghp_AbCdEfGh . IjKlMnOpQr StUvWx", "ghp_…UvWx"],
+    ["ghp_AbCdEfGh : IjKlMnOpQr StUvWx", "ghp_…UvWx"],
+  ]) {
+    for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+      assert.equal(out, want, `${tag} wrote a mask in front of the value's tail: ${JSON.stringify(out)}`)
+    }
+  }
+  // a cut quoted or bracketed in the text — ("AKIA - ODNN7EXA MPLE") — keeps
+  // its frame printed and the mask over the whole value: the widened reader
+  // took the opening frame into the mask and printed the tail behind the
+  // closing one, eight characters of the key beside the ellipsis (the corpus
+  // sweep over the round-30 tree)
+  for (const [input, want] of [
+    ['("AKIAIOSF - ODNN7EXA MPLE")', '("AKIA\u2026MPLE")'],
+    ['("ghp_AbCdEfGh . IjKlMnOpQr StUvWx")', '("ghp_\u2026UvWx")'],
+    ['["AKIAIOSF - ODNN7EXA MPLE", "AKIA\u2026MPLE"]', '["AKIA\u2026MPLE", "AKIA\u2026MPLE"]'],
+  ]) {
+    for (const [tag, out] of [["card", testables.cardText(input, "")], ["host", testables.hostText(input)]]) {
+      assert.equal(out, want, `${tag} half-masked a quoted cut: ${JSON.stringify(out)}`)
+    }
+  }
+  // a list of vendor fronts is two values, not one cut, and prose beside a
+  // mark stays prose: neither joins into one mask
+  for (const v of ['("sk-preset", "sk-foreign")', '("Qwen3-Max", "Qwen3-Coder")']) {
+    assert.equal(testables.cardText(v, ""), v, `the card masked a list of fronts: ${JSON.stringify(testables.cardText(v, ""))}`)
+    assert.equal(testables.hostText(v), v, "the host log masked a list of fronts")
+  }
+  // a source constant is a word, not a grid of key cells: the wide class
+  // stays, the list stays as written
+  for (const v of ["HTTP_STATUS : VERSION_2 : MAX_SIZE", "DEFAULT_TIMEOUT_ , MAX_RETRIES_ , BACKOFF_MS"]) {
+    assert.equal(testables.cardText(v, ""), v, `the card masked a list of source constants: ${JSON.stringify(testables.cardText(v, ""))}`)
+    assert.equal(testables.hostText(v), v, "the host log masked a list of source constants")
+  }
+  // a field's name in front of the cut stays printed, and the sentence's
+  // full stop stands once behind the mask
+  for (const v of ["token=ghp_Ab2Cd4Ef \u2010 Gh6Ij8Kl0 \u2010 Mn2Op4", "token=ghp_Ab2Cd4Ef , Gh6Ij8Kl0 , Mn2Op4"]) {
+    for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+      assert.equal(out, "token=ghp_…2Op4", `${tag} took the field's name into the mask: ${JSON.stringify(out)}`)
+    }
+  }
+  assert.equal(testables.cardText("ghp_Ab2Cd4Ef \u2010 Gh6Ij8Kl0 \u2010 Mn2Op4.", ""), "ghp_…2Op4.")
+  assert.equal(testables.hostText("ghp_Ab2Cd4Ef \u2010 Gh6Ij8Kl0 \u2010 Mn2Op4."), "ghp_…2Op4.")
+  // the join's evidence is the value: a page of constants is read once, and
+  // the bound is the work (the pre-fix card took 4.5 s of CPU here)
+  const page = ("DEFAULT_TIMEOUT_ \u2010 ").repeat(1900).slice(0, 32 * 1024)
+  const started = process.cpuUsage()
+  const out = testables.cardText(page, "")
+  const spent = process.cpuUsage(started)
+  const ms = (spent.user + spent.system) / 1000
+  assert.ok(out.startsWith("DEFAULT_TIMEOUT_"), `a constant list was masked: ${JSON.stringify(out.slice(0, 60))}`)
+  assert.ok(ms < 2000, `a 32 KiB page of constants took ${Math.round(ms)} ms of CPU`)
+})
+
+test("a spaced cut's gap may carry the next group's own leading mark", () => {
+  // Round-30 residual sweep: the spaced gap admitted one run of marks with
+  // blanks at its ends, so a bar followed by the next group's own leading
+  // hyphen was no gap; the pair masked the half behind the bar and the UUID's
+  // first sixteen characters printed beside the ellipsis on card and host
+  for (const [input, key] of [
+    ['["123e4567-e89b-12d3  |  -a456-426614174000", "123e4567e89b12d3a456426614174000"],', "123e4567e89b12d3a456426614174000"],
+  ]) {
+    for (const [tag, out] of [["card", testables.cardText(input, "")], ["host", testables.hostText(input)]]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left the dilated UUID half: ${JSON.stringify(out)}`)
+      assert.equal(out, '["123e…4000"],', `${tag} did not mask the spaced cut as one value: ${JSON.stringify(out)}`)
+    }
+  }
+})
