@@ -22185,3 +22185,95 @@ test("a vendor front cut by spaces, a path cut by blanks, and a quoted list are 
     }
   }
 })
+
+test("a head that reads as a key only when joined is masked whole on both doors", () => {
+  // Round-31 audit, group 3: an unspaced value ("ms_abcdef1234567890abcdef12")
+  // is one key on both doors, and writing its groups apart left the head in
+  // the clear ("ms_abcdef 1234…ef12": nine characters printed) on every exit,
+  // because the head is no vendor front and no cell the run walk could take.
+  // A name in front joins to no key and stays printed.
+  const cases = [
+    ["ms_abcdef 12345678 90abcd ef12", "ms_a…ef12"],
+    ["zz_abcdef 12345678 90abcd ef12", "zz_a…ef12"],
+    ["token 12345678 90abcd ef12", "token 1234…ef12"],
+    ["version 12345678 90abcd ef12", "version 1234…ef12"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a JSON log line is left readable and a key written in one is still masked", () => {
+  // Round-31 audit, group 3: the compact digest arm asks only for a 32+
+  // character body with a digit and a 12+ piece, so a JSON line's own tokens
+  // joined into one body ("levelinfotime1734566400000msgcheckin") and the
+  // whole line was masked on every exit.
+  const keep = [
+    '{"level":"info","time":1734566400000,"msg":"check-in ok"}',
+    '{"level":"info","time":1734566400000,"msg":"check-in ok","user":{"name":"mison"}}',
+    '{"code":0,"data":{"claimed":250,"streak":48},"message":"ok"}',
+    '{"ts":1734566400000,"lvl":"warn","n":3}',
+  ]
+  for (const v of keep) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a key written in JSON is still masked, its name kept
+  for (const [tag, out] of [
+    ["card", testables.cardText('{"api_key": "AKIAIOSFODNN7EXAMPLE"}', "")],
+    ["arg", arg('{"api_key": "AKIAIOSFODNN7EXAMPLE"}')],
+    ["scrub", scrub('{"api_key": "AKIAIOSFODNN7EXAMPLE"}')],
+  ]) {
+    assert.equal(out, '{"api_key": "AKIA…MPLE"}', `${tag}: ${JSON.stringify(out)}`)
+  }
+})
+
+test("a constant's name with a number at its tail is left readable on both doors", () => {
+  // Round-31 audit, group 3: an all-caps identifier whose groups are words,
+  // the digits a short suffix on one of them ("DEFAULT_TIMEOUT30000"), passed
+  // the compact-groups arm on both doors, and the card's run reading joined
+  // the name and its number when they were written apart. The same guard the
+  // constant's name already had without digits now covers the tail number;
+  // a key cut into underscore groups keeps its mask (AKIAIOSF_ODNN7EXAMPLE
+  // carries its digit inside the group, not at the tail).
+  const keep = [
+    ["DEFAULT_TIMEOUT 30000", "DEFAULT_TIMEOUT 30000"],
+    ["REQUEST_THRESHOLD 5000", "REQUEST_THRESHOLD 5000"],
+    ["CHECKIN_BUDGET_MS 25", "CHECKIN_BUDGET_MS 25"],
+    ["DEFAULT_TIMEOUT30000", "DEFAULT_TIMEOUT30000"],
+    ["REQUEST_THRESHOLD5000", "REQUEST_THRESHOLD5000"],
+    ["CHECKIN_BUDGET_MS25", "CHECKIN_BUDGET_MS25"],
+    ["HTTP_STATUS 200", "HTTP_STATUS 200"],
+    // a key cut into underscore groups that spells no constant stays masked
+    ["AKIAIOSF_ODNN7EXAMPLE", "AKIA…MPLE"],
+  ]
+  for (const [v, want] of keep) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

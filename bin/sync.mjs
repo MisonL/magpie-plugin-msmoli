@@ -1740,7 +1740,14 @@ const splitDigest = (w, c) => {
     /\d/.test(c) &&
     /[A-Za-z]/.test(c) &&
     pieces.some((r) => r.length >= 12) &&
-    pieces.every((r) => r.length < 32)
+    pieces.every((r) => r.length < 32) &&
+    // a line of JSON is not a value cut by separators: its compact is the
+    // line's own words and numbers joined ("levelinfotime1734566400000msg…
+    // checkin"), and the arm took the whole log line for a key (round-31
+    // audit, group 3). Structure punctuation — a quote, a comma, a brace, a
+    // semicolon — is no separator a key was cut by ("Authorization: Bearer
+    // xoxb-1234567890" has none and keeps its reading).
+    !/["{},;\[\]]/.test(w)
   )
 }
 // a short key carried the base64 symbols + and = as part of its body
@@ -1951,6 +1958,20 @@ const isKey = (word, runs = true) => {
       // consonants a syllable cannot carry. A key cut into two groups does
       // not ("ABCDEFGH_IJKLMNOP" keeps its mask)
       if (groups.length === 2 && !/[0-9]/.test(c) && groups.every((g) => /^[A-Z]{3,}$/.test(g) && /[AEIOUY]/.test(g) && !/[^AEIOUY]{4,}/.test(g))) return false
+      // ...and the name stays a name when a number rides one of its groups
+      // ("DEFAULT_TIMEOUT30000", "CHECKIN_BUDGET_MS25", "REQUEST_THRESHOLD5000"):
+      // every group is an all-caps word, the digits only a short tail on some
+      // of them. A key's group carries its digit inside
+      // ("AKIAIOSF_ODNN7EXAMPLE" is not this shape) and its groups do not
+      // spell words (round-31 audit, group 3).
+      if (
+        /[0-9]/.test(c) &&
+        groups.every((g) => /^[A-Z]{2,}(?:[0-9]{1,8})?$/.test(g)) &&
+        groups.filter((g) => {
+          const word = g.replace(/[0-9]+$/, "")
+          return /[AEIOUY]/.test(word) && !/[^AEIOUY]{4,}/.test(word)
+        }).length >= Math.min(2, groups.length)
+      ) return false
       if (
         groups.length >= 2 &&
         groups.every(
@@ -4626,6 +4647,7 @@ const denseJoin = (text) => {
     let h = i
     while (h <= e && !isWord[h]) h += 1
     let hit = ""
+    let hitAt = -1
     // a label in front of the cells ("child: token: 12, 3e, …", "password:
     // 5f3a9c1e: …") is the text's: the cells behind it are masked when they
     // read as one and the label stays as written. Only non-material words are
@@ -4635,6 +4657,7 @@ const denseJoin = (text) => {
       const part = judge(cells.slice(s, e + 1), s > h)
       if (part) {
         hit = { from: cells[s].at + cells[s].text.indexOf(cells[s].cell) + part.headAt, to: cells[e].at + cells[e].text.length, body: part.body }
+        hitAt = s
         break
       }
       // a mark or a material cell ends the walk: masking past it would leave
@@ -4642,6 +4665,26 @@ const denseJoin = (text) => {
       if (!isWord[s] || denseCell(cells[s].cell) || s === e) break
     }
     if (hit) {
+      // a word in front of the run that joins it into a key is the key's own
+      // head: the unspaced spelling ("ms_abcdef1234567890abcdef12") is one key
+      // on every door, and the run began at the second cell because the head
+      // is no cell the walk could take — its nine characters printed beside
+      // the mask (round-31 audit, group 3). Blanks only, a head carrying
+      // key-alphabet punctuation (a plain word or a label in front stays
+      // printed), and the joined body has to read as a key.
+      let b = hitAt
+      let body = hit.body
+      while (b > 0 && hitAt - b < 4 && body.length <= 256 && (!hits.length || cells[b - 1].at >= hits[hits.length - 1].to)) {
+        const prev = cells[b - 1]
+        if (!/^[ \t\u00a0\u3000]+$/.test(text.slice(prev.at + prev.text.length, cells[b].at))) break
+        if (!/^[A-Za-z0-9_+\/.-]+$/.test(prev.cell) || !/[^A-Za-z]/.test(prev.cell)) break
+        if (isKey(prev.cell, false)) break
+        const cand = prev.cell + body
+        if (!cand || cand.length > 256 || !isKey(cand, false)) break
+        b -= 1
+        body = cand
+      }
+      if (b !== hitAt) hit = { from: cells[b].at + cells[b].text.indexOf(cells[b].cell), to: hit.to, body }
       hits.push(hit)
       i = e + 1
       continue

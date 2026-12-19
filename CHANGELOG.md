@@ -26,8 +26,25 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1319 tests, per file
-  779/512/8/20).
+- The publish gate's floors follow the suite (1322 tests, per file
+  782/512/8/20).
+
+- Round-31 audit, group 3 (the false-positive readings):
+  - A value written in groups whose head is not a vendor front but joins the
+    rest into a key ("ms_abcdef 12345678 90abcd ef12", one key when written
+    together) is masked whole on both doors; the head's nine characters
+    printed beside the mask on every exit. A name in front ("token 12345678
+    90abcd ef12", "token: …") still prints.
+  - A JSON log line ('{"level":"info","time":1734566400000,"msg":"check-in
+    ok"}') is left readable again: the compact digest reading joined the
+    line's own words and numbers into one 32+ character body and masked the
+    whole line on every exit. Structure punctuation (a quote, a comma, a
+    brace, a semicolon) is no key-separator; a key written in JSON is still
+    masked.
+  - A constant's name with a number at its tail ("DEFAULT_TIMEOUT 30000",
+    "CHECKIN_BUDGET_MS 25", "DEFAULT_TIMEOUT30000") is left readable on both
+    doors: it read as a key cut into underscore groups. A key whose groups
+    carry no spelled words ("AKIAIOSF_ODNN7EXAMPLE") keeps its mask.
 
 - A run interrupted between two magpie steps (SIGINT/SIGTERM) no longer goes
   on to the next step: the plan stops at the interruption, and the exit code

@@ -3138,7 +3138,14 @@ const splitDigest = (w, c) => {
     /\d/.test(c) &&
     /[A-Za-z]/.test(c) &&
     pieces.some((r) => r.length >= 12) &&
-    pieces.every((r) => r.length < 32)
+    pieces.every((r) => r.length < 32) &&
+    // a line of JSON is not a value cut by separators: its compact is the
+    // line's own words and numbers joined ("levelinfotime1734566400000msg…
+    // checkin"), and the arm took the whole log line for a key (round-31
+    // audit, group 3). Structure punctuation — a quote, a comma, a brace, a
+    // semicolon — is no separator a key was cut by ("Authorization: Bearer
+    // xoxb-1234567890" has none and keeps its reading).
+    !/["{},;\[\]]/.test(w)
   )
 }
 // a short key carried the base64 symbols + and = as part of its body
@@ -3384,6 +3391,20 @@ const isKeyWord = (w, letters = true) => {
       // consonants a syllable cannot carry. A key cut into two groups does
       // not ("ABCDEFGH_IJKLMNOP" keeps its mask)
       if (segs.length === 2 && !/[0-9]/.test(c) && segs.every((seg) => /^[A-Z]{3,}$/.test(seg) && /[AEIOUY]/.test(seg) && !/[^AEIOUY]{4,}/.test(seg))) return false
+      // ...and the name stays a name when a number rides one of its groups
+      // ("DEFAULT_TIMEOUT30000", "CHECKIN_BUDGET_MS25", "REQUEST_THRESHOLD5000"):
+      // every group is an all-caps word, the digits only a short tail on some
+      // of them. A key's group carries its digit inside
+      // ("AKIAIOSF_ODNN7EXAMPLE" is not this shape) and its groups do not
+      // spell words (round-31 audit, group 3).
+      if (
+        /[0-9]/.test(c) &&
+        segs.every((seg) => /^[A-Z]{2,}(?:[0-9]{1,8})?$/.test(seg)) &&
+        segs.filter((seg) => {
+          const word = seg.replace(/[0-9]+$/, "")
+          return /[AEIOUY]/.test(word) && !/[^AEIOUY]{4,}/.test(word)
+        }).length >= Math.min(2, segs.length)
+      ) return false
       if (
         segs.length >= 2 &&
         // a piece is a key's own when it is short with a capital or a digit,
@@ -5578,6 +5599,7 @@ const denseJoin = (text, letters) => {
     let h = i
     while (h <= e && !isWord[h]) h += 1
     let hit = ""
+    let hitAt = -1
     // a label in front of the cells ("child: token: 12, 3e, …", "password:
     // 5f3a9c1e: …") is the text's: the cells behind it are masked when they
     // read as one and the label stays as written. Only non-material words are
@@ -5587,6 +5609,7 @@ const denseJoin = (text, letters) => {
       const part = judge(cells.slice(s, e + 1), s > h)
       if (part) {
         hit = { from: cells[s].at + cells[s].text.indexOf(cells[s].cell) + part.headAt, to: cells[e].at + cells[e].text.length, body: part.body }
+        hitAt = s
         break
       }
       // a mark or a material cell ends the walk: masking past it would leave
@@ -5594,6 +5617,30 @@ const denseJoin = (text, letters) => {
       if (!isWord[s] || denseCell(cells[s].cell) || s === e) break
     }
     if (hit) {
+      // a word in front of the run that joins it into a key is the key's own
+      // front: the unspaced spelling ("ms_abcdef1234567890abcdef12") is one
+      // key on every door, and the run began at the second cell because the
+      // head is no cell the walk could take — its nine characters printed
+      // beside the mask (round-31 audit, group 3). Only blanks join them, and
+      // only while the joined body still reads as a key: a name in front
+      // ("token", "version") joins to no key and stays printed.
+      let b = hitAt
+      let body = hit.body
+      while (b > 0 && hitAt - b < 4 && body.length <= 256 && (!hits.length || cells[b - 1].at >= hits[hits.length - 1].to)) {
+        const prev = cells[b - 1]
+        if (!/^[ \t\u00a0\u3000]+$/.test(text.slice(prev.at + prev.text.length, cells[b].at))) break
+        // the word has to read as the key's own head, not a name in front of
+        // it: a plain word ("token", "version") and a label ("token:") stay
+        // printed, and only a head carrying key-alphabet punctuation
+        // ("ms_abcdef") joins the mask
+        if (!/^[A-Za-z0-9_+\/.-]+$/.test(prev.cell) || !/[^A-Za-z]/.test(prev.cell)) break
+        if (isKeyWord(prev.cell, letters)) break
+        const cand = prev.cell + body
+        if (!cand || cand.length > 256 || !isKeyWord(cand, letters)) break
+        b -= 1
+        body = cand
+      }
+      if (b !== hitAt) hit = { from: cells[b].at + cells[b].text.indexOf(cells[b].cell), to: hit.to, body }
       hits.push(hit)
       i = e + 1
       continue
