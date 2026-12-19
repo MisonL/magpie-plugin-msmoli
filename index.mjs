@@ -4236,6 +4236,21 @@ const sepSpacedCut = (s, letters) => {
     }
     return { cells, at, stop }
   }
+  // a head joined to the word before it by blanks alone is the space
+  // readers' run, not a cut's head: masking from the middle of the run
+  // printed the value's front beside the ellipsis (round-31 audit: after
+  // round 30's two-run gap, "ms-aaaa11 11-bbbb-2 222-cccc- 333344445 555"
+  // masked from "222-" on the card, its first eighteen characters in the
+  // clear, while the commit before round 30 and the terminal masked the
+  // whole). The run is left to the readers whose own walk covers it.
+  const blankJoinedHead = (i) => {
+    if (i < 1) return false
+    const pw = words[i - 1][0]
+    const core = coreOf(pw)
+    if (!core.c || !/^[A-Za-z0-9+/=_.-]+$/.test(core.c)) return false
+    if (!/^[ \t 　]+$/.test(s.slice(words[i - 1].index + pw.length, words[i].index + coreOf(words[i][0]).lead))) return false
+    return sideKey(core.c) || (/^[A-Z0-9+/=_.-]+$/.test(core.c) && /[A-Z]/.test(core.c) && core.c.length >= 4)
+  }
   for (let i = 0; i + 1 < words.length; i += 1) {
     if (startsChain(words[i][0])) {
       const { cells, last, end, fail } = chainOf(i)
@@ -4251,6 +4266,7 @@ const sepSpacedCut = (s, letters) => {
         // two of them are two keys, and joining them put one mask over both
         if (
           joined.length >= 16 &&
+          !blankJoinedHead(i) &&
           !gluedHead(words[i][0]) &&
           !twoFronts(parts[0], parts[1] ?? "") &&
           parts.every(cellKey) &&
@@ -4278,6 +4294,7 @@ const sepSpacedCut = (s, letters) => {
     const A = ca.c
     const B = cb.c
     if (!A || !B) continue
+    if (blankJoinedHead(i)) continue
     // the pair's gap is the cores' own, as the chain's: a frame between the
     // two words is the text's and ends the cut
     const gap = s.slice(words[i].index + a.length - ca.trail, words[k].index + cb.lead)
@@ -4479,7 +4496,116 @@ const maskTagJoin = (s, letters) => {
     })
   })
 }
-const maskAllRaw = (s, letters) => maskKeys(maskSpaced(maskCut(maskSpaced(maskCells(maskCaps(maskWide(sepSpacedCut(maskSep(maskCellCut(wideCut((typeof s === "string" ? maskStructured(maskCellRows(s, letters)).replace(GLUE, "") : s), letters), letters), letters), letters), letters), letters), letters), letters, false), letters), letters), letters)
+// A value the text wrote as a list of quoted pieces — key = "AKIA", "IOSF",
+// "ODNN", "7EXA", "MPLE" (a log line's JSON array of a token cut into groups,
+// a display that put one group inside each pair of quotes). Every piece sits
+// under the floors on its own, and a quote is a word's mark to the run
+// readers: no reading took the list, and the whole key printed on the card
+// while the CLI masked it (round-31 audit, measured 2026-12-19). The CLI
+// reads such a list twice over — its frame-aware maskCut head, and the
+// quoted-gap cut — and both mask the list as one value.
+//
+// The reading here is the CLI's: the head is the first piece, a piece
+// continues the run while its own material is short (sixteen characters, the
+// quoted-gap bound) or is a body the run reads on (a case-flipping group, the
+// CLI's own test), and the joined pieces have to read as one key. A piece
+// that opens its own long value ends the run: two whole keys written as a
+// list are two values, and each is masked where it stands — which is what
+// the CLI's word pass writes.
+const QPIECE = /(["'`])([A-Za-z0-9+/=_.:-]{1,512})\1|\u201c([A-Za-z0-9+/=_.:-]{1,512})\u201d|\u2018([A-Za-z0-9+/=_.:-]{1,512})\u2019/g
+// the gap that links two pieces of one list: a comma with up to four blanks
+// on each side, or blanks alone. A line break is not this list's separator
+// (an array that wrapped is the run readers' own), and two quotes with
+// nothing between them are two values.
+const QLINK = /^[ \t]{0,4},[ \t]{0,4}$|^[ \t]{1,4}$/
+function maskQuotedRun(s, letters) {
+  if (typeof s !== "string" || s.length > 32 * 1024) return s
+  if (!/["'\u2018\u2019\u201c\u201d`]/.test(s)) return s
+  // the pieces, with where their own material sits in the text
+  const pieces = []
+  for (const m of s.matchAll(QPIECE)) {
+    const mat = m[2] ?? m[3] ?? m[4]
+    pieces.push({ mat, open: m.index, at: m.index + 1, end: m.index + 1 + mat.length, after: m.index + m[0].length })
+  }
+  if (pieces.length < 2) return s
+  // the pieces of one list: two of them are one list when the gap between
+  // them is the list's own separator
+  const lists = []
+  let list = [pieces[0]]
+  for (let q = 1; q < pieces.length; q += 1) {
+    if (QLINK.test(s.slice(pieces[q - 1].after, pieces[q].open))) list.push(pieces[q])
+    else {
+      lists.push(list)
+      list = [pieces[q]]
+    }
+  }
+  lists.push(list)
+  const out = []
+  let from = 0
+  for (const items of lists) {
+    // a list of one piece is no list: the word readers own that piece, and
+    // their masks keep their own span
+    if (items.length < 2) continue
+    let i = 0
+    while (i < items.length) {
+      let j = i
+      while (j + 1 < items.length && readsOn(items[j + 1])) j += 1
+      const body = items.slice(i, j + 1).map((t) => t.mat).join("")
+      // (the joined pieces have to read as one key: the clean join, or the
+      // span as it was written — the quotes and commas between the pieces are
+      // the CLI's own bodyT, and the card's isKeyWord answers it the way the
+      // CLI's isKey does. A list of words joins to a word no reading takes, a
+      // list of names ("CustomerName", "ContactEmail") carries no numeral,
+      // and a list of numbers has no letters.)
+      if (
+        body.length >= 16 &&
+        body.length <= 128 &&
+        MAYKEY(body) &&
+        (vendorBody(body) || (/[0-9]/.test(body) && (isKeyWord(body, false) || isKeyWord(s.slice(items[i].at, items[j].end), false))))
+      ) {
+        out.push(s.slice(from, items[i].at), maskToken(body))
+        from = items[j].end
+        i = j + 1
+        continue
+      }
+      // (a piece that is a whole key of its own is masked where it stands:
+      // two whole keys written as a list are two values, and the CLI's word
+      // pass masks each of them apart. A piece with no numeral and no
+      // vendor's front is a word, and the word readers judge it.)
+      const one = items[i]
+      if (j === i && one.mat.length >= 12 && isKeyWord(one.mat, letters) && (frontLed(one.mat) || /[0-9]/.test(one.mat))) {
+        out.push(s.slice(from, one.at), maskToken(one.mat))
+        from = one.end
+      }
+      i += 1
+    }
+  }
+  return out.length ? out.join("") + s.slice(from) : s
+}
+// a join that carries a vendor's front is a key whatever its body's case:
+// the front is the evidence ("AKIAIOSF" beside "AKIAIOSF" is two halves of
+// one key's front, and the CLI's quoted-gap cut reads it as one value)
+const vendorBody = (b) => {
+  if (!frontLed(b)) return false
+  const rest = b.replace(/^(?:sk_(?:live|test)_|sk-|gsk_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|akia|asia|aida|aliyun|sg\.|xapp-|ms-)/i, "")
+  // a provider id behind a vendor front ("sk-preset", "sk-foreign") is a
+  // name, not a key: its pieces are words, and the CLI's quoted gap takes
+  // the front's own evidence only when the joined body carries a numeral or
+  // a vendor id's uppercase run
+  if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(rest)) return /[0-9]/.test(rest) || /[A-Z]{6,}/.test(rest)
+  return rest.length >= 8 && /^[A-Za-z0-9+/=_.-]+$/.test(rest)
+}
+// a piece continues the run while its material is short (the quoted-gap
+// bound) or is a body the run reads on: the CLI's own test, a group that
+// flips its case every character ("IjKlMnOpQrSt"). A piece with a front of
+// its own does not continue it — the CLI reads the front behind the quote
+// as a new value, and two keys in a list are two values.
+const readsOn = (t) => {
+  if (t.mat.length <= 16) return true
+  const x = t.mat
+  return x.length >= 7 && /[a-z]/.test(x) && /[A-Z]/.test(x) && !/[a-z]{3,}/.test(x) && !/[A-Z]{3,}/.test(x)
+}
+const maskAllRaw = (s, letters) => maskKeys(maskSpaced(maskCut(maskSpaced(maskCells(maskCaps(maskWide(sepSpacedCut(maskSep(maskCellCut(wideCut((typeof s === "string" ? maskQuotedRun(maskStructured(maskCellRows(s, letters)).replace(GLUE, ""), letters) : s), letters), letters), letters), letters), letters), letters), letters), letters, false), letters), letters), letters)
 // a key cut by one blank per cut — a line wrap, a paste broken at a terminal
 // width — is two words to every word reading and two pieces to the b64 and
 // path readers, which judge a contiguous run: the first half printed beside a

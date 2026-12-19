@@ -21989,3 +21989,100 @@ test("a spaced cut's gap may carry the next group's own leading mark", () => {
     }
   }
 })
+
+test("a key folded into nine-character groups is masked whole on the card", () => {
+  // Round-31 audit: round 30's two-run gap let sepSpacedCut's chain start in
+  // the middle of a blank-joined run ("ms-aaaa11 11-bbbb-2 222-cccc- …" masked
+  // from "222-" on the card, the first eighteen characters printed beside the
+  // ellipsis), while the commit before round 30 and the CLI masked whole. A
+  // head joined by blanks alone is the space readers' run.
+  const key = "ms-aaaa1111-bbbb-2222-cccc-333344445555"
+  const v = "value " + key.replace(/(.{9})/g, "$1 ").trim() + " here"
+  for (const [tag, out] of [["card", testables.cardText(v, "")], ["host", testables.hostText(v)]]) {
+    assert.equal(leakOfKey(out, key), "", `${tag} left key material: ${JSON.stringify(out)}`)
+    assert.equal(out, "value ms-a…5555 here", `${tag} masked only the middle: ${JSON.stringify(out)}`)
+  }
+})
+
+test("a key written as a list of quoted pieces is masked whole on the card", () => {
+  // Round-31 audit: a value the text wrote as a list of quoted pieces (a log
+  // line's JSON array of a token cut into groups, a display that wrote one
+  // group per quote) reached the card whole. Every piece sits under the
+  // floors on its own, and the quotes and commas are word marks to the run
+  // readers, so no reading took it — while the CLI read the same list (its
+  // frame-aware maskCut head, and the quoted-gap cut) and masked it.
+  const cases = [
+    ['key = "AKIA", "IOSF", "ODNN", "7EXA", "MPLE"', 'key = "AKIA…MPLE"'],
+    ["key = “AKIA”, “IOSF”, “ODNN”, “7EXA”, “MPLE”", "key = “AKIA…MPLE”"],
+    ["key = ‘AKIA’, ‘IOSF’, ‘ODNN’, ‘7EXA’, ‘MPLE’", "key = ‘AKIA…MPLE’"],
+    ['"AKIA" "IOSF" "ODNN" "7EXA" "MPLE"', '"AKIA…MPLE"'],
+    ['{"keys": ["AKIAIOSF", "ODNN7EXA", "MPLE"]}', '{"keys": ["AKIA…MPLE"]}'],
+    ['("AKIA", "IOSF", "ODNN", "7EXA", "MPLE")', '("AKIA…MPLE")'],
+    ['["AKIAIOSF", "AKIAIOSF"]', '["AKIA…IOSF"]'],
+    ['["ItemAlpha1", "ItemBeta2222"]', '["Item…2222"]'],
+    ['x = ["5f3a9c1e7d6c5b4a", "3f2e1d0c9b8a7654"]', 'x = ["5f3a…7654"]'],
+    ['token: "ghp_AbCd", "EfGh5678", "IjKl9012"', 'token: "ghp_…9012"'],
+    ['["AKIAIOSF", "AKIAIOSF"]', '["AKIA…IOSF"]'],
+    ['["ghp_AbCd", "EfGh5678"]', '["ghp_…5678"]'],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a quoted list of whole keys masks each key where it stands", () => {
+  // Round-31 audit: the card's run walk read two whole keys written as a list
+  // as one value and drew a single mask over both, so the card lost an item
+  // the CLI's word pass masks where it stands ("["AKIA…MPLE", "AKIA…MPLF"]").
+  const cases = [
+    ['{"keys": ["AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLF"]}', '{"keys": ["AKIA…MPLE", "AKIA…MPLF"]}'],
+    [
+      '["AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLF", "AKIAIOSFODNN7EXAMPLG"]',
+      '["AKIA…MPLE", "AKIA…MPLF", "AKIA…MPLG"]',
+    ],
+    [
+      '["eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ", "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"]',
+      '["eyJh…VCJ9", "eyJz…IyfQ", "SflK…sw5c"]',
+    ],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a list of ordinary words in quotes is left as written", () => {
+  // The quoted-list reading takes a list whose pieces join to a key. A list of
+  // words, of numbers, of names and of dates is the text's, on both doors.
+  for (const v of [
+    '["alpha", "beta", "gamma"]',
+    '["2024", "2025", "2026"]',
+    '["token-one", "token-two", "token-three"]',
+    '["name1","name2","name3","name4"]',
+    '["CustomerName", "ContactEmail"]',
+    '["order-1001", "order-1002", "order-1003"]',
+    '["aaaa-bbbb-cccc", "dddd-eeee-ffff"]',
+    '[ "AKIA" , "IOSF" ]',
+    '["ms-note", "ms-other"]',
+  ]) {
+    assert.equal(testables.cardText(v, ""), v, `the card masked a list of words: ${JSON.stringify(v)}`)
+    assert.equal(arg(v), v, `the CLI masked a list of words: ${JSON.stringify(v)}`)
+  }
+})
