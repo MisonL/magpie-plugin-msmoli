@@ -22277,3 +22277,29 @@ test("a constant's name with a number at its tail is left readable on both doors
     }
   }
 })
+
+test("a value that is a whole key masks where it stands, not with the field after it", () => {
+  // Round-31 audit, group 3: the quoted-list reading pulled the next field
+  // of a JSON line into the mask of the value before it
+  // ('{"request_id":"3f2b1c4d5e6f7a8b","status":200}' came out
+  // '{"request_id":"3f2b…atus":200}'): the span-as-written fallback read the
+  // sixteen hex characters inside the span as the whole span's key. A head
+  // that is a key of its own ends the run and masks where it stands.
+  const cases = [
+    ['{"request_id":"3f2b1c4d5e6f7a8b","status":200}', '{"request_id":"3f2b…7a8b","status":200}'],
+    // a list of cut groups is still one key
+    ['["AKIA", "IOSF", "ODNN", "7EXA", "MPLE"]', '["AKIA…MPLE"]'],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

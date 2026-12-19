@@ -4602,11 +4602,18 @@ function maskQuotedRun(s, letters) {
       // CLI's isKey does. A list of words joins to a word no reading takes, a
       // list of names ("CustomerName", "ContactEmail") carries no numeral,
       // and a list of numbers has no letters.)
+      // a piece that is a whole key on its own is a value: the run it heads
+      // merges only when the clean join reads as a key too ("5f3a9c1e7d6c5b4a"
+      // "3f2e1d0c9b8a7654" is a 32-hex digest), not when only the span as
+      // written does — the sixteen hex inside '{"request_id":"3f2b…","status"}'
+      // made the span read as a key and pulled the next field into the mask
+      // (round-31 audit, group 3)
+      const whole = items[i].mat.length >= 12 && isKeyWord(items[i].mat, letters) && (frontLed(items[i].mat) || /[0-9]/.test(items[i].mat))
       if (
         body.length >= 16 &&
         body.length <= 128 &&
         MAYKEY(body) &&
-        (vendorBody(body) || (/[0-9]/.test(body) && (isKeyWord(body, false) || isKeyWord(s.slice(items[i].at, items[j].end), false))))
+        (vendorBody(body) || (/[0-9]/.test(body) && (isKeyWord(body, false) || (!whole && isKeyWord(s.slice(items[i].at, items[j].end), false)))))
       ) {
         out.push(s.slice(from, items[i].at), maskToken(body))
         from = items[j].end

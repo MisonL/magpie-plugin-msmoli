@@ -26,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1322 tests, per file
-  782/512/8/20).
+- The publish gate's floors follow the suite (1323 tests, per file
+  783/512/8/20).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
@@ -45,6 +45,10 @@ All notable changes to this project are documented here. The format follows
     "CHECKIN_BUDGET_MS 25", "DEFAULT_TIMEOUT30000") is left readable on both
     doors: it read as a key cut into underscore groups. A key whose groups
     carry no spelled words ("AKIAIOSF_ODNN7EXAMPLE") keeps its mask.
+  - A value that is a whole key masks where it stands, not with the field
+    after it: a JSON line's request id ('{"request_id":"3f2b1c4d5e6f7a8b",
+    "status":200}') came out with the next field's name inside the mask on
+    both doors. A list of cut groups ("AKIA", "IOSF", ...) is still one key.
 
 - A run interrupted between two magpie steps (SIGINT/SIGTERM) no longer goes
   on to the next step: the plan stops at the interruption, and the exit code

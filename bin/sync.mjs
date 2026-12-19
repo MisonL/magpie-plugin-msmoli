@@ -2605,17 +2605,34 @@ const maskQuotedRun = (s) => {
       // this door's own bodyT). A list of words joins to a word no reading
       // takes, a list of names carries no numeral, a list of numbers no
       // letters.
+      // a piece that is a whole key on its own is a value: the run it heads
+      // merges only when the clean join reads as a key too ("5f3a9c1e7d6c5b4a"
+      // "3f2e1d0c9b8a7654" is a 32-hex digest), not when only the span as
+      // written does — the sixteen hex inside '{"request_id":"3f2b…","status"}'
+      // made the span read as a key and pulled the next field into the mask
+      // (round-31 audit, group 3)
+      const whole = items[i].mat.length >= 12 && isKey(items[i].mat, false) && (fronted(items[i].mat) || /[0-9]/.test(items[i].mat))
       if (
         body.length >= 16 &&
         body.length <= 128 &&
         body.length >= 12 &&
         /[A-Za-z=-]/.test(body) &&
-        (quotedVendor(body) || (/\d/.test(body) && (isKey(body, false) || isKey(s.slice(items[i].at, items[j].end), false))))
+        (quotedVendor(body) || (/\d/.test(body) && (isKey(body, false) || (!whole && isKey(s.slice(items[i].at, items[j].end), false)))))
       ) {
         out.push(s.slice(from, items[i].at), mask(body))
         from = items[j].end
         i = j + 1
         continue
+      }
+      // a piece that is a whole key of its own is masked where it stands: the
+      // list is a list of values, and the value before the next field of a
+      // JSON line ('{"request_id":"3f2b1c4d5e6f7a8b","status":200}') is
+      // masked on its own instead of being read with the field after it
+      // (round-31 audit, group 3)
+      const one = items[i]
+      if ((j === i || whole) && one.mat.length >= 12 && isKey(one.mat, false) && (fronted(one.mat) || /[0-9]/.test(one.mat))) {
+        out.push(s.slice(from, one.at), mask(one.mat))
+        from = one.end
       }
       i += 1
     }
