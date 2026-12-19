@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1312 tests: all of them run on a case-folding volume, and
+// Today's suite is 1319 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1310 passing and 2 skipped. The floor leaves room
+// so a full run there is 1317 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a vanished
 // plugin or sync file.
 // The count is what the runner reports present — passing plus skipped — because
@@ -19,14 +19,14 @@
 import { readFileSync } from "node:fs"
 import { posix } from "node:path"
 
-export const MIN_TESTS = 1312
+export const MIN_TESTS = 1319
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1303 minus a margin wider than any
+// has a second, passing-only bound: today's 1310 minus a margin wider than any
 // legitimate runtime skip (bun's one, and the few Windows adds).
-export const MIN_PASS = 1303
+export const MIN_PASS = 1310
 
 // The count floor alone does not say which file a loss came from, and it
 // stops naming the culprit once the other files grow: at today's floor a
@@ -45,7 +45,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (772 / 512 / 8 / 20); keep them
+// floor of its own. The numbers are today's counts (779 / 512 / 8 / 20); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -89,7 +89,7 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 772 },
+  { file: "test/plugin.test.mjs", min: 779 },
   { file: "test/sync.test.mjs", min: 512 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a

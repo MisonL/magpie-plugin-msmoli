@@ -8,6 +8,27 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's second batch: the two doors read a cut the same
+  way again. On the card a key cut by a wide blank run ("AKIAIOSF
+  ODNN7EXAMPLE" in a column layout), by a display's math mark (the minus
+  U+2212, the asterisk operator U+2217, the low asterisk U+204E, the
+  four-dot punctuation U+2055, the full-width and ASCII asterisks) or by an
+  astral mark standing as its own word between blanks is masked whole, as on
+  the terminal; the terminal's run now counts its gap in characters, so one
+  astral mark in the gap no longer breaks the join. A value written half in
+  ASCII and half in full width ("AKIAIOSF ＯＤＮＮ７ＥＸＡＭＰＬＥ", a vendor
+  key followed by its full-width tail) is read as the span the terminal's
+  folded reading takes, and the mask keeps the value's own ends as typed. On
+  the terminal a vendor front cut by spaces ("glpat-AbCdEfGh IjKl
+  MnOpQrStUvWx") is read without a digit, a base64 value cut by " /" seams is
+  masked from its first segment instead of leaving the head printed beside
+  the tail cells, and a quoted list joining to one key ('key: "ms-aaaa",
+  "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
+  quoted pieces is masked whole on the card as it was on the terminal: the
+  card took the second piece on its own and left the first printed.
+- The publish gate's floors follow the suite (1319 tests, per file
+  779/512/8/20).
+
 - A run interrupted between two magpie steps (SIGINT/SIGTERM) no longer goes
   on to the next step: the plan stops at the interruption, and the exit code
   is the signal's (143), not the success of a run that never finished.

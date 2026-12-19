@@ -677,6 +677,23 @@ const foldMaskCell = (m, seg, maskTail, _gap, word) => {
 // declines a span whose blank-carried word joins it into a key (the scrub
 // door's first pass, whose later readers and the final per-line arg take
 // those spans whole — the old yield guard, kept for that door).
+// does the span start behind a " /" seam — a slash standing on blanks after a
+// value's own slash-separated piece? Then the span is the tail of a longer
+// value the run readers join whole, and masking it here would leave the head
+// beside the mask (round-31 parity sweep: "AbCd1234+/Ef /Gh5678+/IjKl 9012="
+// came out with its first eight characters in the clear). The walk is bounded
+// and linear: a regex over the whole prefix backtracked on a page of paths.
+const seamBefore = (whole, offset) => {
+  let i = offset - 1
+  if (i < 0 || whole[i] !== "/") return false
+  let j = i - 1
+  while (j >= 0 && /[ \t\u00a0\u3000\r\n]/.test(whole[j])) j -= 1
+  if (j === i - 1) return false
+  let k = j
+  while (k >= 0 && k > j - 256 && /[A-Za-z0-9+=_.\/-]/.test(whole[k])) k -= 1
+  const token = whole.slice(k + 1, j + 1)
+  return token.includes("/") && /[0-9A-Z]/.test(token)
+}
 const maskPathCut = (s, mode = "full") => {
   if (typeof s !== "string" || s.length < 16 || !/[\\/]/.test(s)) return s
   // a masked front has no digits left ("K7MDENG" went into the "…"), so a
@@ -687,6 +704,16 @@ const maskPathCut = (s, mode = "full") => {
   const folded = s.replace(MASK_CONT_CELL, foldMaskCell)
   if (!/\d/.test(s)) return folded
   return folded.replace(PATH_CUT_SPAN, (match, offset, whole) => {
+    // a span the text continues from behind a " /" seam is the tail of a value
+    // the run readers own whole: the inner pass (arg's source-first call)
+    // masked it alone here, and the run reader, which joins across the seam,
+    // then saw a mask and left the head as written (round-31 parity sweep:
+    // "AbCd1234+/Ef /Gh5678+/IjKl 9012=" came out with its first eight
+    // characters in the clear). The outer pass after the run readers re-reads
+    // a whole value as one span when nothing ran, so declining here loses no
+    // span. A path with prose in front ("ls / ") is no seam: the "/" must
+    // stand directly behind a key-material word across blanks alone.
+    if (seamBefore(whole, offset)) return match
     // the blank-carried words at either end of a path span are the same key's
     // own cells when they join with it into one: a cut key touches a path
     // from either side ("wJalrXUt nFEMI/K7MDENG/…" on the scrub pass,
@@ -2491,6 +2518,89 @@ const splitQuery = (w) => {
   }
   return [w, ""]
 }
+// A list of quoted pieces that joins to one key ("key: \"ms-aaaa\", \"1111-b\",
+// \"2222-cccc\", \"3333-dddd\""): the card reads such a list through its
+// quoted-run reading and masked it whole, while this door's word pass took
+// each piece's frame off and found no head in it, so the list went out as
+// written (round-31 parity sweep). The reading is the card's, with this
+// door's own key question: the pieces of one list are the ones the list's
+// separator links, and the joined body has to read as one key.
+const QPIECE = /(["'`])([A-Za-z0-9+/=_.:-]{1,512})\1|“([A-Za-z0-9+/=_.:-]{1,512})”|‘([A-Za-z0-9+/=_.:-]{1,512})’/g
+const QLINK = /^[ \t]{0,4},[ \t]{0,4}$|^[ \t]{1,4}$/
+const QUOTED_VENDOR = /^(?:sk_(?:live|test)_|sk-|gsk_|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|akia|asia|aida|aliyun|sg\.|xapp-|ms-)/i
+// a join that carries a vendor's front is a key whatever its body's case: the
+// front is the evidence. A provider id behind the front ("sk-preset",
+// "sk-foreign") is a name: its pieces are words, and the join takes the
+// front's own evidence only with a numeral or a vendor id's uppercase run
+const quotedVendor = (b) => {
+  if (!fronted(b)) return false
+  const rest = b.replace(QUOTED_VENDOR, "")
+  if (/^[a-z]+(?:[-_][a-z]+)+$/i.test(rest)) return /[0-9]/.test(rest) || /[A-Z]{6,}/.test(rest)
+  return rest.length >= 8 && /^[A-Za-z0-9+/=_.-]+$/.test(rest)
+}
+// a piece continues the run while its material is short (the quoted-gap
+// bound) or is a body the run reads on: a group that flips its case every
+// character ("IjKlMnOpQrSt"). A piece with a front of its own does not
+// continue it — two keys in a list are two values.
+const quotedReadsOn = (t) => {
+  if (t.mat.length <= 16) return true
+  const x = t.mat
+  if (x.length >= 7 && /[a-z]/.test(x) && /[A-Z]/.test(x) && !/[a-z]{3,}/.test(x) && !/[A-Z]{3,}/.test(x)) return true
+  // a long body of alternating digits and letters ("e6f7a8b9c0d1e2f3a4b5c6d")
+  // continues the run as a cut's group does (the card's readsOn has the same arm)
+  return x.length >= 7 && /[0-9]/.test(x) && /[A-Za-z]/.test(x) && !/[A-Za-z]{3,}/.test(x)
+}
+const maskQuotedRun = (s) => {
+  if (typeof s !== "string" || s.length > 32 * 1024) return s
+  if (!/["'‘’“”`]/.test(s)) return s
+  const pieces = []
+  for (const m of s.matchAll(QPIECE)) {
+    const mat = m[2] ?? m[3] ?? m[4]
+    pieces.push({ mat, open: m.index, at: m.index + 1, end: m.index + 1 + mat.length, after: m.index + m[0].length })
+  }
+  if (pieces.length < 2) return s
+  const lists = []
+  let list = [pieces[0]]
+  for (let q = 1; q < pieces.length; q += 1) {
+    if (QLINK.test(s.slice(pieces[q - 1].after, pieces[q].open))) list.push(pieces[q])
+    else {
+      lists.push(list)
+      list = [pieces[q]]
+    }
+  }
+  lists.push(list)
+  const out = []
+  let from = 0
+  for (const items of lists) {
+    // a list of one piece is no list: the word readers own that piece
+    if (items.length < 2) continue
+    let i = 0
+    while (i < items.length) {
+      let j = i
+      while (j + 1 < items.length && quotedReadsOn(items[j + 1])) j += 1
+      const body = items.slice(i, j + 1).map((t) => t.mat).join("")
+      // the joined pieces have to read as one key: the clean join, or the
+      // span as it was written (the quotes and commas between the pieces are
+      // this door's own bodyT). A list of words joins to a word no reading
+      // takes, a list of names carries no numeral, a list of numbers no
+      // letters.
+      if (
+        body.length >= 16 &&
+        body.length <= 128 &&
+        body.length >= 12 &&
+        /[A-Za-z=-]/.test(body) &&
+        (quotedVendor(body) || (/\d/.test(body) && (isKey(body, false) || isKey(s.slice(items[i].at, items[j].end), false))))
+      ) {
+        out.push(s.slice(from, items[i].at), mask(body))
+        from = items[j].end
+        i = j + 1
+        continue
+      }
+      i += 1
+    }
+  }
+  return out.length ? out.join("") + s.slice(from) : s
+}
 const maskCut = (s) => {
   // a body of many KiB of one-character words costs far more reading than a
   // card ever shows: past 32 KiB the pass is skipped, and the other readings
@@ -2871,7 +2981,7 @@ const maskCut = (s) => {
       // the join has to read as a key of 20+, as it does below
       const flipsWhole = pieces.length >= 2 && /[a-z]/.test(bodyT) && /[A-Z]/.test(bodyT) && !pieces.some((w) => /[a-z]{3,}/.test(w))
       const cut =
-        (/\d/.test(bodyT) || flipsWhole) &&
+        (/\d/.test(bodyT) || flipsWhole || fronted(pieces[0])) &&
         bodyT.length >= (frontish ? 16 : 20) &&
         !bodyT.includes(MASKED) &&
         // a middot or a bullet is a cut's spelling too, and the key it writes
@@ -2882,7 +2992,7 @@ const maskCut = (s) => {
         !/^\d+$/.test(bodyT.replace(/[^A-Za-z0-9]/g, "")) &&
         // (a body whose letters are one word — "NickName=[1, 1, …]" — is a
         // frame, not a key's front: a key carries other marks with its letters)
-        (/[\d]/.test(bodyT.replace(/[^A-Za-z0-9]/g, "").replace(/^[A-Za-z]+/, "")) || !isKey(bodyT.replace(/[^A-Za-z]/g, ""), false)) &&
+        (/[\d]/.test(bodyT.replace(/[^A-Za-z0-9]/g, "").replace(/^[A-Za-z]+/, "")) || !isKey(bodyT.replace(/[^A-Za-z]/g, ""), false) || fronted(pieces[0])) &&
           (isKey(bodyT, false) ||
           // the key the pieces write when the card's own separators — the
           // middots and the hyphens a UUID is drawn with — are left out
@@ -3010,7 +3120,7 @@ const capsRun = (s) => {
     const piece = (w) => w.replace(/[·•∙‧・]+$/, "").replace(TAIL, "")
     // the join stops at four times RUNCUT: a key is never longer, and a body
     // of tiny words ("1A1 1A1 …") is otherwise re-read from every start
-    while (j + 1 < words.length && body.length < 4 * RUNCUT && s.slice(words[j].index + words[j][0].length, words[j + 1].index).length <= 2 && /^[A-Z0-9]{2,}$/.test(piece(words[j + 1][0]))) {
+    while (j + 1 < words.length && body.length < 4 * RUNCUT && [...s.slice(words[j].index + words[j][0].length, words[j + 1].index)].length <= 2 && /^[A-Z0-9]{2,}$/.test(piece(words[j + 1][0]))) {
       j += 1
       body += piece(words[j][0])
     }
@@ -3562,7 +3672,7 @@ export function arg(v) {
   // source first). The ordinary path cut stays with the readings below: the
   // inner pass takes only spans that consume a blank-carried cell, so the
   // glue- and tag-stepping readers keep their own joins.
-  const inner = argInner(maskLongB64(maskDotCut(maskTagCuts(maskTagJoin(maskPathCut(text, "carried"))))), true)
+  const inner = argInner(maskLongB64(maskDotCut(maskTagCuts(maskTagJoin(maskPathCut(maskQuotedRun(text), "carried"))))), true)
   return maskB64Fold(seamMerge(restoreCredFields(maskPathCut(inner), names)))
 }
 
@@ -6754,7 +6864,7 @@ export function scrub(out, ...secrets) {
   // ("wJalrXUtnFEMI/P,/oVd7…BF==" — a regression the round-6 fuzz found,
   // measured 2026-12-08). A span no blank word follows is still masked here,
   // as it always was
-  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(maskPathCut(protectedText, "yield")))))))
+  let s = wideCutCli(cutWords(cutMid(maskStructured(maskLongB64(maskDotCut(maskPathCut(maskQuotedRun(protectedText), "yield")))))))
   for (const secret of secrets) {
     if (secret) s = maskEchoes(s.split(secret).join(mask(secret)), secret)
   }

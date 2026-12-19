@@ -2062,14 +2062,22 @@ function maskSpaced(s, letters, frameValues = true) {
   const vendorW = wordMemo((w) => VENDOR.test(w))
   const msW = wordMemo((w) => /^ms-/i.test(w))
   const front = (w) => vendorW(w) || msW(w) || spanFrontW(w)
-  // a gap a run is read across: one space, a no-break or ideographic one, a
-  // line break, or a middot or a bullet (one or two, with at most one space
-  // each side). The middot is a cut's other spelling as well as a display's
+  // a gap a run is read across: blanks, a no-break or ideographic one, a line
+  // break, in any length, or a middot or a bullet (one or two, with at most one
+  // space each side). The middot is a cut's other spelling as well as a display's
   // own separator; which one it is, is decided by the words on either side —
   // a key's front or a piece that does not read as a word is key material, a
   // word on both sides is prose ("release · notes"), and the cut still has to
   // be key-shaped below
-  const spaces = (g) => /^[ \t 　\r\n]+$/.test(g) && g.length <= 2
+  // (the blank run within a line is not bounded: a key copied out of a column
+  // layout keeps the padding its display drew, and the terminal reads across
+  // it — the round-31 parity sweep measured "AKIAIOSF         ODNN7EXAMPLE"
+  // masked in the log line and printed whole on the card. A gap with a line
+  // break in it stays at two characters: the wrapped-line continuation is the
+  // line readers' own, and the run reading taking it first wrote two masks
+  // where seamMerge extends one ("a covered continuation extends the mask in
+  // front", measured on the round-32 suite))
+  const spaces = (g) => /^[ \t 　]+$/.test(g) || (/^[ \t 　\r\n]+$/.test(g) && g.length <= 2)
   // a capitalised word ("Qwen3-Max") is a caption, not a piece of a key: two of
   // them either side of a middot are a list ("Qwen3-Max · Qwen3-Coder"), which
   // the card drew as one key before this
@@ -4041,8 +4049,20 @@ const wideCut = (s, letters) => {
 // keyboard writes, the display's marks, and the compatibility/invisible forms
 // a paste leaves inside a value. See SEPCUT below for what it leaves out and
 // why; the same string builds the card's grid gaps and the CLI's CUT_MARKS.
+// The separator a text stands between two cells with where it is neither a
+// frame nor key material: the asterisk a terminal writes a cut with
+// ("AKIAIOSF * ODNN7EXAMPLE"). The rest of the ASCII punctuation stays out —
+// measured on the round-32 suite, "@" joined a connection string's host into
+// its password, and "&", "?", "%" and "!" belong to query strings, prose and
+// math the card keeps readable. Quotes, brackets and backslashes stay out (a
+// frame closes a value), and so does what a key carries itself (+ = . - _ /).
+// The display's math forms of the star and dash marks are in the literal
+// above: U+2212 minus, U+2217 asterisk operator, U+204E low asterisk, U+2055
+// four-dot punctuation, U+FF0A full-width asterisk (round-31 parity sweep: the
+// terminal read each of these as a cut and the card kept the key as written).
+const SEPCUT_MARKS = "*"
 const SEPCUT_CHARS =
-  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\u{10EAD}"
+  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\uff0a\u204e\u2055\u2212\u2217\u{10EAD}" + SEPCUT_MARKS
 
 // SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
 // the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
@@ -4103,11 +4123,15 @@ const sepSpacedCut = (s, letters) => {
   if (typeof s !== "string" || s.length > 32 * 1024 || !CARD_GAP_TEST.test(s)) return s
   const words = [...s.matchAll(/[^\s]+/g)]
   if (words.length < 2) return s
+  // a short all-capitals cell is a key's group as often as a word: the CLI's
+  // sideKey asks the same four-character floor (round-31 parity sweep: the
+  // card's eight-character floor left "AKIA 𐺭 IOSF ODNN7EXAMPLE"'s head as
+  // written while the terminal masked the whole key)
   const sideKey = (w) =>
     /^[A-Za-z0-9+/=_.-]+$/.test(w) && w.length >= 4 && !CELL_CONST.test(w) &&
     (VENDOR.test(w) || UUID.test(w) || /^[0-9a-f]{24,}$/i.test(w) || keyBody.test(w) ||
       (w.match(/[a-z][A-Z]/g) ?? []).length >= 2 ||
-      (/^[A-Z0-9+/=_.-]+$/.test(w) && /[A-Z]/.test(w) && w.length >= 8) ||
+      (/^[A-Z0-9+/=_.-]+$/.test(w) && /[A-Z]/.test(w) && w.length >= 4) ||
       (/^[0-9a-f-]+$/i.test(w) && /\d/.test(w) && /[a-f]/i.test(w)) || /^\d{8,}$/.test(w))
   const out = []
   let from = 0
@@ -4603,9 +4627,61 @@ const vendorBody = (b) => {
 const readsOn = (t) => {
   if (t.mat.length <= 16) return true
   const x = t.mat
-  return x.length >= 7 && /[a-z]/.test(x) && /[A-Z]/.test(x) && !/[a-z]{3,}/.test(x) && !/[A-Z]{3,}/.test(x)
+  if (x.length >= 7 && /[a-z]/.test(x) && /[A-Z]/.test(x) && !/[a-z]{3,}/.test(x) && !/[A-Z]{3,}/.test(x)) return true
+  // a long body of alternating digits and letters ("e6f7a8b9c0d1e2f3a4b5c6d")
+  // continues the run as a cut's group does: no word of prose is written so,
+  // and the CLI's run reader joins the same pair ('ms-1a2b3c4d5'
+  // 'e6f7a8b9c0d1e2f3a4b5c6d' -> 'ms-1…5c6d', a sync suite fixture)
+  return x.length >= 7 && /[0-9]/.test(x) && /[A-Za-z]/.test(x) && !/[A-Za-z]{3,}/.test(x)
 }
-const maskAllRaw = (s, letters) => maskKeys(maskSpaced(maskCut(maskSpaced(maskCells(maskCaps(maskWide(sepSpacedCut(maskSep(maskCellCut(wideCut((typeof s === "string" ? maskQuotedRun(maskStructured(maskCellRows(s, letters)).replace(GLUE, ""), letters) : s), letters), letters), letters), letters), letters), letters), letters), letters, false), letters), letters), letters)
+// A value written half in ASCII and half in full width ("AKIAIOSF
+// ＯＤＮＮ７ＥＸＡＭＰＬＥ", or a vendor key followed by its full-width tail) is
+// no ASCII word to the walks above: the wide characters are no word to them
+// and each piece is short on its own. The CLI reads such a value through its
+// folded-span reading (foldedSpans); the card's maskWide reads only a value
+// that opens like a ModelScope key, so the mixed spelling went out whole on
+// the card while the terminal masked it (round-31 parity sweep). This reader
+// takes the span the terminal's takes — the words that fold and the key
+// material standing around them — and asks the card's own readings of the
+// folded body. The mask keeps the value's own ends as typed, as the
+// terminal's does ("AKIA…ＭＰＬＥ").
+const maskFoldSpan = (s, letters) => {
+  if (typeof s !== "string" || s.length > 32 * 1024 || !/[^\x00-\x7f]/.test(s)) return s
+  const words = [...s.matchAll(/[^\s]+/g)]
+  if (words.length < 2) return s
+  const KEYCH = /^[A-Za-z0-9+/=_.-]+$/
+  const folds = (w) => /[^\x00-\x7f]/.test(w) && w.normalize("NFKC") !== w
+  // key material: the key's alphabet, carrying a digit or a capital, and no
+  // written word ("is", "invalid" end the span; "Key" before it is the text's)
+  const keyMat = (t) => KEYCH.test(t) && (/\d/.test(t) || /[A-Z]/.test(t)) && !/^[a-z]{2,}$/.test(t) && !/^[A-Z][a-z]{2,}$/.test(t)
+  const out = []
+  let from = 0
+  let i = 0
+  while (i < words.length) {
+    const seed = words[i][0]
+    // (a mask we wrote is not a span: "…" folds to three dots, and a page of
+    // masks read as one span came back as one mask — the round-32 suite's
+    // "a page of masks is not read as one cut")
+    if (seed.includes("…") || !folds(seed) || !keyMat(seed.normalize("NFKC"))) {
+      i += 1
+      continue
+    }
+    let start = i
+    let end = i
+    const spanStart = (k) => words[k].index
+    const spanEnd = (k) => words[k].index + words[k][0].length
+    while (start > 0 && spanEnd(end) - spanStart(start - 1) <= 96 && !words[start - 1][0].includes("…") && keyMat(words[start - 1][0].normalize("NFKC"))) start -= 1
+    while (end + 1 < words.length && spanEnd(end + 1) - spanStart(start) <= 96 && !words[end + 1][0].includes("…") && keyMat(words[end + 1][0].normalize("NFKC"))) end += 1
+    const body = words.slice(start, end + 1).map((w) => w[0].normalize("NFKC")).join("")
+    if (body.length >= 16 && body.length <= 128 && KEYCH.test(body) && /[A-Za-z]/.test(body) && maskAllRaw(body, letters) !== body) {
+      out.push(s.slice(from, spanStart(start)), maskToken(s.slice(spanStart(start), spanEnd(end))))
+      from = spanEnd(end)
+    }
+    i = end + 1
+  }
+  return out.length ? out.join("") + s.slice(from) : s
+}
+const maskAllRaw = (s, letters) => maskKeys(maskSpaced(maskCut(maskSpaced(maskCells(maskCaps(maskFoldSpan(maskWide(sepSpacedCut(maskSep(maskCellCut(wideCut((typeof s === "string" ? maskQuotedRun(maskStructured(maskCellRows(s, letters)).replace(GLUE, ""), letters) : s), letters), letters), letters), letters), letters), letters), letters), letters), letters, false), letters), letters), letters)
 // a key cut by one blank per cut — a line wrap, a paste broken at a terminal
 // width — is two words to every word reading and two pieces to the b64 and
 // path readers, which judge a contiguous run: the first half printed beside a

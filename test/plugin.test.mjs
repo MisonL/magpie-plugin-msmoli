@@ -22086,3 +22086,102 @@ test("a list of ordinary words in quotes is left as written", () => {
     assert.equal(arg(v), v, `the CLI masked a list of words: ${JSON.stringify(v)}`)
   }
 })
+
+test("a key cut by a wide blank run, a dash or asterisk mark, or an astral mark is masked the same on both doors", () => {
+  // Round-31 parity sweep: the terminal read a cut spelled with a display's
+  // math marks (U+2212 minus, U+2217 asterisk operator, U+204A low asterisk,
+  // U+2055 four-dot punctuation) and with a blank run longer than two while
+  // the card kept the key as written; an astral mark (U+10EAD) standing as
+  // its own word with blanks around it was read past by the terminal's run
+  // and left the head of the key printed on the card. The terminal's run
+  // counted its gap in UTF-16 units, so a gap of two astral marks read as
+  // four and broke the run. Both doors read these the same now.
+  const cases = [
+    ["AKIAIOSF         ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIA 𐺭 IOSF ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF ⁕ ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF * ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF − ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF ∗ ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF ⁎ ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF𐺭𐺭ODNN7EXAMP𐺭𐺭LE", "AKIA…MPLE"],
+    ["AKIA 𐺭IOSF ODNN7EXAMPLE", "AKIA…MPLE"],
+    ["AKIAIOSF　ODNN7EXAMPLE", "AKIA…MPLE"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a value that starts in ASCII and ends in full width is masked whole on both doors", () => {
+  // Round-31 parity sweep: the card's wide reading only took a ModelScope
+  // front, so an ASCII head with a full-width tail went out whole on the
+  // card while the terminal masked it ("AKIAIOSF ＯＤＮＮ７ＥＸＡＭＰＬＥ");
+  // a vendor key followed by its full-width tail had only the ASCII part
+  // masked on the card, the tail printed beside it. The terminal reads the
+  // span through its folded-span reading; the card reads the same span now,
+  // and the mask keeps the value's own ends as typed.
+  const cases = [
+    ["AKIAIOSF ＯＤＮＮ７ＥＸＡＭＰＬＥ", "AKIA…ＭＰＬＥ"],
+    ["AKIAIOSF　ＯＤＮＮ７ＥＸＡＭＰＬＥ", "AKIA…ＭＰＬＥ"],
+    ["AKIAIOSF ＯＤＮＮ７ＥＸＡＭＰＬＥ is invalid", "AKIA…ＭＰＬＥ is invalid"],
+    ["ghp_AbCd1234EfGh5678IjKl9012MnOp3456 ＸｙＺ９８７６５", "ghp_…８７６５"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // full-width text that is no key keeps its shape
+  for (const t of ["今天天气不错，我们去公园散步吧。", "ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰ", "魔粒：每日签到可得 200"]) {
+    assert.equal(testables.maskAll(t, true), t, `ordinary text was masked: ${JSON.stringify(testables.maskAll(t, true))}`)
+    assert.equal(arg(t), t, `the CLI masked ordinary text: ${JSON.stringify(arg(t))}`)
+  }
+})
+
+test("a vendor front cut by spaces, a path cut by blanks, and a quoted list are masked whole on the terminal too", () => {
+  // Round-31 parity sweep, the other direction: the card masked these and
+  // the terminal printed the key in the clear. The terminal's run closed its
+  // join question without a digit for a vendor-fronted run ("glpat-…" cut by
+  // spaces); its path reading masked the blank-carried tail cells of a
+  // base64 value cut by " /" and left the head segment beside the mask; and
+  // it had no quoted-list reading, so a list of quoted pieces joined to one
+  // key went out whole on the terminal while the card masked it.
+  const cases = [
+    ["glpat-AbCdEfGh IjKl MnOpQrStUvWx", "glpa…UvWx"],
+    ["AbCd1234+/Ef /Gh5678+/IjKl 9012=", "AbCd…012="],
+    ['key: "ms-aaaa", "1111-b", "2222-cccc", "3333-dddd"', 'key: "ms-a…dddd"'],
+    // a value cut into two quoted pieces: the card's quoted-run reading took
+    // the second piece on its own and left the first printed (the round-31
+    // audit found the pair; the CLI joined it whole)
+    ["'ms-1a2b3c4d5' 'e6f7a8b9c0d1e2f3a4b5c6d'", "'ms-1…5c6d'"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
