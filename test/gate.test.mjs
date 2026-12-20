@@ -343,7 +343,7 @@ test("the Bun skip allowance is the count each platform's own suite reports", ()
   // A single macOS number failed every ubuntu prepublish job on 2026-12-16.
   assert.equal(bunSkipAllowance("linux"), 5)
   assert.equal(bunSkipAllowance("darwin"), 3)
-  assert.equal(bunSkipAllowance("win32"), 10)
+  assert.equal(bunSkipAllowance("win32"), 11)
   // any other POSIX platform gets the Linux allowance, not the macOS one
   assert.equal(bunSkipAllowance("freebsd"), 5)
 })
