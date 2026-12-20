@@ -22396,6 +22396,125 @@ test("a quoted list of field names and a row of model names stay readable on bot
   }
 })
 
+test("a page of short lines is not one key across their line breaks", () => {
+  // Round-31 audit, group 3: the space readers joined four short lines of a
+  // subprocess's error ("aa bb 0", "aa bb 1", …) into one body across the
+  // breaks and masked it whole — a wrapped key's continuation is a piece of
+  // the key (four key characters or more), and a fresh line of two-character
+  // cells is not one.
+  const cases = ["aa bb 0\naa bb 1\naa bb 2\naa bb 3", "x\naa bb 1\naa bb 2", "aa bb 0 aa bb 1 aa bb 2 aa bb 3"]
+  // the card doors print a value on one line (a break becomes a space, the
+  // convention they have for every message), so the reading is compared
+  // against that width; maskAll and scrub keep the breaks
+  const oneLine = (v) => v.replace(/\r?\n/g, " ")
+  for (const v of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      const want = tag === "maskAll" || tag === "scrub" ? v : oneLine(v)
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // the wrapped key the cross-line reading exists for still masks whole
+  const key = "9f8e7d6c5b4a39281706f5e4d3c2b1a0"
+  for (const v of [`token: ${key.slice(0, 16)}\n        ${key.slice(16)}`, `${key.slice(0, 12)},\n${key.slice(12)}`]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} left a wrapped key's half: ${JSON.stringify(out)}`)
+      assert.ok(out.includes("…"), `${tag} masked nothing of a wrapped key: ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a vendor front the display cut across a space is one key", () => {
+  // Round-31 audit, group 3 (the last of the cut-front leaks): the card read
+  // "github_pa t_…" as a frame word and a value and printed the front's own
+  // characters beside the mask; the terminal masked only the second word and
+  // kept "github_pat_Ab". A front cut across the space is the same front.
+  const cases = [
+    ["github_pa t_AbCdEfGhIjKlMnOpQrStUvWx", "github_pat_AbCdEfGhIjKlMnOpQrStUvWx", "gith…UvWx"],
+    ["sk_liv e_AbCdEfGhIjKlMnOpQrSt", "sk_live_AbCdEfGhIjKlMnOpQrSt", "sk_l…QrSt"],
+  ]
+  for (const [v, key, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(leakOfKey(out, key), "", `${tag} kept key material: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a key cut by a typographic mark outside the enumerated set still masks", () => {
+  // Round-31 audit, group 3: the run's mark class covered the common
+  // typographic separators but not the hyphen bullet (U+2043), the reversed
+  // semicolon (U+204F), the low macron (U+02CD) or the heavy equals sign
+  // (U+1F7F0): the terminal read a four-character cut of one of those and the
+  // card printed the key whole. Every door reads the same class.
+  for (const mark of ["\u2043", "\u204f", "\u02cd", "\u{1f7f0}"]) {
+    const v = `AKIAIOSF${mark}ODNN${mark}7EXA${mark}MPLE`
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.ok(out.includes("…"), `${tag} left a key cut by U+${mark.codePointAt(0).toString(16)} as written: ${JSON.stringify(out)}`)
+      assert.equal(leakOfKey(out, "AKIAIOSFODNN7EXAMPLE"), "", `${tag} kept key material: ${JSON.stringify(out)}`)
+    }
+    // the same cut with spaces round the mark
+    const spaced = `AKIAIOSF ${mark} ODNN ${mark} 7EXA ${mark} MPLE`
+    for (const [tag, out] of [
+      ["card", testables.cardText(spaced, "")],
+      ["arg", arg(spaced)],
+      ["scrub", scrub(spaced)],
+    ]) {
+      assert.ok(out.includes("…"), `${tag} left the spaced cut as written: ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a mailto: URI is text, not a key cut by its separators", () => {
+  // Round-31 audit, group 3 (the last of the split-digest false positives):
+  // the compact reading joined a mailto line's own words into one 32+
+  // character body and masked it whole ("mail…ment"), the same shape the JSON
+  // log line had. A query's question mark, an ampersand, an at sign and a
+  // percent escape are no separators a key was cut by.
+  const cases = [
+    "mailto:someone@example.com?subject=Check-in%20failed&body=log%3A%20see%20attachment",
+    "see mailto:ops@example.com?subject=check-in%20failed for the report",
+  ]
+  for (const v of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a key glued to a query string still masks, and the query prints
+  assert.equal(arg("https://h/v1?token=AKIAIOSFODNN7EXAMPLE&x=1"), "https://h/v1?token=AKIA…MPLE&x=1")
+})
+
 test("a label that ends on its colon keeps its value's mask off the label", () => {
   // Round-31 audit, group 5: the round-30 floor that reads a word ending on
   // ":" as a label had no test of its own, and the two doors each kept it in

@@ -26,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1336 tests, per file
-  790/516/8/20).
+- The publish gate's floors follow the suite (1340 tests, per file
+  794/516/8/22).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
@@ -65,6 +65,18 @@ All notable changes to this project are documented here. The format follows
     '{"msg":"failed","err":"connect ECONNREFUSED 127.0.0.1:443"}' keeps its
     words: a frame's carried fragment that spells a plain word names a value
     that begins with prose.
+  - A mailto: URI is text, not a key cut by its separators: the compact
+    reading joined the line's own words into one body and masked it whole.
+  - A page of short lines ("aa bb 0", "aa bb 1" in a subprocess's error) is
+    not one key across its line breaks: a wrapped key's continuation is a
+    piece of the key, and a page of three-word lines is no continuation.
+  - A key cut by a hyphen bullet (U+2043), a reversed semicolon (U+204F), a
+    low macron (U+02CD) or a heavy equals sign (U+1F7F0) still masks on every
+    door: the run's mark class covered the common typographic separators, not
+    these.
+  - A vendor front the display cut across a space ("github_pa t_…", "sk_liv
+    e_…") is one key on both doors: the terminal masked only the second word
+    and the card read the front as a frame.
 
 - Round-31 audit, group 4 (the pages that were quadratic):
   - A page of name=value pairs ("A=1 B=2 C=3 " repeated) is read in linear

@@ -1980,6 +1980,11 @@ const tailOf = (w) => {
 // underscore or a hyphen, and a bare tail would cut "ghp_1234AbCd" at the
 // underscore, keeping what the front does not
 const FRONT_IN = /(?:sk-|sk_(?:live|test)_|gh[pousr]_|github_pat_|xox[abposr]-|ms-|akia|asia|aida|sg\.|xapp-|glpat-|gr1348id-|rtg-yr25fp-|ya29\.|atlassian[-_]|dop_v1_|figd-|glsa[-_]|tfpat[-_]|shpat[-_]|rc_token_|sonar_|pypi-)[\x21-\x7e]*$/i
+// the same fronts, anchored: a front the display cut across a space is read from the joined word ("github_pa" + "t_…")
+const FRONT_AT_JOIN = new RegExp("^" + FRONT_IN.source, FRONT_IN.flags)
+// a page of tiny cells is key material's own only without a front: a key cut
+// into one- or two-character cells starts with the key's front ("ms", "sk-…")
+const PAGEY_FRONT = /^(?:ms-|ms_|sk-|sk_(?:live|test)_|gsk_|gh[pousr]_|github_pat_|xox[abposr]-|glpat-|akia|asia|aida|sg\.|xapp-)/i
 const keyFrontOf = (w) => (VENDOR.test(w) || /^ms-/i.test(w) ? w : w.match(FRONT_IN)?.[0] ?? tailOf(w))
 // the fronts the 11-22 batch added to the span lists (glpat-, sonar_, pypi-),
 // read at a word's own start. Their front plus the four characters the mask
@@ -2148,7 +2153,25 @@ function maskSpaced(s, letters, frameValues = true) {
   // (a middot joined to the head's own front is a cut from the first piece:
   // "Ghp_Abcd1234·Efgh5678" is one key, whatever its pieces would read as
   // alone; the separator is a cut's for a front, not the card's)
-  const runGap = (k, i) => sp(k) || partsCut(k, i) || (k === i + 1 && midOf(k) && front(words[i][0]))
+  // (a wrapped key's continuation is a piece of the key: a fresh short line
+  // — "aa bb 0" and "aa bb 1" in a subprocess's error — is no continuation,
+  // and the walk joined four of them across their breaks into one body
+  // — round-31 audit, group 3)
+  // (a wrapped key's line holds at most two words — "token wJ", then one
+  // piece a line; a page's line is a phrase of three or more, "aa bb 0", and
+  // its breaks are no continuation)
+  const fewWords = (k) => {
+    let n = 1
+    for (let t = k - 1; t > 0 && n <= 2; t -= 1) {
+      if (/[\r\n]/.test(gap(t))) break
+      n += 1
+    }
+    return n
+  }
+  const runGap = (k, i, run = "") =>
+    (sp(k) && (!/[\r\n]/.test(gap(k)) || words[k][0].length >= 4 || (run.length >= 12 && /[0-9A-Z]/.test(run)) || fewWords(k) <= 2)) ||
+    partsCut(k, i) ||
+    (k === i + 1 && midOf(k) && front(words[i][0]))
   // what a run needs before it can be a key: a letter (or a base64 "=" or a
   // UUID's hyphen), and a digit or both cases beside it. A page of one plain
   // word ("x x x …") has no digit and no capital; a page of numerals
@@ -2478,7 +2501,7 @@ function maskSpaced(s, letters, frameValues = true) {
       const frag = words[i][0].slice(frameCutHere).replace(ENT_LEAD, "").replace(ENT_TAIL, "")
       return frag.length > 3 && wordLike(frag)
     })()
-    for (let k = i + 1; mayRun(i, 96) && !pairOfKeys && k < words.length && k - i <= 96 && runGap(k, i); k += 1) {
+    for (let k = i + 1; mayRun(i, 96) && !pairOfKeys && k < words.length && k - i <= 96 && runGap(k, i, body); k += 1) {
       last = k
       // a run already long enough to be a key is not extended on a guess: 20
       // characters of key material is the floor every reading below asks for.
@@ -2783,11 +2806,22 @@ function maskSpaced(s, letters, frameValues = true) {
           // list went out as one mask ('["status200", "retryFalse",
           // "codeENOENT"]' came out '["stat…OENT"]') — round-31 audit, group 3
           pieces.every((p) => namePiece(p)))
+      // a page's words and numbers ("aa bb 0 aa bb 1 aa bb 2 aa bb 3") is no
+      // key cut: a key's own tiny pieces carry a capital, or one width — a
+      // CLI line's fold turned four lines of a subprocess's error into
+      // exactly this page — round-31 audit, group 3
+      const pageyRun =
+        pieces.length >= 4 &&
+        pieces.every((p) => p.length <= 3) &&
+        body === body.toLowerCase() &&
+        !pieces.every((p) => p.length === pieces[0].length) &&
+        !PAGEY_FRONT.test(body)
       const cut =
         (body.length >= 20 || shapedBody || digest16(body)) &&
         !body.includes(MASKED) &&
         (okPieces || bodyKey) &&
         !wordyRun &&
+        !pageyRun &&
         !frameProseWord &&
         // a piece of seven or more letters is a word, unless it is written in
         // capitals: a vendor key's piece is ("AKIAIOSFOD · NN7EXAMPLE")
@@ -3023,11 +3057,19 @@ function maskSpaced(s, letters, frameValues = true) {
     // written. A path's own first piece is not key material at any length.
     const slashHead =
       frameCut === 0 && head === i && /\//.test(hp) && !PATHY.test(hp) && !/^[\\/]/.test(hp) && MAYKEY(body) && isKeyWord(body, letters)
+    // a vendor front the display cut across a space ("github_pa t_AbCd…")
+    // is the key's front whole: the head word is the key's first piece, not
+    // a frame with a body behind it (round-31 audit, group 3)
+    const frontAcross =
+      head === i &&
+      head + 1 <= j &&
+      /^[ \t\u00a0\u3000]+$/.test(gap(head + 1)) &&
+      FRONT_AT_JOIN.test(hp + words[head + 1][0])
     const ht = framedKey
       ? framed
       : frameCut === 0 && (keyAt(hp, letters) || hexPiece)
         ? hp
-        : slashHead
+        : slashHead || frontAcross
           ? hp
           : hp.match(FRONT_IN)?.[0] ??
             (hexFramed ? framed : frameCut > 0 && !frameWord && keyAt(framed, letters) ? framed : tailOfW(hp) || hp)
@@ -3253,8 +3295,11 @@ const splitDigest = (w, c) => {
     // checkin"), and the arm took the whole log line for a key (round-31
     // audit, group 3). Structure punctuation — a quote, a comma, a brace, a
     // semicolon — is no separator a key was cut by ("Authorization: Bearer
-    // xoxb-1234567890" has none and keeps its reading).
-    !/["{},;\[\]]/.test(w)
+    // xoxb-1234567890" has none and keeps its reading). A URI's own marks are
+    // not either: a query's "?", an "&", an at sign and a "%" escape put a
+    // mailto line's words and numbers into that compact and masked it whole
+    // ("mail…ment").
+    !/["{},;\[\]?@&%]/.test(w)
   )
 }
 // a short key carried the base64 symbols + and = as part of its body
@@ -4192,7 +4237,7 @@ const wideCut = (s, letters) => {
 // terminal read each of these as a cut and the card kept the key as written).
 const SEPCUT_MARKS = "*"
 const SEPCUT_CHARS =
-  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\uff0a\u204e\u2055\u2212\u2217\u{10EAD}" + SEPCUT_MARKS
+  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\uff0a\u204e\u2055\u2212\u2217\u2043\u204f\u02cd\u{1f7f0}\u{10EAD}" + SEPCUT_MARKS
 
 // SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
 // the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
@@ -5654,6 +5699,17 @@ const denseJoin = (text, letters) => {
     // ("status200, retryFalse, codeENOENT"), not a key cut into cells: the
     // joins flip the case like a key's alternation — round-31 audit, group 3
     if (bare.length >= 2 && bare.every(namePiece)) return ""
+    // a run of tiny cells whose widths are not one width, with no capital
+    // anywhere, is a page's words and numbers ("aa bb 0 aa bb 1"), not a key
+    // cut into cells: a key's own tiny cells carry a capital, or one width.
+    // A CLI line's fold turned four lines of a subprocess's error into exactly
+    // this page and the second round's join masked it whole — round-31 audit,
+    // group 3.
+    {
+      const cells = bare.filter((v) => v !== "")
+      const oneWidth = cells.every((v) => v.length === cells[0].length)
+      if (cells.length >= 4 && cells.every((v) => v.length <= 3) && cells.join("") === cells.join("").toLowerCase() && !oneWidth && !PAGEY_FRONT.test(cells.join(""))) return ""
+    }
     const marks = bare.map((v) => DENSE_LONE.test(v))
     const widths = bare.map((v) => v.length)
     const uniform = widths.length >= 2 && widths.every((w) => w === widths[0]) && widths[0] >= 4
