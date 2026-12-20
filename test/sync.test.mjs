@@ -797,6 +797,10 @@ test("runs when node is handed the file directly", { timeout: 30_000 }, () => {
   // reads it to find the folder must be sent to the real one, and the file
   // magpie itself reads is the one under ~/.config/magpie
   assert.ok(r.stdout.includes("~/.config/magpie"), `the usage should name the installed folder: ${r.stdout}`)
+  // --to-preset hands the token to magpie's CLI as an argument, which the
+  // process list shows: a user running on a shared machine picks the
+  // direction knowing that
+  assert.match(r.stdout, /进程列表里可见/, `the usage should name the argv exposure: ${r.stdout}`)
 })
 
 test("the shebang is the one npm's bin symlink execs", () => {
@@ -913,6 +917,27 @@ test("--version answers the package's own version, beside a stray argument too",
     assert.equal(r.stdout.trim(), `magpie-plugin-msmoli ${pkg.version}`, `the version drifted from package.json: ${r.stdout}`)
   }
   assert.match(run(["--help"]).stdout, /--version/, "the usage page names the flag")
+})
+
+test("a bare -- is the end of the options, not an unknown argument", async () => {
+  // a wrapper that always appends "--" was refused with "不认识的参数：--";
+  // the conventional meaning is "no more options". This CLI takes no
+  // positional arguments, so anything after it is refused like any other
+  // unknown argument.
+  const dir = mkdtempSync(join(tmpdir(), "msmoli-dd-"))
+  try {
+    const out = []
+    const code = await main({ argv: ["--dir", dir, "--"], log: (s) => out.push(s), spawn: () => ({ status: 0, stdout: "", stderr: "" }) })
+    assert.equal(typeof code, "number")
+    assert.doesNotMatch(out.join("\n"), /不认识的参数/, out.join("\n"))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+  await assert.rejects(
+    () => main({ argv: ["--", "--force"], log: () => {}, spawn: () => ({ status: 0, stdout: "", stderr: "" }) }),
+    /不认识的参数：--force/,
+    "a flag behind -- is a positional, and this CLI has none",
+  )
 })
 
 test("parse errors are refused on stderr, with one exit code and a pointer to --help", () => {
@@ -8004,7 +8029,7 @@ test("a read-back that finds the file gone or reshaped says so, not 'is magpie r
       })
       const text = out.join("\n")
       assert.equal(code, 1, text)
-      assert.match(text, after === undefined ? /不在了/ : /providers 不是列表/, text)
+      assert.match(text, after === undefined ? /不在了（这个文件从未有过，或写完之后消失了）/ : /providers 不是列表/, text)
       assert.doesNotMatch(text, /检查 magpie 是否在正常运行/, text)
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -8611,6 +8636,69 @@ test("a long line of ms- punctuation is read in one pass", () => {
     const ms = (spent.user + spent.system) / 1000
     assert.ok(ms < 2000, `${name} 的 64 KiB 单行耗时 ${Math.round(ms)}ms CPU，判定为二次回溯未修`)
   }
+})
+
+// ── Round 31, group 4: a page of name=value pairs must not be quadratic ──
+// joinFramed's walk starts at every word and asks isKey of the body it has
+// joined so far. On "A=1 B=2 C=3 " every word carries a frame, its value is
+// the head, and the walk re-read a body of up to 4096 characters at every
+// step: measured before the fix, scrub took 12 s of cpu on 2 KB and 75 s on
+// 24 KB (arg alone 1.7 s and 21 s), and scrub runs the walk over the whole
+// text twice besides the per-line pass. A key's own "=" is padding at its
+// end, so a stem carrying one with key characters behind it can never extend
+// a key — the pair is a pair, and the walk ends there.
+// ── Round 31, group 5: the round-30 cut floors get their own proofs ──
+// spacedQ's blank clause refused a gap whose only non-blank character is an
+// invisible one (\s covers U+FEFF): without it the pair reading joined a
+// provider id with the token pasted beside it into one mask
+// ("sk-preset \ufeff ghp_AbCd12" came out "sk-p…Cd12"). The card's gap
+// readers take their own route here; the terminal's clause is this pin's.
+// gluedHead's own proof: a mark glued to a plain lower-case word is a
+// sentence's or a list's head, not a cut's. Two fronts are now refused by
+// twoFronts' word arm, so this floor shows on a label whose word is also a
+// vendor front ("akia"): the label prints and the value behind it is the
+// per-word pass's. The card reads "akia:" as a front and masks the word; that
+// divergence is the card's front reading, not this floor's.
+test("a label glued to its mark keeps its own shape on the terminal", () => {
+  // the proof this floor was missing: the pair reading would join the label
+  // with the digest beside it ("abc1…7a8b"), and the name is text. "abc123"
+  // keeps its name on both doors; "akia" is also a vendor front, which the
+  // card's front reading masks — that divergence is the card's, and the
+  // terminal's own reading is pinned here.
+  assert.equal(arg("abc123: 9f8e7d6c5e6f7a8b"), "abc123: 9f8e…7a8b")
+  assert.equal(scrub("abc123: 9f8e7d6c5e6f7a8b"), "abc123: 9f8e…7a8b")
+  assert.equal(arg("akia: 9f8e7d6c5e6f7a8b"), "akia: 9f8e…7a8b")
+  assert.equal(scrub("akia: 9f8e7d6c5e6f7a8b"), "akia: 9f8e…7a8b")
+})
+
+test("a gap of nothing but an invisible mark is no cut between two values", () => {
+  const v = "sk-preset \ufeff ghp_AbCd12"
+  assert.equal(arg(v), "sk-preset   （10 字符）", `arg joined two values across an invisible gap: ${JSON.stringify(arg(v))}`)
+  assert.equal(scrub(v), "sk-preset   （10 字符）", `scrub joined two values across an invisible gap: ${JSON.stringify(scrub(v))}`)
+  // the gap's own marks still join a value cut once: a visible mark, and a
+  // fronted head the gap already read
+  assert.equal(arg("ghp_AbCd1234EfGh5678 \u2010 IjKl9012MnOp3456"), "ghp_…3456")
+})
+
+test("a page of name=value pairs is read in linear time", () => {
+  const page = "A=1 B=2 C=3 ".repeat(1024)
+  const t0 = process.cpuUsage()
+  const out = scrub(page)
+  const spent = process.cpuUsage(t0)
+  const ms = (spent.user + spent.system) / 1000
+  assert.equal(out, page, "a page of name=value pairs was rewritten")
+  assert.ok(ms < 2000, `an 8 KiB page of name=value pairs took ${Math.round(ms)} ms of cpu`)
+  // the guard is the padding's answer, not a new reading: a key cut by a
+  // space and a padded base64 behind a frame are read as before
+  assertKept(arg("token=wJalrXUtnFEMI/K7MDENG bPxRfiCYEXAMPLEKEY"), "wJalrXUtnFEMI/K7MDENGbPxRfiCYEXAMPLEKEY", "arg on a space-cut AWS secret")
+  assertKept(scrub("token=AbCd1234+/EfGh5678+/IjKl9012== please"), "AbCd1234+/EfGh5678+/IjKl9012==", "scrub on a padded base64 value")
+  // an all-caps name is a name too: "KEY=1 KEY=2 " was the same quadratic
+  const capsPage = "KEY=1 KEY=2 KEY=3 ".repeat(700)
+  const c0 = process.cpuUsage()
+  assert.equal(scrub(capsPage), capsPage, "a page of all-caps pairs was rewritten")
+  const cSpent = process.cpuUsage(c0)
+  const cMs = (cSpent.user + cSpent.system) / 1000
+  assert.ok(cMs < 2000, `a 12 KB page of all-caps pairs took ${Math.round(cMs)} ms of cpu`)
 })
 
 // a runner's own default timeout (Bun's is 5 s) is not this test's ceiling: the

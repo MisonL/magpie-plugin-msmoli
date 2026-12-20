@@ -68,7 +68,8 @@ const USAGE = `magpie-plugin-msmoli — 把 magpie 里已有的 ModelScope 令�
 
 不带参数：显示两边状态，并把将要执行的动作写清楚；不改动任何东西。
   --to-plugin   把内置 ModelScope 预设的 key 登录给签到插件
-  --to-preset   反向：把签到插件主账号的 key 写进内置预设
+  --to-preset   反向：把签到插件主账号的 key 写进内置预设（令牌经 magpie 的
+                命令行参数传入，进程列表里可见）
   --force       两边令牌不同时也执行（会替换 / 先登出现有登录）
   --from <id>   内置侧只认 id 恰好为它的 provider（不给时先找 id/preset 为 modelscope 的，
                 再找 chat 指向 api-inference.modelscope.cn 的自建 vendor）
@@ -78,6 +79,7 @@ const USAGE = `magpie-plugin-msmoli — 把 magpie 里已有的 ModelScope 令�
   --dry-run     打印将要执行的命令，不执行
   -h, --help    这一页
   -v, --version 打印版本号
+  --            选项到此为止（只有习惯加它的包装脚本会用得上；后面不能再跟选项）
 
 令牌不会出现在输出里。写入一律走 magpie 自己的 CLI。`
 
@@ -116,25 +118,34 @@ function parseArgs(argv) {
     seen.add(flag)
     out[VALUE[flag]] = v
   }
+  let endOfOptions = false
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
+    // a bare "--" is the conventional end of the options, not an unknown
+    // argument (a wrapper that always appends it failed here). There are no
+    // positional arguments, so anything after it — a flag included — is
+    // refused like any other unknown argument below.
+    if (a === "--" && !endOfOptions) {
+      endOfOptions = true
+      continue
+    }
     const eq = a.indexOf("=")
     const flag = eq > 0 ? a.slice(0, eq) : ""
-    if (flag && isValue(flag)) {
+    if (!endOfOptions && flag && isValue(flag)) {
       const v = a.slice(eq + 1)
       if (v.trim() === "" || v.startsWith("-")) throw new Error(`缺少值：${flag}= 后面要跟一个参数（--help 看用法）`)
       set(flag, v)
-    } else if (isValue(a)) set(a, take(++i, a))
-    else if (a === "--to-plugin" || a === "--to-preset") {
+    } else if (!endOfOptions && isValue(a)) set(a, take(++i, a))
+    else if (!endOfOptions && (a === "--to-plugin" || a === "--to-preset")) {
       // When both directions are given, the later one silently wins and the
       // earlier is quietly dropped: saying so is better than picking one
       const want = a === "--to-plugin" ? "plugin" : "preset"
       if (out.to && out.to !== want) throw new Error("--to-plugin 与 --to-preset 只能给一个（--help 看用法）")
       out.to = want
     }
-    else if (a === "--force") out.force = true
-    else if (a === "--dry-run") out.dryRun = true
-    else if (a === "--status") out.status = true
+    else if (!endOfOptions && a === "--force") out.force = true
+    else if (!endOfOptions && a === "--dry-run") out.dryRun = true
+    else if (!endOfOptions && a === "--status") out.status = true
     else {
       // the argument echo is gated here, once: arg() masks a token-shaped
       // argument, and the message must not be read a second time by the
@@ -2292,6 +2303,60 @@ const prosePiece = (raw, head) => {
   }
   return false
 }
+// namePiece is a written name: an identifier a person named, not a group of a
+// cut key. Its evidence is a spelled word inside it — three lower-case letters
+// carrying a vowel and no consonant cluster a syllable cannot hold ("status",
+// "retry", "code"; not "dcc" of a hex digest, not "ghp" of a front) — and
+// capitals that are a name's: at most two in one run ("retryFalse",
+// "ItemAlpha1"), or the piece's own first letter with a constant spelled after
+// its word ("codeENOENT"). A key's group carries its capitals inside the run
+// ("wJalrXUtn" is W, X, U) and no spelled word that long. A vendor's front is
+// the key's own evidence whatever it spells behind it. (The card's own
+// namePiece is the same question, word for word.)
+const namePiece = (w) => {
+  if (fronted(w)) return false
+  // a letter, digits and a letter again is a key's own group ("e89b" of a
+  // UUID, "3f3a" of a digest), not a word: a name's numeral sits at its end
+  // ("status200") or behind its own separator ("Qwen3-Max")
+  if (/[A-Za-z]\d+[A-Za-z]/.test(w)) return false
+  // the piece carries a spelled word of its own: three lower-case letters
+  // with a vowel and no consonant cluster a syllable cannot hold ("status",
+  // "retry", "code"; not "alr" of a key's group, not "dcc" of a digest)
+  if (!(w.match(/[a-z]{3,}/g) ?? []).some((r) => /[aeiouy]/i.test(r) && !/[^aeiouy]{4,}/i.test(r))) return false
+  // the capitals are a name's: at most two in one run ("retryFalse",
+  // "ItemAlpha1"), or the piece's own first letter with a constant spelled
+  // after its word ("codeENOENT")
+  const runs = w.match(/[A-Za-z]+/g) ?? []
+  if (runs.every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2)) return true
+  return (w.match(/[A-Z]+/g) ?? []).every((c, ci) => (ci === 0 && c.length === 1) || c.length >= 2)
+}
+// namedList is a quoted list of written names ('["status200","retryFalse",
+// "codeENOENT"]'): two or more quoted pieces with only brackets, commas and
+// blanks around and between them, and every piece a name. Read as one word
+// the compact is a key's shape — the case flips at the joins are what a
+// key's alternation looks like — and the list went out as one mask (round-31
+// audit, group 3). The spaced spelling is maskQuotedRun's own guard (named);
+// this is the card's helper word for word.
+const namedList = (w) => {
+  const items = [...w.matchAll(/(["'`])([^"'`\n]{1,64})\1/g)]
+  if (items.length < 2) return false
+  let at = 0
+  for (const m of items) {
+    if (!/^[\s,;:()[\]{}]*$/.test(w.slice(at, m.index))) return false
+    at = m.index + m[0].length
+  }
+  if (!/^[\s,;:()[\]{}]*$/.test(w.slice(at))) return false
+  return items.every((m) => namePiece(m[2]))
+}
+// wordyPiece is a written word or a name ("Qwen3-Max", "status200"): a run
+// whose every piece is one is a caption list, not a key cut by spaces (the
+// card's wordyRun asks the same question).
+const wordyPiece = (w) => {
+  if (fronted(w)) return false
+  const runs = w.match(/[A-Za-z]+/g) ?? []
+  if (runs.some((r) => /^[A-Z][a-z]{2,}/.test(r)) && runs.every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2)) return true
+  return namePiece(w)
+}
 
 function splitKeys(s) {
   // a page of one- and two-character pieces is the worst case for a walk that
@@ -2612,7 +2677,15 @@ const maskQuotedRun = (s) => {
       // made the span read as a key and pulled the next field into the mask
       // (round-31 audit, group 3)
       const whole = items[i].mat.length >= 12 && isKey(items[i].mat, false) && (fronted(items[i].mat) || /[0-9]/.test(items[i].mat))
+      // a list whose every piece is a written name is a list of names —
+      // "status200", "retryFalse", "codeENOENT", "Qwen3-Max" — and not one key
+      // cut up: a key's group carries its capitals inside the run and no
+      // spelled word that long. The list went out as one mask
+      // ('["status200", "retryFalse", "codeENOENT"]' came out '["stat…OENT"]')
+      // — round-31 audit, group 3
+      const named = items.slice(i, j + 1).every((t) => namePiece(t.mat))
       if (
+        !named &&
         body.length >= 16 &&
         body.length <= 128 &&
         body.length >= 12 &&
@@ -2758,6 +2831,13 @@ const maskCut = (s) => {
     // line's mask — eight characters of the key at the seam (measured
     // 2026-12-07 on 16ac80c too)
     const wq0 = splitQuery(w0)[0].replace(/[,.;:!?"'’”)\]}>]+$/, "")
+    // a label that ends on its colon names the value in the next word: the
+    // label is no key's head, and the value behind it is the per-word pass's
+    // (the card's gluedHead keeps the name the same way). A bare hex word
+    // passed the digest head test, and the mask took the label with the value
+    // ("abcdef12: 9a8b7c6d5e6f7a8b" came out "abcd…7a8b") — round-31 audit,
+    // group 5. A key is never spelled with a colon on its end.
+    if (w0.endsWith(":") || w0.endsWith("：")) continue
     // a key cut once by a space whose halves flip case every character
     // ("AbCdEfGh IjKlMnOpQrSt"): neither half is a word — a word keeps three
     // of its letters in one case in a row — and the join reads as a key. The
@@ -3052,9 +3132,14 @@ const maskCut = (s) => {
     // a sentence is the text's, not one key's cut (the card's guard): a
     // wordy head and every piece a word — behind a host:port or capitals, a
     // piece in capitals too
+    // ...or every piece is a written name: a list of names ("status200",
+    // "retryFalse", "codeENOENT") joins to a body that flips its case at the
+    // joins, which is what a key's body looks like — and the list went out as
+    // one mask ('["status200", "retryFalse", "codeENOENT"]' came out
+    // '["stat…OENT"]') — round-31 audit, group 3
     {
       const head0 = proseHead(wq0)
-      if (head0 && words.slice(i, j + 1).every((x) => prosePiece(x[0], head0))) {
+      if ((head0 && words.slice(i, j + 1).every((x) => prosePiece(x[0], head0))) || words.slice(i, j + 1).every((x) => namePiece(x[0]))) {
         if (!sawKey && last > i) i = last
         continue
       }
@@ -4184,12 +4269,24 @@ const sepSpacedCutCli = (text) => {
   // ("AKIAIOSF", "AKIAIOSFODNN7EXA"): refusing the pair printed the
   // fragment whole beside the masked half, eight characters of the id in
   // the clear (round-30 residual sweep)
-  const twoFronts = (a, b) => VENDOR.test(a) && VENDOR.test(b) && isKey(a, false) && isKey(b, false)
+  // ...and a fronted piece with no key material of its own is a spelled word
+  // ("sk-preset", "sk-foreign"), a value beside a value: two provider ids in
+  // a list were joined across a mark into one mask on the terminal while the
+  // card kept them ("sk-preset - sk-foreign" came out "sk-p…eign"). The
+  // fragment the isKey arm above is for carries key evidence — a caps run or
+  // a digit — and a spelled word does not.
+  const plainFront = (w) => VENDOR.test(w) && !/[0-9]/.test(w) && !/^[A-Z]{4,}/.test(w.replace(VENDOR, ""))
+  const twoFronts = (a, b) => VENDOR.test(a) && VENDOR.test(b) && ((isKey(a, false) && isKey(b, false)) || (plainFront(a) && plainFront(b)))
   // key-material cells joined by blanks alone after a chain or a pair are the
   // rest of the same value ("AKIAIOSF - ODNN7EXA MPLE", quoted or bare). The
   // card's reader takes them (round-30 review); the corpus sweep measured the
   // terminal masking the cut's marked cells and printing the tail behind a
   // closing quote — the ellipsis stopped the space readers there too.
+  // (a mutation sweep over the shapes this floor was written for found no
+  // input that reaches the terminal's copy of it — maskCut and the framed
+  // join read those tails here — and it is kept as a floor; round-31 audit,
+  // group 5. The card's copy is reached, and pinned in
+  // "two vendor fronts round one mark are two values".)
   const runTail = (atW, stopAt) => {
     const cells = []
     let at = atW
@@ -4236,6 +4333,12 @@ const sepSpacedCutCli = (text) => {
     }
     return { cells, last, end, quoted }
   }
+  // a header name with its colon ("Content-MD5:", "X-Request-Id:") is the
+  // label of the value behind it, not that value's first cell: its own digit
+  // put it in a chain with the value beside it, and the mask ate the name
+  // ("Content-MD5: 5d8cc72b7c0f6d5f" came out "Cont…6d5f") — round-31
+  // audit, group 3. The value is the per-word pass's, as the card reads it.
+  const labelCell = (w) => /[:：]$/.test(w) && namePiece(coreOf(w).c)
   for (let i = 0; i + 1 < words.length; i += 1) {
     // The guard below turns away a chain of one cell, a chain of captions,
     // and (past a pair) a chain holding a cell that is not key material. A
@@ -4244,7 +4347,7 @@ const sepSpacedCutCli = (text) => {
     // loop's.
     const hopeless =
       cellAt[i] !== "" &&
-      (chainLen[i] < 2 || firstNonCaption[i] >= chainLen[i] || (chainLen[i] > 2 && firstBadCell[i] < chainLen[i]))
+      (labelCell(words[i][0]) || chainLen[i] < 2 || firstNonCaption[i] >= chainLen[i] || (chainLen[i] > 2 && firstBadCell[i] < chainLen[i]))
     if (!hopeless) {
       const { cells, last, end, quoted } = chainOf(i)
       if (cells.length >= 2) {
@@ -4585,6 +4688,10 @@ const denseJoin = (text) => {
     for (let k = 1; k < run.length; k += 1) size += run[k].cell.length
     if (size < 16 || size > 256) return ""
     const bare = run.map((c, n) => (n === 0 ? c.cell.slice(headAt) : c.cell))
+    // a run whose every cell is a written name is a list of names
+    // ("status200, retryFalse, codeENOENT"), not a key cut into cells: the
+    // joins flip the case like a key's alternation — round-31 audit, group 3
+    if (bare.length >= 2 && bare.every(namePiece)) return ""
     const marks = bare.map((v) => DENSE_LONE.test(v))
     const widths = bare.map((v) => v.length)
     const uniform = widths.length >= 2 && widths.every((w) => w === widths[0]) && widths[0] >= 4
@@ -5378,6 +5485,11 @@ function joinFramed(s) {
     // whole — eight characters of the signature in the clear (measured
     // 2026-12-07)
     if (cut >= 0 && !/[A-Za-z0-9]/.test(t0.slice(cut + 1))) cut = -1
+    // a label that closes on its separator ("X-Request-Id:", "Content-Type:")
+    // names the value in the next word: it is no key's head, and joining it
+    // with its value masked the field's own name (round-31 audit, group 3).
+    // The value behind it is the per-word readings' or the cell readers' own
+    if (cut < 0 && t0.endsWith(":")) continue
     // a vendor front behind a plain mark is where the key starts ("_AKIA
     // IOSFODNN 7EXA MPLE"): the word's own leading mark is not a frame, and a
     // walk that began at the first word key material on its own began one word
@@ -5553,6 +5665,11 @@ function joinFramed(s) {
     let joined = head.replace(/[^A-Za-z0-9+/=_.-]+$/, "")
     let best = ""
     let bestEnd = 0
+    // every piece of the run read so far is a written word or a name: a
+    // caption list ("Qwen3-Max, Qwen3-Coder, DeepSeek-V3") flips its case at
+    // the joins, which is what a key's alternation looks like, and the run
+    // went out as one mask — round-31 audit, group 3
+    let wordyAll = wordyPiece(head)
     // the cells a key is cut into can be ten ("5f3a 9c1e … 5a91"), and a head
     // that read eight of them masked the first eight and left the ninth as
     // written: "x=5f3a…c7d3 5a91" is eight contiguous body characters across
@@ -5606,6 +5723,26 @@ function joinFramed(s) {
       // ...and a middot glued to the next piece's front (" ·1234Ef…") is the
       // same separator
       let stem = words[k].text.replace(ESC_TAIL, "").replace(STEM, "").replace(/^[·•∙‧・⋅]+/, "")
+      // a stem that is a "name=value" pair is no piece of a key: the name
+      // before the "=" is spelled like a name (all one case, a capitalised
+      // word, a camel case, or a word with a numeral tail) and carries no key
+      // alphabet's separators. The walk read the growing body at every word
+      // of "A=1 B=2 C=3 " — 2 KB took 12 s of cpu on scrub, 6 KB 16 s, and a
+      // page of "KEY=1 KEY=2 " is the same quadratic (round-31 audit, group
+      // 4). A key's own "=" sits behind key material ("…9012=aaaa",
+      // "678+/IjKl9012=aaaa") and is read as before.
+      {
+        const eq = stem.indexOf("=")
+        if (eq > 0) {
+          const left = stem.slice(0, eq)
+          if (
+            left.length <= 16 &&
+            /^[A-Za-z][A-Za-z0-9_]*$/.test(left) &&
+            (left === left.toLowerCase() || left === left.toUpperCase() || /^[A-Z][a-z]+$/.test(left) || wordyCamel(left))
+          )
+            break
+        }
+      }
       // a word whose front is key material and whose tail is a query string
       // ("…EKEY&x=1", "…12==&page=2"): the key the walk is reading ends
       // inside this word, and the query prints as typed behind the mask. The
@@ -5685,7 +5822,8 @@ function joinFramed(s) {
       // with it — found by the round-3 review, measured 2026-12-08)
       if (!/[0-9]/.test(stem) && !/[A-Z]/.test(stem) && stem.length < 12 && !padPiece && !(keyPiecey(stem) || nextPiecey(words[k + 1]?.text)) && !(stem.length >= 4 && !stemWord && isKey(joined + stem, false))) break
       joined += stem
-      if (joined.length >= 12 && /[0-9]/.test(joined) && isKey(joined, false)) {
+      wordyAll = wordyAll && wordyPiece(stem)
+      if (joined.length >= 12 && /[0-9]/.test(joined) && isKey(joined, false) && !wordyAll) {
         best = joined
         bestEnd = words[k].at + stem.length
       }
@@ -5961,7 +6099,18 @@ const argWords = (x) =>
     // generated body is letters and digits too ("ghp_BjG8b9JVqbhuYqvQ=…",
     // "t9u5Rf7OkgBfsAWbncAefz0n1zsOHrH=…"), and masking only what follows
     // left the front of the key on the terminal
-    const left = eq > 0 ? w.slice(0, eq) : ""
+    // a flag's own dashes ("--token=…") and a JSON object's braces and quotes
+    // round the name ("{\"api_key\":\"<value>\"}") are the frame's, not the
+    // name: read with them on, the name was no name and the mask covered the
+    // field's own name and its value together (the card's maskKeys strips the
+    // same frame — round-31 audit, group 3)
+    const leftRaw = eq > 0 ? w.slice(0, eq) : ""
+    const left = leftRaw.replace(/^-+/, "").replace(/^[\[{,"'`]+/, "").replace(/["'`\]]+$/, "")
+    // a name that needed the frame stripped only opens the field reading when
+    // the value behind it is a key on its own: a JSON record whose first colon
+    // is an outer field's ("{\"nested\":{\"api_key\":\"<key>\"}}") is no
+    // "nested: value" pair, and the outer word keeps its reading
+    const framedLeft = left !== leftRaw
     // ...and a half of a key is key material, not a name: the ":" has to have
     // two pieces of the key alphabet on both sides of it — the left one is
     // where the key's run began, and the right one is key material long enough
@@ -5976,6 +6125,13 @@ const argWords = (x) =>
     // a doubled "=" ("key==<body>") is the frame's too
     const rawValue = w.slice(valueAt).replace(/^=+/, "")
     const value = rawValue
+    // the value's own leading key-alphabet run: a quote, a bracket or a full
+    // stop round it is the frame's or the text's, and masking the raw value
+    // with them on spent the mask's four ends on the punctuation
+    // ('api_key="AKIA…MPLE"', not 'api_key="AKI…PLE"'). The card's field
+    // reading (`maskKeys`) takes the same run.
+    const bracketed = /^[\[(\{"'`]/.test(rawValue)
+    const val = rawValue.replace(/^[\[(\{"'`]+/, "").match(/^[A-Za-z0-9_+\/=.-]*/)[0].replace(/[^A-Za-z0-9]+$/, "")
     // a closing quote written as an entity ("…4000&#34;") is the frame's, not
     // the value's: judged with it on, the UUID read as a value of another
     // shape and was masked whole, eating the entity's "&" and printing
@@ -5991,12 +6147,26 @@ const argWords = (x) =>
     if (
       eq > 0 &&
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(left) &&
-      (left.match(/[A-Za-z]/g) ?? []).length >= 2 &&
+      // a name inside a frame is a field's name: the quote or bracket is the
+      // only frame there is, and a one-letter JSON key ("{\"k\":\"<key>\"}")
+      // is a name all the same — the value behind it still has to read as a
+      // key, and "x=1" is left alone either way
+      (bracketed ? /[A-Za-z]/.test(left) : (left.match(/[A-Za-z]/g) ?? []).length >= 2) &&
+      (!framedLeft || isKey(val)) &&
       !VENDOR.test(left) &&
       !keyRun(left) &&
       !isKey(left, false) &&
       !(w[eq] === ":" && (/^[A-Za-z0-9]{12,}$/.test(value) || /^[A-Za-z]+\s+[A-Za-z]+[-_]/.test(value)))
     ) {
+      // a quoted value's mask is the key's own: the quotes round it are the
+      // frame, and masking the raw value with them on spent the mask's four
+      // ends on the frame's punctuation. A bracketed value ("NickName=[…]")
+      // keeps the reading it had — its brackets are inside the mask's shape
+      // there, and the suite pins it.
+      if (!value.includes("…") && /^["']/.test(rawValue) && isKey(val)) {
+        const at = w.indexOf(val, valueAt)
+        return `${w.slice(0, at)}${mask(val)}${w.slice(at + val.length)}`
+      }
       if (!value.includes("…") && isKey(value)) {
         const at = w.indexOf(value, valueAt)
         return `${w.slice(0, at)}${mask(value)}${w.slice(at + value.length)}`
@@ -6049,6 +6219,10 @@ const argWords = (x) =>
     // key's own body at the word's end, and the whole word is masked with
     // it. A 4 096-character skip here printed such a key whole, and it was
     // slower on the page-shaped words it was written for, not faster.)
+    // a quoted list whose every piece is a written name is a list of names,
+    // not a key cut by punctuation ('["status200","retryFalse","codeENOENT"]'
+    // went out as one mask) — round-31 audit, group 3
+    if (namedList(w)) return w
     if (!w.includes("…") && !/\.{3,}/.test(w) && (isKey(w) || isKey(f))) {
       if (inFrame) return inFrame.lead + mask(inFrame.body) + inFrame.tail
       // a closing quote written as an entity is the frame's: masking it with
@@ -7904,7 +8078,7 @@ export async function main({
       const raw = readJson(join(dir, "providers.json"), exists)
       if (raw === null || !shaped(raw)) return unreadableAfter("providers.json", dir, want, log, "供应商列表")
       if (raw === undefined) {
-        log(`✗ 写入后回读：${showPath(dir, "providers.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperReadback(bin, binLabel)}。`)
+        log(`✗ 写入后回读：${showPath(dir, "providers.json")} 不在了（这个文件从未有过，或写完之后消失了）——检查 magpie 是否换了配置目录${wrapperReadback(bin, binLabel)}。`)
         return 1
       }
       if (raw.providers !== undefined && raw.providers !== null && !Array.isArray(raw.providers)) {
@@ -7935,7 +8109,7 @@ export async function main({
       const raw = readJson(join(dir, "plugin-auth.json"), exists)
       if (raw === null || !shaped(raw)) return unreadableAfter("plugin-auth.json", dir, want, log)
       if (raw === undefined) {
-        log(`✗ 写入后回读：${showPath(dir, "plugin-auth.json")} 不在了（写完后文件消失）——检查 magpie 是否换了配置目录${wrapperNote(bin, binLabel)}。`)
+        log(`✗ 写入后回读：${showPath(dir, "plugin-auth.json")} 不在了（这个文件从未有过，或写完之后消失了）——检查 magpie 是否换了配置目录${wrapperNote(bin, binLabel)}。`)
         // a wrapper that resolves statically can still change the child's
         // environment: the guard checked the folder it can see, the launcher
         // exported another XDG_CONFIG_HOME, and the write landed there (the

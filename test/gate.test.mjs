@@ -25,6 +25,7 @@ import {
   bunSkipAllowance,
   suiteTotal,
   strayTestFiles,
+  strayAtRoot,
 } from "../tools/gate-logic.mjs"
 
 // The publish gate is a safety net over the suite, and until this file it had
@@ -82,17 +83,17 @@ const entry = (file) => PER_FILE.find((e) => e.file === file)
 const ranAll = () => true
 
 test("a case-folding skip is spent only where the volume skips by design", () => {
-  // Linux CI: the two case-folding checks skip, 510 of 512 pass — the exact
+  // Linux CI: the two case-folding checks skip, 511 of 513 pass — the exact
   // run that failed the old static `pass: 382` floor
-  assert.deepEqual(fileVerdict({ passed: 510, skipped: 2, present: 512 }, entry("test/sync.test.mjs"), "linux", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 514, skipped: 2, present: 516 }, entry("test/sync.test.mjs"), "linux", ranAll), [])
   // the same skips on macOS leave the file short of its passing floor
-  const mac = fileVerdict({ passed: 510, skipped: 2, present: 512 }, entry("test/sync.test.mjs"), "darwin", ranAll)
+  const mac = fileVerdict({ passed: 514, skipped: 2, present: 516 }, entry("test/sync.test.mjs"), "darwin", ranAll)
   assert.equal(mac.length, 1)
   assert.match(mac[0], /2 tests skipped .* allowance of 0 on darwin/)
-  // macOS runs all 510
-  assert.deepEqual(fileVerdict({ passed: 512, skipped: 0, present: 512 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
+  // macOS runs all 513
+  assert.deepEqual(fileVerdict({ passed: 516, skipped: 0, present: 516 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
   // one skip beyond the allowance fails even with the count intact
-  const extra = fileVerdict({ passed: 509, skipped: 3, present: 512 }, entry("test/sync.test.mjs"), "linux", ranAll)
+  const extra = fileVerdict({ passed: 513, skipped: 3, present: 516 }, entry("test/sync.test.mjs"), "linux", ranAll)
   assert.equal(extra.length, 1)
   assert.match(extra[0], /3 tests skipped .* allowance of 2/)
 })
@@ -145,6 +146,11 @@ test("the clock markers read both reporters' shapes and require a real value", (
   assert.equal(clockMarkers.ticking("\n# MSMOLI-CLOCK-TICK 1796174842829 1796174843830\n"), true)
   assert.equal(clockMarkers.ticking("\nMSMOLI-CLOCK-TICK 1796174842829 1796174842829\n"), false)
   assert.equal(clockMarkers.ticking("\nMSMOLI-CLOCK-TICK 1796174842829\n"), false)
+  // the marker's last occurrence is the run's answer, as the shifted marker's
+  // is: a probe that reports twice is judged on what it printed last, and the
+  // first match passed a run on a stale value
+  assert.equal(clockMarkers.ticking("\nMSMOLI-CLOCK-TICK 1 2\nMSMOLI-CLOCK-TICK 3 3\n"), false)
+  assert.equal(clockMarkers.ticking("\nMSMOLI-CLOCK-TICK 1 1\nMSMOLI-CLOCK-TICK 3 4\n"), true)
 })
 
 test("a summary cut before its own total is no count", () => {
@@ -166,7 +172,7 @@ test("a summary cut before its own total is no count", () => {
 test("a short or unreadable file names its floor", () => {
   const short = fileVerdict({ passed: 620, skipped: 0, present: 620 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(short.length, 1)
-  assert.match(short[0], /620 tests .* floor of 783/)
+  assert.match(short[0], /620 tests .* floor of 790/)
   const unread = fileVerdict({ passed: NaN, skipped: 0, present: NaN }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(unread.length, 1)
   assert.match(unread[0], /no test count/)
@@ -176,12 +182,12 @@ test("a critical test that did not run fails the file whatever the counts say", 
   // keyChainSpan's only test is named in the gate; a skip or a rename must
   // not be able to leave the arm unguarded behind a healthy count
   const name = MUST_RUN["test/sync.test.mjs"][0]
-  const reasons = fileVerdict({ passed: 512, skipped: 0, present: 512 }, entry("test/sync.test.mjs"), "darwin", (n) => n !== name)
+  const reasons = fileVerdict({ passed: 516, skipped: 0, present: 516 }, entry("test/sync.test.mjs"), "darwin", (n) => n !== name)
   assert.equal(reasons.length, 1)
   assert.match(reasons[0], /critical test .* did not run/)
   // every listed name is one the file's own run reports (the healthy run
   // passes the gate; a renamed test would fail it)
-  assert.deepEqual(fileVerdict({ passed: 512, skipped: 0, present: 512 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 516, skipped: 0, present: 516 }, entry("test/sync.test.mjs"), "darwin", ranAll), [])
 })
 
 test("the floors and the named files stay in step", () => {
@@ -189,9 +195,14 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1323)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1336)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
+  // the passing floor's margin has to cover any one run's legitimate skips:
+  // a Windows node run skips 9 in test/sync.test.mjs and 4 in
+  // test/plugin.test.mjs (the POSIX-only fixtures), and Bun on Windows skips
+  // 10 — a 9-test margin failed every one of them while the suite was green
+  assert.equal(MIN_TESTS - MIN_PASS >= 13, true, `the passing floor's margin is ${MIN_TESTS - MIN_PASS}, under Windows' 13 skips`)
   // skip allowances and critical names only on files the gate runs
   for (const file of [...Object.keys(SKIP_ROOM), ...Object.keys(MUST_RUN)]) assert.equal(FILES.includes(file), true, file)
   // a lastSummary over an empty run is NaN, not a number
@@ -273,10 +284,10 @@ test("a file that grew past its floor fails until the floor follows", () => {
   // The floor only caught shrinkage: at 758 against 748 the gate passed, and
   // the ten-test margin stayed room for a deletion nobody would notice. A
   // legitimate addition raises the entry in the same change.
-  const grown = fileVerdict({ passed: 785, skipped: 0, present: 785 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
+  const grown = fileVerdict({ passed: 792, skipped: 0, present: 792 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(grown.length, 1)
   assert.match(grown[0], /grew and PER_FILE was not updated/)
-  assert.deepEqual(fileVerdict({ passed: 783, skipped: 0, present: 783 }, entry("test/plugin.test.mjs"), "darwin", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 790, skipped: 0, present: 790 }, entry("test/plugin.test.mjs"), "darwin", ranAll), [])
 })
 
 test("a packed file that imports a module the tarball does not carry fails the pack", () => {
@@ -297,6 +308,25 @@ test("a packed file that imports a module the tarball does not carry fails the p
     [{ file: "index.mjs", spec: "./lib.mjs", target: "lib.mjs" }],
     "a static template specifier is a dependency too",
   )
+  // a bare specifier is not in the tarball and is no builtin: the package has
+  // no dependencies (package.json declares none), so a packed source that
+  // imports one fails at the consumer's first run — the relative-only scan
+  // never looked at it
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => 'import x from "left-pad"'), [{ file: "index.mjs", spec: "left-pad", target: "left-pad" }])
+  // a declared dependency is the registry's to carry
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => 'import x from "left-pad"', new Set(["left-pad"])), [])
+  // node: and the bare builtin spellings are the runtime's own
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => 'import { readFileSync } from "node:fs"'), [])
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => 'import assert from "assert"'), [])
+  // a module loaded through createRequire or a computed import is a load this
+  // gate cannot resolve: the tarball is an exact set, so it is refused rather
+  // than discovered at the consumer's first run
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => 'const req = createRequire(import.meta.url)'), [
+    { file: "index.mjs", spec: "createRequire", target: "a module loaded through createRequire" },
+  ])
+  assert.deepEqual(missingPackedImports(["index.mjs"], () => "const m = await import(name)"), [
+    { file: "index.mjs", spec: "import(name)", target: "a module loaded through a computed import" },
+  ])
   assert.deepEqual(
     missingPackedImports(["index.mjs"], () => 'await import(`./${name}.mjs`)'),
     [{ file: "index.mjs", spec: "./${name}.mjs", target: "./${name}.mjs" }],
@@ -344,4 +374,30 @@ test("a test file nested under test/, or named .js or .cjs, is rejected too", ()
     "plain.js",
   ])
   assert.deepEqual(strayTestFiles(["plugin.test.mjs", "helpers/fixture.mjs"]), ["helpers/fixture.mjs"])
+})
+
+test("the stray scan covers the names node --test collects, at the root too", () => {
+  // node --test's default discovery is not "*.test.mjs": measured on Node 24
+  // with eleven candidate names, ten were collected and only a plain "ii.mjs"
+  // was left — "*.test.{mjs,cjs,js,ts,mts,cts}", "test-*" and "*-test". A
+  // type-stripping runtime adds the TS spellings, and the walk starts at the
+  // repository root, so "zz.test.mjs" beside the suite is collected and held
+  // to no floor. The scan used to see only the test/ folder and only .test.mjs
+  // spellings, so both shapes ran outside every floor.
+  for (const n of ["zz.test.mjs", "bb.test.ts", "dd.test.cjs", "ff.test.mts", "gg.test.cts", "test-aa.mjs", "aa-test.mjs", "cc-test.ts"]) {
+    assert.deepEqual(strayAtRoot([n]), [n], `${n} is a name node --test collects`)
+    assert.deepEqual(strayTestFiles([n]), [n], `${n} is a stray under test/ too`)
+  }
+  // a root file the runner does not collect is not a stray: the scan refuses
+  // on names, not on the folder's everything
+  assert.deepEqual(strayAtRoot(["index.mjs", "README.md", "package.json", "notes.mjs", "abc.ts"]), [])
+})
+// the pure scans above prove the parsers; these two pins keep the runner
+// wired to them — a scan nobody calls is a gate that still passes (the same
+// shape as the optional-skip pin above).
+test("the gate runner scans the root and hands the import scan the declared dependencies", () => {
+  const here = fileURLToPath(new URL(".", import.meta.url))
+  const src = readFileSync(join(here, "..", "tools", "prepublish.mjs"), "utf8")
+  assert.ok(/strayAtRoot\(atRoot\)/.test(src), "the root's stray test files must be scanned")
+  assert.ok(/missingPackedImports\(files, readFileSync, declared\)/.test(src), "the import scan must read the package's declared dependencies")
 })

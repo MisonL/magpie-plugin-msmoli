@@ -17,7 +17,7 @@
 // the binary is missing, and the skip is printed loudly — never silently.
 
 import { spawnSync } from "node:child_process"
-import { existsSync, readdirSync, writeSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, writeSync } from "node:fs"
 import { join, relative } from "node:path"
 // The gate's rules and output parsers live in tools/gate-logic.mjs so they
 // have tests of their own (test/gate.test.mjs); this file runs the modes.
@@ -39,6 +39,7 @@ import {
   missingPackedImports,
   bunSkipAllowance,
   strayTestFiles,
+  strayAtRoot,
   suiteTotal,
 } from "./gate-logic.mjs"
 
@@ -58,9 +59,16 @@ const testFilesUnder = (dir, base = dir) => readdirSync(dir, { withFileTypes: tr
   return e.isDirectory() ? testFilesUnder(path, base) : [relative(base, path)]
 })
 {
-  const stray = strayTestFiles(testFilesUnder("test"))
+  // the root is walked too: node --test's discovery starts there, and a stray
+  // "zz.test.mjs" beside the suite runs, prints its own rows into the summary
+  // and is held to no floor. Only names the runner's own discovery collects
+  // are refused at the root — readdirSync's everything would take index.mjs.
+  const atRoot = readdirSync(".", { withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => e.name)
+  const stray = [...strayTestFiles(testFilesUnder("test")).map((n) => `test/${n}`), ...strayAtRoot(atRoot)]
   if (stray.length) {
-    writeSync(1, `FAILED: test/${stray.join(", test/")} ${stray.length === 1 ? "is" : "are"} not in the gate's FILES; a file outside the per-file floors can lose every test and still pass. Add it to FILES and PER_FILE.\n`)
+    writeSync(1, `FAILED: ${stray.join(", ")} ${stray.length === 1 ? "is" : "are"} not in the gate's FILES; a file outside the per-file floors can lose every test and still pass. Add it to FILES and PER_FILE.\n`)
     process.exit(1)
   }
 }
@@ -327,7 +335,17 @@ process.stdout.write("\n$ npm pack --dry-run --json --ignore-scripts\n")
       // the exact set says which files are there, not that they can be
       // loaded: a new internal module is absent from `files`, the set still
       // matches, and the published package fails on its first import.
-      const unclosed = missingPackedImports(files)
+      // the package's declared dependencies are the registry's to carry; the
+      // scan refuses a bare specifier nothing declares (this package has none)
+      const declared = (() => {
+        try {
+          const pkg = JSON.parse(readFileSync("package.json", "utf8"))
+          return new Set([...Object.keys(pkg.dependencies ?? {}), ...Object.keys(pkg.optionalDependencies ?? {}), ...Object.keys(pkg.peerDependencies ?? {})])
+        } catch {
+          return new Set()
+        }
+      })()
+      const unclosed = missingPackedImports(files, readFileSync, declared)
       if (unclosed.length) {
         process.stdout.write(`FAILED: the tarball would miss ${unclosed.map((u) => u.target).join(", ")} (imported by ${[...new Set(unclosed.map((u) => u.file))].join(", ")}).\n`)
         failed = true

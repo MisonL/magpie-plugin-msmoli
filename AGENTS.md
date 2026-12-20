@@ -44,7 +44,10 @@ the version without an explicit request.
   door masks must be masked by the other, and prose that one keeps must stay
   readable in both.
 - A leak is eight or more contiguous folded key characters outside a mask. A
-  mask's own four-character ends are not a leak.
+  mask's own four-character ends are not a leak. The readers' own floor is ten
+  (`MIN_ECHO`): a shorter piece of a secret is a coincidence more often than an
+  echo, so a run cut into pieces of nine or fewer can leave them as written
+  while the tests' eight-character window calls that a leak.
 - Do not over-mask: source constants, prose, paths, and ordinary words stay as
   written. The current boundaries are listed in the install guide (`docs/install.md`) and
   in "Things that are deliberate" in CONTRIBUTING.
@@ -70,8 +73,11 @@ the version without an explicit request.
 - `index.mjs` — plugin hooks, card rendering, masking.
 - `bin/sync.mjs` — `magpie-plugin-msmoli` CLI, its own masking door.
 - `test/plugin.test.mjs`, `test/sync.test.mjs` — the two masking suites.
+- `test/style.test.mjs` — the format guards (LF endings, no trailing whitespace,
+  indentation) every JS/JSON/YAML file is held to.
 - `test/gate.test.mjs`, `tools/gate-logic.mjs` — the release gate and its tests.
 - `tools/prepublish.mjs` — the four-mode release gate.
+- `tools/ticking-clock.mjs` — the reloadable clock the ticking-clock mode runs.
 - `CHANGELOG.md` — release notes in Keep a Changelog form.
 - `CONTRIBUTING.md` — architecture, deliberate behaviors, publishing rules.
 - `README.md` — landing page, features, quick start, documentation index.

@@ -41,7 +41,36 @@ jobs:
         with:
           # Pinned to the version the suite was verified with; bump deliberately.
           bun-version: "1.4.4"
-      - run: bun test
+      # the summary is read, not just the exit code: a bun run that found no
+      # tests exits 0, and a runtime that lost an ability reports it as a
+      # skip. The counts are the suite's own (gate-logic's floors) and the
+      # platform's skip allowance, the same numbers the release gate holds.
+      - name: bun test (the suite's count, not just the exit code)
+        shell: bash
+        run: |
+          # the pipe's exit code is tee's: without pipefail a red suite reads
+          # green here (bash on every runner, Windows' Git Bash included)
+          set -o pipefail
+          bun test 2>&1 | tee bun.out
+      - name: the summary holds the suite count and the platform's skips
+        shell: bash
+        run: |
+          node --input-type=module -e '
+            import { readFileSync } from "node:fs"
+            import { passedOf, skippedOf, suiteTotal, bunSkipAllowance } from "./tools/gate-logic.mjs"
+            const out = readFileSync("bun.out", "utf8")
+            const present = passedOf(out) + skippedOf(out)
+            const want = suiteTotal()
+            if (!Number.isFinite(present) || present !== want) {
+              console.error(`FAILED: bun reported ${present} tests against the suite count of ${want}; a file went missing, or the floors were not updated with an addition.`)
+              process.exit(1)
+            }
+            const skipped = skippedOf(out)
+            if (skipped > bunSkipAllowance(process.platform)) {
+              console.error(`FAILED: ${skipped} tests skipped against a Bun allowance of ${bunSkipAllowance(process.platform)} on ${process.platform}; a runtime skip the gate counted on Node is silently swallowed here.`)
+              process.exit(1)
+            }
+          '
 
   # Windows is a first-class target (magpie ships a portable Windows build),
   # and the suite carries Windows-specific expectations — join() built paths,

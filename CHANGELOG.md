@@ -26,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1323 tests, per file
-  783/512/8/20).
+- The publish gate's floors follow the suite (1336 tests, per file
+  790/516/8/20).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
@@ -49,6 +49,56 @@ All notable changes to this project are documented here. The format follows
     after it: a JSON line's request id ('{"request_id":"3f2b1c4d5e6f7a8b",
     "status":200}') came out with the next field's name inside the mask on
     both doors. A list of cut groups ("AKIA", "IOSF", ...) is still one key.
+  - A quoted list whose every piece is a written name ('["status200",
+    "retryFalse", "codeENOENT"]') and a comma row of model names
+    ("Qwen3-Max, Qwen3-Coder, DeepSeek-V3") stay readable on both doors: the
+    case flips at their joins are what a key's alternation looks like, and
+    the readings joined them into one mask.
+  - A field's own name stays outside its value's mask: a header name carrying
+    a digit ("Content-MD5: 5d8cc72b7c0f6d5f" came out "Cont…6d5f"), a JSON
+    field ('{"api_key":"AKIAIOSFODNN7EXAMPLE"}' lost its name), a dashed flag
+    and a quoted value behind a label are read as the name and its value, not
+    as one key.
+  - A header line's date and an error line's prose stay readable: "ETag:
+    W/\"5d8cc72b7c0f6d5f\"; Last-Modified: Mon, 01 Jan 2024 00:00:00 GMT"
+    masks the digest alone (the card read the whole line into one mask), and
+    '{"msg":"failed","err":"connect ECONNREFUSED 127.0.0.1:443"}' keeps its
+    words: a frame's carried fragment that spells a plain word names a value
+    that begins with prose.
+
+- Round-31 audit, group 4 (the pages that were quadratic):
+  - A page of name=value pairs ("A=1 B=2 C=3 " repeated) is read in linear
+    time: 2 KB took 12 s of cpu on scrub and 24 KB 75 s, because the framed
+    join re-read the growing body at every word. A key's own "=" is padding
+    at its end, so a stem that spells a name=value pair can never extend a
+    key, and the walk ends there.
+  - A page of comma prose is read in linear time: maskAll took 6 s of cpu on
+    20 KB and did not finish 80 KB, because the cross-line guard built the
+    page's whole tail at every stretch. The window is fixed, and the
+    continuation token behind it is still read to its own end.
+
+- Round-31 audit, group 5 (the gate and the docs):
+  - the round-30 cut floors get tests of their own: a label ending on its
+    colon is no cut's head on either door, two vendor fronts round a mark are
+    two values rather than one key, a key-material tail after a chain stays
+    with its mask, and a gap of nothing but an invisible mark is no cut
+    between two values
+  - the passing floor's margin covers one platform's own skips (a Windows
+    node run spends 13; the margin was 9), and a gate test holds the margin
+    to it
+  - the gate scans the repository root for test-named files node --test
+    collects, and knows the TS spellings; a packed source's bare import, a
+    runtime createRequire and a computed import fail the tarball check
+    instead of passing as relative-only misses
+  - the ticking marker is read at its last occurrence, as the shifted marker
+    already was; the CI bun job reads the summary's counts and skips instead
+    of only the exit code
+  - a ledger nested past the walk's bound is refused instead of settling the
+    day as empty; a day whose only row is a known spend is not called
+    unrecognized; a read-back that never saw the file says so rather than
+    claiming the file vanished; a bare "--" ends the CLI's options; the help
+    names the argv exposure of --to-preset; the docs' ledger page caps and
+    the leak floor match the code
 
 - A run interrupted between two magpie steps (SIGINT/SIGTERM) no longer goes
   on to the next step: the plan stops at the interruption, and the exit code

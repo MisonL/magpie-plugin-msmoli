@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1323 tests: all of them run on a case-folding volume, and
+// Today's suite is 1336 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1321 passing and 2 skipped. The floor leaves room
+// so a full run there is 1334 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a vanished
 // plugin or sync file.
 // The count is what the runner reports present — passing plus skipped — because
@@ -17,16 +17,19 @@
 // at 600 while the comment said 726, so about 160 tests could have gone
 // missing — most of one test file — with the gate still green.)
 import { readFileSync } from "node:fs"
+import { builtinModules } from "node:module"
 import { posix } from "node:path"
 
-export const MIN_TESTS = 1323
+export const MIN_TESTS = 1336
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1314 minus a margin wider than any
-// legitimate runtime skip (bun's one, and the few Windows adds).
-export const MIN_PASS = 1314
+// has a second, passing-only bound: today's 1336 minus a margin wider than any
+// one run's legitimate skips — a Windows node run spends 13 (9 in
+// test/sync.test.mjs, 4 in test/plugin.test.mjs, the POSIX-only fixtures) and
+// Bun on Windows 10, so a 9-test margin failed a green Windows suite.
+export const MIN_PASS = 1323
 
 // The count floor alone does not say which file a loss came from, and it
 // stops naming the culprit once the other files grow: at today's floor a
@@ -45,7 +48,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (783 / 512 / 8 / 20); keep them
+// floor of its own. The numbers are today's counts (790 / 516 / 8 / 22); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -89,12 +92,12 @@ export const MUST_RUN = {
   ],
 }
 export const PER_FILE = [
-  { file: "test/plugin.test.mjs", min: 783 },
-  { file: "test/sync.test.mjs", min: 512 },
+  { file: "test/plugin.test.mjs", min: 790 },
+  { file: "test/sync.test.mjs", min: 516 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either
-  { file: "test/gate.test.mjs", min: 20 },
+  { file: "test/gate.test.mjs", min: 22 },
 ]
 // A floor below today's count lets a file lose tests on its way to a
 // publish and still pass: the floors used to be 430/280/5 against
@@ -116,9 +119,19 @@ export const strayTestFiles = (names, files = FILES) =>
   names.filter(
     (n) =>
       typeof n === "string" &&
-      /\.(?:test\.mjs|js|mjs|cjs)$/.test(n) &&
+      /\.(?:test\.)?(?:js|mjs|cjs|ts|mts|cts)$/.test(n) &&
       !files.includes(`test/${n.replace(/\\/g, "/")}`),
   )
+
+// the names node --test collects by its own default discovery. Measured on
+// Node 24 with eleven candidate names, ten were collected — "*.test.<ext>",
+// "test-*.<ext>" and "*-test.<ext>" in every spelling the runtime can run
+// (.js/.mjs/.cjs, and the TS ones a type-stripping runtime adds); only a plain
+// "ii.mjs" was left. The walk starts at the repository root, so a stray
+// "zz.test.mjs" beside the suite is collected and held to no floor: this scan
+// is the root's own files, because a name under test/ has strayTestFiles.
+export const NODE_TEST_FILE = /^(?:.+\.test|.+-test|test-.+)\.(?:js|mjs|cjs|ts|mts|cts)$/
+export const strayAtRoot = (names) => names.filter((n) => typeof n === "string" && NODE_TEST_FILE.test(n))
 
 // What npm would actually publish, not what the working tree holds. The suite
 // runs from the checkout; the tarball is built from `files`, and a whitelist
@@ -136,9 +149,27 @@ export const MUST_PACK = ["package.json", "index.mjs", "bin/sync.mjs", "README.m
 // files are the whole package: a new internal module imported by index.mjs
 // is simply not in `files`, so the tarball matches MUST_PACK and fails the
 // moment it is imported. The check reads the packed sources themselves.
-export const IMPORT_SPEC = /(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'`](\.{1,2}\/[^"'`]+)["'`]/g
-export function missingPackedImports(files, read = readFileSync) {
+// a module a packed source loads, as the spellings a JS source uses: an
+// import/export statement's `from "…"`, a side-effect import's own
+// `import "…"`, and a dynamic `import("…")`. The statement forms are
+// anchored to a line start with `import`/`export` on it and stay on their
+// line — a broad `from "…"` matched a comment's own words ("knows" from
+// "there are no sign-ins yet"), and a cross-line window grabbed whatever
+// string came next. (A statement written across lines is not read: every
+// import in the packed sources is one line, and an addition here is meant to
+// look like them.)
+export const IMPORT_STATIC = /(?:^|\n)[ \t]*(?:import|export)\b[^"'`\n]*\bfrom\s*["'`]([^"'`]+)["'`]/g
+export const IMPORT_SIDE = /(?:^|\n)[ \t]*import\s*["'`]([^"'`]+)["'`]/g
+export const IMPORT_DYNAMIC = /\bimport\s*\(\s*["'`]([^"'`]+)["'`]/g
+// a module loaded through a require created at runtime, or through an import
+// with a computed specifier, is a load this scan cannot resolve: the tarball
+// is an exact set, so it is refused rather than discovered at the consumer's
+// first run. The patterns match the calls, not their arguments.
+const CREATE_REQUIRE = /\bcreateRequire\s*\(/
+const COMPUTED_IMPORT = /\bimport\s*\(\s*([^"'`\s][^)]*)\)/
+export function missingPackedImports(files, read = readFileSync, declared = new Set(), builtins = builtinModules) {
   const set = new Set(files)
+  const builtin = new Set(builtins)
   const missing = []
   for (const file of files.filter((f) => f.endsWith(".mjs"))) {
     let source
@@ -147,18 +178,38 @@ export function missingPackedImports(files, read = readFileSync) {
     } catch {
       continue
     }
-    for (const m of source.matchAll(IMPORT_SPEC)) {
+    const specs = [...source.matchAll(IMPORT_STATIC), ...source.matchAll(IMPORT_SIDE), ...source.matchAll(IMPORT_DYNAMIC)]
+      .sort((a, b) => a.index - b.index)
+      .map((m) => m[1])
+    for (const spec of specs) {
       // a relative template specifier ("import(`./${name}.mjs`)") names no
       // file this gate can check: the tarball is an exact set, so a packed
       // source that can load a module the set does not carry is refused here
       // rather than at the consumer's first run
-      if (m[1].includes("${")) {
-        missing.push({ file, spec: m[1], target: m[1] })
+      if (spec.startsWith(".")) {
+        if (spec.includes("${")) {
+          missing.push({ file, spec, target: spec })
+          continue
+        }
+        const target = posix.normalize(posix.join(posix.dirname(file), spec))
+        if (!set.has(target)) missing.push({ file, spec, target })
         continue
       }
-      const target = posix.normalize(posix.join(posix.dirname(file), m[1]))
-      if (!set.has(target)) missing.push({ file, spec: m[1], target })
+      // a bare specifier is the runtime's builtin, the tarball's declared
+      // dependency, or a module the tarball cannot carry (this package
+      // declares none): the relative-only scan never looked at it
+      if (spec.includes("${")) {
+        missing.push({ file, spec, target: spec })
+        continue
+      }
+      const bare = spec.replace(/^node:/, "")
+      if (builtin.has(bare)) continue
+      const pkg = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0]
+      if (!declared.has(pkg)) missing.push({ file, spec, target: pkg })
     }
+    if (CREATE_REQUIRE.test(source)) missing.push({ file, spec: "createRequire", target: "a module loaded through createRequire" })
+    const computed = source.match(COMPUTED_IMPORT)
+    if (computed) missing.push({ file, spec: `import(${computed[1].trim()})`, target: "a module loaded through a computed import" })
   }
   return missing
 }
@@ -268,8 +319,11 @@ export const clockMarkers = {
     const d = lastMatch(/^#? ?MSMOLI-CLOCK-DAY (\d{4}-\d{2}-\d{2})\s*$/m, out)
     return d !== null && d[1] === day
   },
+  // the marker's LAST occurrence, as the shifted marker's: a probe that
+  // reports twice is judged on what it printed last, and the first match
+  // passed a run on a stale value
   ticking: (out) => {
-    const m = /^#? ?MSMOLI-CLOCK-TICK (\d+) (\d+)\s*$/m.exec(out)
+    const m = lastMatch(/^#? ?MSMOLI-CLOCK-TICK (\d+) (\d+)\s*$/m, out)
     return m !== null && m[1] !== m[2]
   },
 }

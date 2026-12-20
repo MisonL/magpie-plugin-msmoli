@@ -9,12 +9,12 @@ The terms and risks are in
   reads the ledger once more — a grant already on its way can land with that
   touch, and the answer is then `claimed` with the growth, not `done`; an
   unclaimed day whose ledger hasn't caught up takes four. A run longer than
-  one ledger page adds one read per page walked back,
-  up to seven — only while the streak is still going at the oldest row; a
-  ledger that ends exactly on a full page adds one confirming read for the
-  streak. A day
+  one ledger page adds one read per page walked back — seven more at most, so
+  eight pages with the one the check-in already read (`STREAK_PAGES`) — only
+  while the streak is still going at the oldest row; a ledger that ends
+  exactly on a full page adds one confirming read for the streak. A day
   whose own rows fill a page (a busy account) reads the next page too, up to
-  four more, for both the check-in and the card. Asks before the window send
+  four more (`DAY_PAGES`), for both the check-in and the card. Asks before the window send
   nothing. A usage read is two requests and never touches the sign-in
   endpoint, so menu-bar polling cannot turn into check-ins.
 - **International accounts cost one extra 401 per token, per process**, and

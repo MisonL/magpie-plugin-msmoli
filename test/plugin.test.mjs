@@ -10416,6 +10416,27 @@ test("a long line of caption cells is read in linear time", { timeout: 60_000 },
   assert.ok(masked.includes("…"), `the chain's mask went missing: ${JSON.stringify(masked)}`)
 })
 
+test("a page of comma prose is read in linear time", { timeout: 60_000 }, () => {
+  // maskSepStretch's cross-line guard built the page's whole tail at every
+  // stretch (chars.slice(Math.max(k, stop)).join("")): on "a, b, c, d, …" the
+  // slice ran from each two-character stretch to the page's end, and the
+  // page was copied once per stretch. Measured before the fix: 20 KB took
+  // 6 s of cpu, 40 KB 25 s, and 80 KB did not finish inside the budget. The
+  // pattern's own prefix fits a fixed window, and the continuation token
+  // behind it is read to its own end — the same question of the same text.
+  const page = "a, b, c, d, e, f, g, h, ".repeat(1024)
+  const started = process.cpuUsage()
+  const out = testables.maskAll(page, true)
+  const spent = process.cpuUsage(started)
+  const ms = (spent.user + spent.system) / 1000
+  assert.equal(out, page, "comma prose was rewritten")
+  assert.ok(ms < 2000, `a 24 KB comma-prose page took ${Math.round(ms)} ms of CPU`)
+  // the cross-line reading still joins a key wrapped at a line's end
+  const wrapped = "9f8e7d6c5b4a39281706,\nf5e4d3c2b1a0"
+  const got = testables.maskAll(wrapped, true)
+  assert.ok(!got.includes("9f8e7d6c5b4a39281706"), `a wrapped key printed whole: ${JSON.stringify(got)}`)
+})
+
 test("a mask on the card is not read as a key again", () => {
   // A second pass over masked text must not put key material back on the card,
   // and must not take the words around a mask with it. Reading the run twice
@@ -21361,6 +21382,15 @@ test("a renamed ledger key fails the read instead of settling an empty day", () 
     [],
     "an array under another name without a day field is not the ledger",
   )
+  // deeper than the walk can vouch for: a body nested past four levels is
+  // refused, not read as an empty ledger — the empty answer is the one that
+  // settles the day, and a wrapped ledger was exactly the shape that settled
+  // it before the walk existed
+  assert.throws(
+    () => testables.recordsOf({ success: true, data: { a: { b: { c: { d: { rows: [{ type: "EARN", gmt_created: today }] } } } } } }),
+    /没有 records/,
+    "a ledger nested past the walk's bound is refused, not settled as empty",
+  )
 })
 
 test("a day of rows the check-in cannot type says so instead of claiming no credits", async () => {
@@ -21374,7 +21404,33 @@ test("a day of rows the check-in cannot type says so instead of claiming no cred
       async () => {
         const r = await auth.checkin(async () => ({ type: "api", key: token }))
         assert.equal(r.outcome, "inactive", JSON.stringify(r))
-        assert.match(r.message, /未识别/, r.message)
+        // "not counted" covers a row the plugin cannot type and one it knows
+        // but does not sum (a SPEND_CONFIRM, an EXPIRE): "unrecognized" named
+        // only the first and contradicted the ledger on the second
+        assert.match(r.message, /未计入/, r.message)
+        assert.doesNotMatch(r.message, /未识别/, r.message)
+      },
+    )
+  })
+})
+
+test("a day whose only row is a spend the plugin knows is not called unrecognized", async () => {
+  // a SPEND_CONFIRM is a kind the card sums (used today), so the day is not
+  // outside the activity and the row is not unrecognized; the sentence has to
+  // say what is true of both that row and a kind the check-in cannot type —
+  // the ledger handed rows over and no credit is among them.
+  const token = "ms-known-spend-0000-0000-000000000032"
+  await withWindow(false, `${today} 09:30:00`, async () => {
+    await withFetch(
+      {
+        [TX_PATH]: { body: { success: true, data: { records: [spend(-10)], total: 1 } } },
+        "/api/v1/users/login/info": { body: { Code: 200, Success: true, Data: { NickName: "alice" } } },
+      },
+      async () => {
+        const r = await auth.checkin(async () => ({ type: "api", key: token }))
+        assert.equal(r.outcome, "inactive", JSON.stringify(r))
+        assert.match(r.message, /未计入/, r.message)
+        assert.doesNotMatch(r.message, /未识别/, r.message)
       },
     )
   })
@@ -22019,7 +22075,11 @@ test("a key written as a list of quoted pieces is masked whole on the card", () 
     ['{"keys": ["AKIAIOSF", "ODNN7EXA", "MPLE"]}', '{"keys": ["AKIA…MPLE"]}'],
     ['("AKIA", "IOSF", "ODNN", "7EXA", "MPLE")', '("AKIA…MPLE")'],
     ['["AKIAIOSF", "AKIAIOSF"]', '["AKIA…IOSF"]'],
-    ['["ItemAlpha1", "ItemBeta2222"]', '["Item…2222"]'],
+    // ItemAlpha1 and ItemBeta2222 are both written names (namePiece): a list
+    // of names reads as one key only by the case flips at its joins, and the
+    // group-3 list guard keeps the list as written — pinned on all six doors
+    // in "a quoted list of field names and a row of model names stay readable"
+    ['["ItemAlpha1", "ItemBeta2222"]', '["ItemAlpha1", "ItemBeta2222"]'],
     ['x = ["5f3a9c1e7d6c5b4a", "3f2e1d0c9b8a7654"]', 'x = ["5f3a…7654"]'],
     ['token: "ghp_AbCd", "EfGh5678", "IjKl9012"', 'token: "ghp_…9012"'],
     ['["AKIAIOSF", "AKIAIOSF"]', '["AKIA…IOSF"]'],
@@ -22289,6 +22349,155 @@ test("a value that is a whole key masks where it stands, not with the field afte
     ['{"request_id":"3f2b1c4d5e6f7a8b","status":200}', '{"request_id":"3f2b…7a8b","status":200}'],
     // a list of cut groups is still one key
     ['["AKIA", "IOSF", "ODNN", "7EXA", "MPLE"]', '["AKIA…MPLE"]'],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a quoted list of field names and a row of model names stay readable on both doors", () => {
+  // Round-31 audit, group 3 (residuals 1 and 2): the quoted-list reading joined
+  // a list of plain field names into one key ('["status200", "retryFalse",
+  // "codeENOENT"]' came out '["stat…OENT"]'), and the terminal's framed join
+  // joined a comma row of model names it had no trouble leaving alone when it
+  // was written with two ("Qwen3-Max, Qwen3-Coder, DeepSeek-V3" came out
+  // "Qwen…k-V3"). A list of pieces that are each a written name is a list of
+  // names; a key cut into quoted groups keeps its mask.
+  const cases = [
+    ['["status200", "retryFalse", "codeENOENT"]', '["status200", "retryFalse", "codeENOENT"]'],
+    ['["status200","retryFalse","codeENOENT"]', '["status200","retryFalse","codeENOENT"]'],
+    ["status200, retryFalse, codeENOENT", "status200, retryFalse, codeENOENT"],
+    ["Qwen3-Max, Qwen3-Coder, DeepSeek-V3", "Qwen3-Max, Qwen3-Coder, DeepSeek-V3"],
+    ['["Qwen3-Max", "Qwen3-Coder", "DeepSeek-V3"]', '["Qwen3-Max", "Qwen3-Coder", "DeepSeek-V3"]'],
+    // a list of a key's groups is still one key
+    ['["AKIA", "IOSF", "ODNN", "7EXA", "MPLE"]', '["AKIA…MPLE"]'],
+    ['["ghp_AbCdEfGh", "IjKlMnOpQr", "StUvWx"]', '["ghp_…UvWx"]'],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a label that ends on its colon keeps its value's mask off the label", () => {
+  // Round-31 audit, group 5: the round-30 floor that reads a word ending on
+  // ":" as a label had no test of its own, and the two doors each kept it in
+  // one reader only — the terminal's maskCut took "abcdef12:" (its hex shape
+  // passes the head test) with the digest beside it, "abcd…7a8b", while the
+  // card kept the name. A label names the value behind it; the value is the
+  // per-word pass's.
+  const cases = [
+    ["abcdef12: 9a8b7c6d5e6f7a8b", "abcdef12: 9a8b…7a8b"],
+    ["sk-preset: 9f8e7d6c", "sk-preset: 9f8e7d6c"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("two vendor fronts round one mark are two values, not one key cut once", () => {
+  // Round-31 audit, group 5: the two-door floor that refuses to join two
+  // vendor fronts had no test of its own. The card kept a list of provider
+  // ids ("sk-preset" beside "sk-foreign") as written; the terminal joined
+  // them across a mark into one mask, "sk-p…eign", because its own arm asked
+  // for a key on both sides — a fragment of a key ("AKIAIOSF" beside
+  // "AKIAIOSFODNN7EXA") is the shape that arm is for, and a spelled word is
+  // no fragment.
+  const cases = [
+    ['("sk-preset", "sk-foreign")', '("sk-preset", "sk-foreign")'],
+    ["sk-preset, sk-foreign", "sk-preset, sk-foreign"],
+    ["sk-preset - sk-foreign", "sk-preset - sk-foreign"],
+    ["sk-preset | sk-foreign", "sk-preset | sk-foreign"],
+    ["sk-preset · sk-foreign", "sk-preset · sk-foreign"],
+    // a fragment beside the key it opens is still one key cut once
+    ["AKIAIOSF - ODNN7EXA MPLE", "AKIA…MPLE"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a field's own name stays outside the mask of the value it names", () => {
+  // Round-31 audit, group 3 (residual 3): the terminal read the frame and its
+  // value as one word and masked from inside the name
+  // ('{"api_key":"AKIAIOSFODNN7EXAMPLE"}' came out '{"api_…MPLE"}'), and the
+  // quote it spent two of the mask's four leading characters on
+  // ('api_key="AKIAIOSFODNN7EXAMPLE"' came out 'api_key="AKI…PLE"' where the
+  // card prints 'api_key="AKIA…MPLE"'). A header line's name is the same name:
+  // "X-Request-Id: <digest>" is an id's label and its value, not one key.
+  const cases = [
+    ['{"api_key":"AKIAIOSFODNN7EXAMPLE"}', '{"api_key":"AKIA…MPLE"}'],
+    ['{"token":"AKIAIOSFODNN7EXAMPLE"}', '{"token":"AKIA…MPLE"}'],
+    ['api_key="AKIAIOSFODNN7EXAMPLE"', 'api_key="AKIA…MPLE"'],
+    ['key="AbCd1234EfGh5678IjKl9012"', 'key="AbCd…9012"'],
+    ["X-Request-Id: 5d8cc72b7c0f6d5f", "X-Request-Id: 5d8c…6d5f"],
+    ["Content-MD5: 5d8cc72b7c0f6d5f", "Content-MD5: 5d8c…6d5f"],
+    ["Content-Type: 5d8cc72b7c0f6d5f", "Content-Type: 5d8c…6d5f"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a header line's date and an error line's prose are not part of the value's mask", () => {
+  // Round-31 audit, group 3 (residuals 4 and 5): the card's run reading walked
+  // an HTTP header line into one mask — the name, the digest, the next header's
+  // name and the whole date ('ETag: W/"5d8c…"; Last-Modified: Mon, 01 Jan 2024
+  // 00:00:00 GMT' came out 'ETag…0GMT', and the terminal masked only the
+  // digest) — and read a JSON error line's prose into the mask of the host it
+  // refused ('{"msg":"failed","err":"connect ECONNREFUSED 127.0.0.1:443"}' came
+  // out '{"msg":"failed","err":"conn…:443"}').
+  const cases = [
+    [
+      'ETag: W/"5d8cc72b7c0f6d5f"; Last-Modified: Mon, 01 Jan 2024 00:00:00 GMT',
+      'ETag: W/"5d8c…6d5f"; Last-Modified: Mon, 01 Jan 2024 00:00:00 GMT',
+    ],
+    ['{"msg":"failed","err":"connect ECONNREFUSED 127.0.0.1:443"}', '{"msg":"failed","err":"connect ECONNREFUSED 127.0.0.1:443"}'],
+    ['{"err":"connect ECONNREFUSED"}', '{"err":"connect ECONNREFUSED"}'],
   ]
   for (const [v, want] of cases) {
     for (const [tag, out] of [

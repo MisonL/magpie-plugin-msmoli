@@ -891,9 +891,12 @@ const recordsOf = (body) => {
     // the empty answer is the one that settles the day. The test is the
     // strict one at every depth (the day field alone — a balance's own lists
     // carry a `type`), and the walk is bounded so a deep page is not scanned
-    // to its leaves.
+    // to its leaves. Past the bound the answer is "not understood", not
+    // "empty": the body is refused like a renamed one, because an empty
+    // ledger is the answer that settles the day and this walk cannot vouch
+    // for it.
     const rowDayDeep = (v, depth) => {
-      if (depth > 3) return false
+      if (depth > 3) return true
       if (Array.isArray(v)) return v.some(rowDay)
       if (v !== null && typeof v === "object") return Object.values(v).some((w) => rowDayDeep(w, depth + 1))
       return false
@@ -2008,6 +2011,49 @@ const startProse = (w) => /^[a-z]{2,}$/.test(w) && !VENDOR.test(w) && !/^ms-/.te
 // The card's frame after a key ("here", "for", "provider") carries a vowel and
 // is no hex, so it stays the text's.
 const piecey = (w) => /^[a-z]{2,6}$/.test(w) && (!/[aeiouy]/.test(w) || /^[0-9a-f]+$/.test(w))
+// namePiece is a written name: an identifier a person named, not a group of a
+// cut key. Its evidence is a spelled word inside it — three lower-case letters
+// carrying a vowel and no consonant cluster a syllable cannot hold ("status",
+// "retry", "code"; not "dcc" of a hex digest, not "ghp" of a front) — and
+// capitals that are a name's: at most two in one run ("retryFalse",
+// "ItemAlpha1"), or the piece's own first letter with a constant spelled after
+// its word ("codeENOENT"). A key's group carries its capitals inside the run
+// ("wJalrXUtn" is W, X, U) and no spelled word that long. A vendor's front is
+// the key's own evidence whatever it spells behind it.
+const namePiece = (w) => {
+  if (frontLed(w)) return false
+  // a letter, digits and a letter again is a key's own group ("e89b" of a
+  // UUID, "3f3a" of a digest), not a word: a name's numeral sits at its end
+  // ("status200") or behind its own separator ("Qwen3-Max")
+  if (/[A-Za-z]\d+[A-Za-z]/.test(w)) return false
+  // the piece carries a spelled word of its own: three lower-case letters
+  // with a vowel and no consonant cluster a syllable cannot hold ("status",
+  // "retry", "code"; not "alr" of a key's group, not "dcc" of a digest)
+  if (!(w.match(/[a-z]{3,}/g) ?? []).some((r) => /[aeiouy]/i.test(r) && !/[^aeiouy]{4,}/i.test(r))) return false
+  // the capitals are a name's: at most two in one run ("retryFalse",
+  // "ItemAlpha1"), or the piece's own first letter with a constant spelled
+  // after its word ("codeENOENT")
+  const runs = w.match(/[A-Za-z]+/g) ?? []
+  if (runs.every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2)) return true
+  return (w.match(/[A-Z]+/g) ?? []).every((c, ci) => (ci === 0 && c.length === 1) || c.length >= 2)
+}
+// namedList is a quoted list of written names ('["status200","retryFalse",
+// "codeENOENT"]'): two or more quoted pieces with only brackets, commas and
+// blanks around and between them, and every piece a name. Read as one word
+// the compact is a key's shape — the case flips at the joins are what a
+// key's alternation looks like — and the list went out as one mask (round-31
+// audit, group 3). The spaced spelling is maskQuotedRun's own guard (named).
+const namedList = (w) => {
+  const items = [...w.matchAll(/(["'`])([^"'`\n]{1,64})\1/g)]
+  if (items.length < 2) return false
+  let at = 0
+  for (const m of items) {
+    if (!/^[\s,;:()[\]{}]*$/.test(w.slice(at, m.index))) return false
+    at = m.index + m[0].length
+  }
+  if (!/^[\s,;:()[\]{}]*$/.test(w.slice(at))) return false
+  return items.every((m) => namePiece(m[2]))
+}
 // frameValues gates the reading of a value behind a frame inside the head
 // word ("token=AbCd1234 EfGh5678IjKl"). It runs in the pass after maskCut only:
 // run first, it read a two-word prefix as the value, and the mask it wrote
@@ -2058,6 +2104,23 @@ function maskSpaced(s, letters, frameValues = true) {
   }
   const keyFrontOfW = wordMemo(keyFrontOf)
   const tailOfW = wordMemo(tailOf)
+  // a key the text quotes ("\"5d8cc72b7c0f6d5f\"") or frames with a mark on
+  // both ends ("W/\"5d8cc72b7c0f6d5f\";") is the key inside them: the mask
+  // stands for the key's own characters and the marks print as written. The
+  // word's last letters and digits are the key, and they only count as one
+  // when a frame mark opens the value — the quote in front of a digest was
+  // no head the run scan could read, so the mask began at the label before it
+  // and swallowed the whole header line ("ETag: W/…" came out "ETag…0GMT")
+  // — round-31 audit, group 3.
+  const quotedHeadOf = (w) => {
+    const core = w.replace(/[^A-Za-z0-9]+$/, "")
+    if (core === w || core === "") return null
+    const body = core.match(/[A-Za-z0-9]+$/)?.[0] ?? ""
+    const at = core.length - body.length
+    if (!body || at === 0 || at >= core.length || !/[=:(\[{"'`]/.test(core[at - 1])) return null
+    if (body.length < 8 || !keyAt(body, letters)) return null
+    return { lead: w.slice(0, at), body, trail: w.slice(at + body.length) }
+  }
   const spanFrontW = wordMemo(spanFront)
   const vendorW = wordMemo((w) => VENDOR.test(w))
   const msW = wordMemo((w) => /^ms-/i.test(w))
@@ -2403,6 +2466,18 @@ function maskSpaced(s, letters, frameValues = true) {
     // digit: a key's pieces after a front are its own)
     let capsy = (headFront || /[0-9]/.test(body)) && /^[A-Z0-9]{1,2}$/.test(body)
     let tinyCaps = capsy
+    // a frame's carried fragment that is a plain lower-case word
+    // ('{"err":"connect') names a value that begins with prose: the run's
+    // "key" is only the case flip at the join with the word after it
+    // ("connect"+"ECONNREFUSED"), which is what a key's alternation looks
+    // like, and the mask ate the error's own words — round-31 audit,
+    // group 3. A fragment with a digit or a capital is the frame's value
+    // and is read as before.
+    const frameProseWord = (() => {
+      if (frameCutHere === 0 || frameCutHere >= words[i][0].length) return false
+      const frag = words[i][0].slice(frameCutHere).replace(ENT_LEAD, "").replace(ENT_TAIL, "")
+      return frag.length > 3 && wordLike(frag)
+    })()
     for (let k = i + 1; mayRun(i, 96) && !pairOfKeys && k < words.length && k - i <= 96 && runGap(k, i); k += 1) {
       last = k
       // a run already long enough to be a key is not extended on a guess: 20
@@ -2700,12 +2775,20 @@ function maskSpaced(s, letters, frameValues = true) {
         // A random base62 group ("UxLjOMw", "GdtWRW") is full of capitals
         // inside its runs, where a word ("GitHub") keeps at most a proper
         // noun's one or two
-        pieceWordyAll
+        (pieceWordyAll ||
+          // ...or every piece is a written name: a lower-case word inside it,
+          // and capitals that are the name's own ("retryFalse", "status200",
+          // "codeENOENT"). The run of names joins to a body that flips its
+          // case at the joins, which is what a key's body looks like — and the
+          // list went out as one mask ('["status200", "retryFalse",
+          // "codeENOENT"]' came out '["stat…OENT"]') — round-31 audit, group 3
+          pieces.every((p) => namePiece(p)))
       const cut =
         (body.length >= 20 || shapedBody || digest16(body)) &&
         !body.includes(MASKED) &&
         (okPieces || bodyKey) &&
         !wordyRun &&
+        !frameProseWord &&
         // a piece of seven or more letters is a word, unless it is written in
         // capitals: a vendor key's piece is ("AKIAIOSFOD · NN7EXAMPLE")
         // (a middot's piece is the key's whatever it reads as alone: a list of
@@ -2847,7 +2930,23 @@ function maskSpaced(s, letters, frameValues = true) {
       const b = words.slice(i, j + 1).map((w) => w[0]).join("")
       return MAYKEY(b) && (isKeyWord(b, letters) || (b.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters)))
     })()
+    // a quoted key inside a run that begins at a label ("ETag: W/\"…\";",
+    // "token: \"…\"") is the head of its own mask: the label the value was
+    // written behind prints as written, and the run's other words — the next
+    // header's name, its date — are not this value's. (A run that does not
+    // begin at a label keeps the old reading: a cut the chain found before it
+    // is the value's.)
+    const labelHead = /[:：]$/.test(words[i][0])
+    let quotedAt = null
     for (let q = i + 1; q <= j && !headFront && !frameHead && !headMatter && !refrontHead && !shapedBody && !fcHead && !spanHead && !(iFrontAt || keyAt(words[i][0], letters)); q += 1) {
+      if (labelHead) {
+        const qq = quotedHeadOf(words[q][0])
+        if (qq) {
+          head = q
+          quotedAt = qq
+          break
+        }
+      }
       // a word carrying a key's front is where the key begins, whatever its
       // body reads as on its own: the scan below took the first piece that
       // looked shaped ("1357WsEd") and began the mask one cell late — the
@@ -2868,6 +2967,16 @@ function maskSpaced(s, letters, frameValues = true) {
       }
     }
     const hp = words[head][0]
+    // the quoted key's mask is its own characters': the marks round it — a
+    // header's "W/", the quotes, the semicolon closing the value — are the
+    // frame and print as written, and the run's other words are not this
+    // value's (round-31 audit, group 3)
+    if (quotedAt) {
+      out.push(s.slice(from, at(head)), quotedAt.lead, maskToken(quotedAt.body), quotedAt.trail)
+      from = end(head)
+      i = head
+      continue
+    }
     // where the key's own text begins in the head word. A word with no frame
     // punctuation that reads as a key is the whole key — a UUID, an ms- key, a
     // slashed secret: the separators inside it are the key's ("123e4567-e89b-…"),
@@ -4234,6 +4343,12 @@ const sepSpacedCut = (s, letters) => {
   // HEAD's 14 on that line, after the same guard in maskSepChainHits).
   const startsChain = (w) => {
     const c = coreOf(w).c
+    // a header name with its colon ("Content-MD5:", "X-Request-Id:") is the
+    // label of the value behind it, not that value's first cell: the name's
+    // own digit put it in a chain with the value beside it, and the mask ate
+    // the name ("Content-MD5: 5d8cc72b7c0f6d5f" came out "Cont…6d5f") —
+    // round-31 audit, group 3. The value behind it is read as its own word.
+    if (/[:：]$/.test(w) && namePiece(c)) return false
     return Boolean(c) && /^[A-Za-z0-9+/=_.-]+$/.test(c) && (/\d/.test(c) || sideKey(c))
   }
   // acceptance asks every cell the same question: a cell is key material on
@@ -4609,7 +4724,15 @@ function maskQuotedRun(s, letters) {
       // made the span read as a key and pulled the next field into the mask
       // (round-31 audit, group 3)
       const whole = items[i].mat.length >= 12 && isKeyWord(items[i].mat, letters) && (frontLed(items[i].mat) || /[0-9]/.test(items[i].mat))
+      // a list whose every piece is a written name is a list of names —
+      // "status200", "retryFalse", "codeENOENT", "Qwen3-Max" — and not one key
+      // cut up: a key's group carries its capitals inside the run and no
+      // spelled word that long. The list went out as one mask
+      // ('["status200", "retryFalse", "codeENOENT"]' came out '["stat…OENT"]')
+      // — round-31 audit, group 3
+      const named = items.slice(i, j + 1).every((t) => namePiece(t.mat))
       if (
+        !named &&
         body.length >= 16 &&
         body.length <= 128 &&
         MAYKEY(body) &&
@@ -5527,6 +5650,10 @@ const denseJoin = (text, letters) => {
     for (let k = 1; k < run.length; k += 1) size += run[k].cell.length
     if (size < 16 || size > 256) return ""
     const bare = run.map((c, n) => (n === 0 ? c.cell.slice(headAt) : c.cell))
+    // a run whose every cell is a written name is a list of names
+    // ("status200, retryFalse, codeENOENT"), not a key cut into cells: the
+    // joins flip the case like a key's alternation — round-31 audit, group 3
+    if (bare.length >= 2 && bare.every(namePiece)) return ""
     const marks = bare.map((v) => DENSE_LONE.test(v))
     const widths = bare.map((v) => v.length)
     const uniform = widths.length >= 2 && widths.every((w) => w === widths[0]) && widths[0] >= 4
@@ -5847,8 +5974,35 @@ const maskSepStretch = (s, letters = true) => {
       // eight characters of the signature at the seam (measured 2026-12-07).
       // The cross-line readings join the pair; the continuation has to carry
       // a digit or a capital, as every key fragment does.
-      const nextLine = chars.slice(Math.max(k, stop)).join("").match(/^(?:[ \t]{0,8})?[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]{0,3}[ \t]{0,8}\r?\n[ \t]{0,8}([A-Za-z0-9+/=_.-]{4,})/)
-      if (nextLine && /[0-9A-Z]/.test(nextLine[1]) && isKeyWord(core + nextLine[1], letters)) return null
+      // (the page's whole tail was built and the pattern re-read from its
+      // start at every stretch: 20 KB of "a, b, c, …" took 6 s of cpu and
+      // 40 KB 25 s. The gap the pattern reads is a fixed few characters —
+      // eight blanks, three marks, eight blanks, the break, eight blanks —
+      // so a window of the tail answers it, and the continuation token
+      // behind it is still read to its own end — round-31 audit, group 4)
+      const nextLine = (() => {
+        const o = Math.max(k, stop)
+        const win = chars.slice(o, o + 40).join("")
+        const m = win.match(/^(?:[ \t]{0,8})?[,、。｜|;：，；—–​-‍⁠﻿·•∙‧・]{0,3}[ \t]{0,8}\r?\n[ \t]{0,8}/)
+        if (!m) return ""
+        // the window's length is in UTF-16 units and the walk's in code
+        // points: step both until the matched gap ends
+        let units = 0
+        let q = o
+        while (q < chars.length && units < m[0].length) { units += chars[q].length; q += 1 }
+        let e = q
+        while (e < chars.length && /[A-Za-z0-9+/=_.-]/.test(chars[e])) e += 1
+        return e - q >= 4 ? chars.slice(q, e).join("") : ""
+      })()
+      if (nextLine && /[0-9A-Z]/.test(nextLine) && isKeyWord(core + nextLine, letters)) return null
+      // a stretch whose every cell is a written name is a list of names
+      // ("retryFalse, codeENOENT"): joined, the cells flip their case at the
+      // separators, which is what a key's alternation looks like, and the row
+      // went out as one mask — round-31 audit, group 3
+      {
+        const cells = piece.split(/[^A-Za-z0-9]+/).filter(Boolean)
+        if (cells.length >= 2 && cells.every(namePiece)) return null
+      }
       return led || bare ? { core, tail } : null
     }
     // A chain of key-material cells on either side of the marks, joined by a
@@ -5984,6 +6138,9 @@ const maskSepStretch = (s, letters = true) => {
       // this walk: an earlier reader took the head it walks back into, and
       // masking from there repeated the head beside the mask ("AKIA
       // IOSFODNIOSF" + the mask, eight characters of the key in the clear)
+      // (a mutation sweep over the shapes this floor was written for found no
+      // input that reaches it — the readings that write a mask run before
+      // this walk — and it is kept as a floor; round-31 audit, group 5)
       if (start < off[at]) return null
       // a key-material word joined by blanks alone after the last cell is the
       // rest of the same value ("ghp_AbCdEfGh . IjKlMnOpQr StUvWx"): masking
@@ -7136,6 +7293,10 @@ const maskKeys = (s, letters = true) => {
           (VENDOR.test(c) || keyBody.test(c) || /^[A-Z0-9]{8,}$/.test(c) || (/[0-9]/.test(c) && !/^[A-Z][a-z]{2,}/.test(c))),
       )
     const markupIn = body.includes("</") && !keyCells
+    // a quoted list whose every item is a written name is a list, not a key
+    // cut by punctuation ('["status200","retryFalse","codeENOENT"]' went out
+    // as '["stat…OENT"]') — round-31 audit, group 3
+    if (namedList(word)) return word
     const masked =
       !markupIn &&
       ((PATHY.test(word) ? false : MAYKEY(body) && body.length >= 12 && isKeyWord(body, letters)) || isKeyWord(word, letters) || (encl !== "" && isKeyWord(encl, letters)) || keyCells)
@@ -9846,7 +10007,7 @@ export async function MsmoliPlugin(input) {
           // Saying "no credits today" beside them contradicts the ledger in
           // hand, and the day settles on that sentence; name the shape instead.
           if (again.all.some((r) => onDay(r?.gmt_created, again.day))) {
-            return { outcome: "inactive", message: "登录已触达，今天的账本有未识别的流水（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
+            return { outcome: "inactive", message: "登录已触达，今天的账本有未计入的流水（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
           }
           return { outcome: "inactive", message: "登录已触达，但今天没有到账记录（账号可能不在活动范围）", ...(marks.expired ? { signIn: "expired" } : {}) }
           }
