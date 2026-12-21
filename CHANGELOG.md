@@ -26,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1340 tests, per file
-  794/516/8/22).
+- The publish gate's floors follow the suite (1341 tests, per file
+  795/516/8/22).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
@@ -77,6 +77,13 @@ All notable changes to this project are documented here. The format follows
   - A vendor front the display cut across a space ("github_pa t_…", "sk_liv
     e_…") is one key on both doors: the terminal masked only the second word
     and the card read the front as a frame.
+  - A field whose own name spells a vendor front ("akia: AKIA…") is a label:
+    its name prints and the mask covers the value, as the terminal read it
+    already. And a value behind a label is judged by its own body — the front
+    it carries is the marker, not key material — so "abcdef12:
+    ghp_AbCdEfGhIjKl" (a twelve-character body) prints whole on the card as
+    it does on the terminal, while a body that carries a numeral or reaches a
+    key's length without its front still masks.
 
 - Round-31 audit, group 4 (the pages that were quadratic):
   - A page of name=value pairs ("A=1 B=2 C=3 " repeated) is read in linear

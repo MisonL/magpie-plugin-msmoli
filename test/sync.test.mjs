@@ -11586,7 +11586,10 @@ test("a key the display cut into path segments is masked on the terminal", () =>
     assert.equal(arg(v), want, `${JSON.stringify(v)} -> ${JSON.stringify(arg(v))}`)
 })
 
-test("a key beside a page the terminal already masked is still masked", () => {
+// bun's default per-test timeout is 5 s, and these two 60 KB pages take about
+// five seconds of it alone (measured 4.9 s on this machine, and the full-suite
+// run pushed it over): the same bound the CLI child tests above carry.
+test("a key beside a page the terminal already masked is still masked", { timeout: 30_000 }, () => {
   // The page readers write their own masks first ("1/a/…"), and the path-cut
   // reading refused any span carrying a mask of ours: the b64 key between two
   // masked stretches of the same page printed whole (measured 2026-12-05).

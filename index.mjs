@@ -1985,6 +1985,28 @@ const FRONT_AT_JOIN = new RegExp("^" + FRONT_IN.source, FRONT_IN.flags)
 // a page of tiny cells is key material's own only without a front: a key cut
 // into one- or two-character cells starts with the key's front ("ms", "sk-…")
 const PAGEY_FRONT = /^(?:ms-|ms_|sk-|sk_(?:live|test)_|gsk_|gh[pousr]_|github_pat_|xox[abposr]-|glpat-|akia|asia|aida|sg\.|xapp-)/i
+// the terminal's vendorFrontKey (bin/sync.mjs), mirrored for the card: a front
+// a value carries is the marker, not key material, and the body it introduces
+// has to reach a key's strength on its own — one unbroken piece of 16+, 20+ of
+// key alphabet with a numeral, or a 12+ single piece mixing both cases and
+// carrying a digit. The card's keyRun counts the front's own characters toward
+// the 16 a mixed-case body needs, so a short value behind a label masked on
+// the card and printed on the terminal ("abcdef12: ghp_AbCdEfGhIjKl" is a
+// twelve-character body). round-31 parity sweep, the recorded P3.
+const FRONT_MARK = /^(?:sk-|sk_(?:live|test)_|gh[pousr]_|github_pat_|xox[abposr]-|ms-|akia|asia|aida|aliyun|sg\.|xapp-|glpat-|gr1348id-|rtg-yr25fp-|ya29\.|atlassian[-_]|dop_v1_|figd-|glsa[-_]|tfpat[-_]|shpat[-_]|rc_token_|sonar_|pypi-)/i
+const frontedValueKey = (t) => {
+  if (typeof t !== "string" || t.includes("…")) return false
+  const stripped = t.replace(FRONT_MARK, "")
+  const rest = stripped === t ? t.replace(VENDOR, "") : stripped
+  if (!rest || !/^[A-Za-z0-9+/=.\_-]+$/.test(rest)) return false
+  const pieces = rest.split(/[-_.\/]/).filter(Boolean)
+  if (!pieces.length) return false
+  return (
+    pieces.some((p) => p.length >= 16) ||
+    (rest.length >= 20 && pieces.length >= 3 && pieces.every((p) => /^[A-Za-z0-9]+$/.test(p)) && pieces.some((p) => /[0-9]/.test(p))) ||
+    (pieces.length === 1 && rest.length >= 12 && /[0-9]/.test(rest) && /[a-z]/.test(rest) && /[A-Z]/.test(rest))
+  )
+}
 const keyFrontOf = (w) => (VENDOR.test(w) || /^ms-/i.test(w) ? w : w.match(FRONT_IN)?.[0] ?? tailOf(w))
 // the fronts the 11-22 batch added to the span lists (glpat-, sonar_, pypi-),
 // read at a word's own start. Their front plus the four characters the mask
@@ -2971,8 +2993,13 @@ function maskSpaced(s, letters, frameValues = true) {
     // begin at a label keeps the old reading: a cut the chain found before it
     // is the value's.)
     const labelHead = /[:：]$/.test(words[i][0])
+    // the mark a label ends on is not a spelling a key's front reads through:
+    // a field named for a vendor front ("akia: AKIA…") is a label, and the key
+    // begins at the value behind it — the scan below runs for a label word
+    // even when its own start reads as a front. round-31 parity sweep, the
+    // recorded P3.
     let quotedAt = null
-    for (let q = i + 1; q <= j && !headFront && !frameHead && !headMatter && !refrontHead && !shapedBody && !fcHead && !spanHead && !(iFrontAt || keyAt(words[i][0], letters)); q += 1) {
+    for (let q = i + 1; q <= j && (!headFront || labelHead) && !frameHead && !headMatter && !refrontHead && !shapedBody && !fcHead && !spanHead && (labelHead || !(iFrontAt || keyAt(words[i][0], letters))); q += 1) {
       if (labelHead) {
         const qq = quotedHeadOf(words[q][0])
         if (qq) {
@@ -3174,6 +3201,14 @@ function maskSpaced(s, letters, frameValues = true) {
       continue
     }
     const keyText = joinedRun.replace(keepSep ? /[·•∙‧・⋅]/g : /$^/g, "").replace(/^-+/, "")
+    // a value behind a label is judged by the strength of its own body: the
+    // label's characters and the value's front are not the value's own key
+    // material ("abcdef12: ghp_AbCdEfGhIjKl" is a twelve-character body, and
+    // the terminal leaves it as written). A value that reaches a key's floor
+    // without its front still masks, and a body carrying a numeral is no
+    // letter-only body a key's floor is asked of ("Bearer xoxb-1234567890"
+    // stays masked) — round-31 parity sweep, the recorded P3
+    if (head > i && labelHead && frontLed(ht) && !/\d/.test(keyText) && !frontedValueKey(keyText)) continue
     out.push(s.slice(from, at(head)), hf, maskToken(keyText), tailP)
     // the mask ends at the last piece it kept; a word after a middot that the
     // run read past is text, and stays as written ("… · 4 次")

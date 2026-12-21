@@ -22540,6 +22540,42 @@ test("a label that ends on its colon keeps its value's mask off the label", () =
   }
 })
 
+test("a label whose own name spells a vendor front keeps the name, and a value's front is no key material", () => {
+  // Round-31 parity sweep, the two P3 divergences the audit recorded:
+  // "akia:" is a vendor front by its spelling, and the card read the label as
+  // the key's first piece ("akia…MPLE") while the terminal kept the name. And
+  // a value behind a label was judged with the label's own characters — and
+  // the value's front — in its body: "abcdef12: ghp_AbCdEfGhIjKl" masked on
+  // the card where the terminal asks the body behind the front, which is
+  // twelve characters, under a key's floor. A front is the marker, not key
+  // material; a value that reaches the floor without it still masks.
+  const cases = [
+    ["akia: AKIAIOSFODNN7EXAMPLE", "akia: AKIA…MPLE"],
+    ["akia:     AKIAIOSFODNN7EXAMPLE", "akia:     AKIA…MPLE"],
+    ["akia: ghp_AbCdEfGh1234", "akia: ghp_…1234"],
+    // the full-width colon is no label on either door: the whole line reads
+    // as one key there, and stays that way
+    ["akia： AKIAIOSFODNN7EXAMPLE", "akia…MPLE"],
+    ["abcdef12: ghp_AbCdEfGhIjKl", "abcdef12: ghp_AbCdEfGhIjKl"],
+    ["abcdef12: sk_live_AbCdEfGhIjKl", "abcdef12: sk_live_AbCdEfGhIjKl"],
+    ["abcdef12: ghp_AbCdEfGh1234", "abcdef12: ghp_…1234"],
+    ["abcdef12: ghp_AbCdEfGhIjKlMnOpQrSt", "abcdef12: ghp_…QrSt"],
+    ["token: AKIAIOSFODNN7EXAMPLE", "token: AKIA…MPLE"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
 test("two vendor fronts round one mark are two values, not one key cut once", () => {
   // Round-31 audit, group 5: the two-door floor that refuses to join two
   // vendor fronts had no test of its own. The card kept a list of provider
