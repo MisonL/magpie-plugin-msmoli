@@ -26,8 +26,8 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1341 tests, per file
-  795/516/8/22).
+- The publish gate's floors follow the suite (1342 tests, per file
+  796/516/8/22).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
@@ -84,6 +84,13 @@ All notable changes to this project are documented here. The format follows
     ghp_AbCdEfGhIjKl" (a twelve-character body) prints whole on the card as
     it does on the terminal, while a body that carries a numeral or reaches a
     key's length without its front still masks.
+  - A vendor key cut once by a space at the front's own short length
+    ("ms-vqmjh75qa 651i", sixteen characters joined) masks on the card as it
+    does on the terminal: the run floor asked twenty, and the ModelScope
+    head's eleven characters are not always what follows the front. The body
+    after the front has to be a key's own alphabet with a numeral and no
+    spoken word in it, so "sk-preset-20261031 is a provider id" and
+    "ms-cli 2026.11.9" stay readable.
 
 - Round-31 audit, group 4 (the pages that were quadratic):
   - A page of name=value pairs ("A=1 B=2 C=3 " repeated) is read in linear

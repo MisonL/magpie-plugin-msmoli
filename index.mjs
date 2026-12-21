@@ -2500,6 +2500,20 @@ function maskSpaced(s, letters, frameValues = true) {
     // the cut loop's own, piece by piece)
     const wholeRun = i + 1 < words.length && midOf(i + 1) && MAYKEY(joinedCut) && isKeyWord(joinedCut, letters)
     const headFront = wholeRun || front(keyFrontOfW(words[i][0])) || STEM.test(words[i][0])
+    // a front's body at a key's short length is the terminal's reading
+    // ("ms-vqmjh75qa 651i" joins to sixteen and masks there); the run floor
+    // below asks twenty, and a ModelScope head's eleven characters are not
+    // always what follows the front. The body after the front must be a key's
+    // own alphabet with a numeral and no spoken word in it — "sk-preset-
+    // 20261031 is a provider id" is a provider id, and "ms-cli 2026.11.9" is
+    // a tool and a date. Behind a label the value is judged from its own word.
+    const frontDigits = () => {
+      if (!headFront) return false
+      const rest = body.replace(FRONT_MARK, "")
+      if (!rest || rest === body || !/^[A-Za-z0-9+/=_-]+$/.test(rest)) return false
+      if (rest.length < 12 || !/\d/.test(rest)) return false
+      return !(rest.match(/[a-z]{3,}/g) ?? []).some(wordShaped)
+    }
     // (a run built of capitals and digits alone is read on only while it is no
     // key yet: a page of "A A A …" reads as one key's shape at every length)
     // (a run of one- and two-character capitals — "A A A …", a page of them —
@@ -2852,7 +2866,12 @@ function maskSpaced(s, letters, frameValues = true) {
         // key whole once its middots are read as spaces, and does not)
         !wordPieces &&
         !(mid && !bodyKey) &&
-        (mayKey && (bodyKey || (core.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters))))
+        // a front with a numeral in its body at a key's short length is the
+        // terminal's reading ("ms-vqmjh75qa 651i" joins to sixteen and masks
+        // there); the run floor above asks twenty, and a ModelScope head's
+        // eleven characters are not always what follows the front — round-31
+        // parity sweep, the card's leak
+        (mayKey && (bodyKey || (core.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters)) || frontDigits()))
       // an all-capitals run follows the same rule as the capitals reading
       if (cut) {
         // the same gap a run reads across (see runGap): a space, a no-break or

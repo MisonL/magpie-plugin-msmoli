@@ -10703,6 +10703,33 @@ test("a key cut after its own front keeps its pieces on the card and in the CLI"
   }
 })
 
+test("an ms- key cut by a space masks at the length the terminal masks", () => {
+  // The card's run floor asks twenty characters of a joined body, or a
+  // ModelScope shape from the head's own eleven characters; a key cut once
+  // after nine of them ("ms-vqmjh75qa 651i", sixteen joined) fell under both
+  // and printed whole on all four card doors, where the terminal masks it (a
+  // front and a numeral at twelve characters). Round-31 parity sweep: the
+  // card's own leak, and the largest class of it.
+  const cases = [
+    ["ms-vqmjh75qa 651i", "ms-v…651i"],
+    ["token: ms-vqmjh75qa 651i", "token: ms-v…651i"],
+    ["api_key: ms-vqmjh75qa 651i", "api_key: ms-v…651i"],
+    ["check-in: ms-vqmjh75qa 651i done", "check-in: ms-v…651i done"],
+  ]
+  for (const [v, want] of cases) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
 test("a key the plugin does not hold is masked on the card too", async () => {
   // Of cardText's three gates, the first two revolve around this account's
   // token and the third only recognises the ms- shape. So when the ledger
