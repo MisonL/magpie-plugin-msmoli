@@ -10917,10 +10917,17 @@ test("a SIGTERM with stdout already closed exits 143 and does not run the next s
   mkdirSync(data)
   const fake = join(dir, "magpie")
   const calls = join(dir, "calls.log")
+  const gate = join(dir, "release")
   const auth = join(data, "plugin-auth.json")
   // the logout really signs out (the store loses its entry), so the plan's
   // own guard lets the login follow — the interruption is what must stop it
-  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nif [ "$1" = plugin ] && [ "$2" = logout ]; then printf '{}' > '${auth}'; fi\nsleep 3\nexit 0\n`)
+  // (the step's child waits on a file the test opens rather than on a fixed
+  // sleep: a sleep races the runner. Measured on the macOS CI runner (run
+  // 50977609223, 2026-12-22) the poll that watched for the first call woke
+  // after the child's three seconds were already spent, so the TERM landed
+  // inside the NEXT step's child, where spawnSync cannot be interrupted, and
+  // the login had run by the time the handler spoke)
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\nif [ "$1" = plugin ] && [ "$2" = logout ]; then printf '{}' > '${auth}'; fi\ni=0\nwhile [ ! -e '${gate}' ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.1; done\nexit 0\n`)
   chmodSync(fake, 0o755)
   writeFileSync(join(data, "providers.json"), JSON.stringify({ providers: [{ id: "modelscope", preset: "modelscope", key: A }] }))
   writeFileSync(auth, JSON.stringify({ msmoli: { type: "api", key: B } }))
@@ -10948,7 +10955,12 @@ test("a SIGTERM with stdout already closed exits 143 and does not run the next s
     assert.ok(reached, "the CLI never reached the commands")
     const done = new Promise((r) => child.once("exit", (code, sig) => r({ code, sig })))
     child.kill("SIGTERM")
-    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 12000))])
+    // the step's child is still waiting on the gate, so the signal is queued
+    // behind a spawnSync that has not returned yet: this is the window the
+    // handler exists for, and the run must not commit to the next command
+    await new Promise((r) => setTimeout(r, 200))
+    writeFileSync(gate, "")
+    const race = await Promise.race([done, new Promise((r) => setTimeout(() => r("PENDING"), 25_000))])
     if (race === "PENDING") {
       child.kill("SIGKILL")
       assert.fail("the CLI ignored SIGTERM and never exited")

@@ -28,6 +28,14 @@ All notable changes to this project are documented here. The format follows
   the terminal that it had left, and none it masks alone.
 - The publish gate's floors follow the suite (1343 tests, per file
   797/516/8/22).
+- The terminal's own interrupted-`--force` fixture raced its runner: the step's
+  child slept a fixed three seconds, so a starved CI machine woke the poll that
+  waits for the first call after that child had finished, the signal landed
+  inside the next step's child (where `spawnSync` cannot be interrupted) and the
+  login had run by the time the handler spoke. The child now waits on a file the
+  test opens after the signal is in flight, so the interruption always lands in
+  the window the handler exists for. Test only; the tool's behaviour is
+  unchanged, and dropping the handler's `signalled` record still turns it red.
 - The round-31 parity sweep's second batch: the two doors read a cut the same
   way again. On the card a key cut by a wide blank run ("AKIAIOSF
   ODNN7EXAMPLE" in a column layout), by a display's math mark (the minus
