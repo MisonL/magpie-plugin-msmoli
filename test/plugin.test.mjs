@@ -10730,6 +10730,104 @@ test("an ms- key cut by a space masks at the length the terminal masks", () => {
   }
 })
 
+test("a secret cut once by its own slash masks on the card as it does in the CLI", () => {
+  // "wJalrXUtnFEMI/K7MDENG" is an AWS secret's first two pieces, 13 characters
+  // and 7. The card's slash reading asks two pieces of 12+ that mix cases, so
+  // neither half reached it and the pair printed whole on all four card doors
+  // while the terminal masked it. The card now asks the terminal's cut reading
+  // of such a pair: each piece key material rather than a folder's word, the
+  // join carrying a numeral and a run long enough to be a key's body. What the
+  // terminal keeps is kept here too — a Windows path's backslash, a folder in
+  // front of a key's run ("src/AbCdEfGh123456"), a page of lowercase pieces its
+  // runs-off reading leaves ("v1/tkx5y0cs2vrn4bpsktexha"), a prose head whose
+  // every piece is prose ("version1/wJalrXUtnFEMI"), and a pair of two written
+  // names behind a frame ("key=wJalrXUtnFEMI/version1", which is that reading's
+  // case and not the cut one). Round-31 parity sweep.
+  const masked = [
+    ["wJalrXUtnFEMI/K7MDENG", "wJal…DENG"],
+    ["K7MDENG/wJalrXUtnFEMI", "K7MD…FEMI"],
+    ["wJalrXUtnFEMI/K7MDENGh", "wJal…ENGh"],
+    ["token: wJalrXUtnFEMI/K7MDENG", "token: wJal…DENG"],
+    ["secret: wJalrXUtnFEMI/K7MDENG", "secret: wJal…DENG"],
+    ["key=wJalrXUtnFEMI/K7MDENG", "key=wJal…DENG"],
+    ["abc=wJalrXUtnFEMI/K7MDENG", "abc=wJal…DENG"],
+    ["<wJalrXUtnFEMI/K7MDENG>", "<wJal…DENG>"],
+    ["wJalrXUtnFEMI/K7MDENG: ok", "wJal…DENG: ok"],
+    ["wJalrXUtnFEMI/version1", "wJal…ion1"],
+    ["wJalrXUtnFEMI/Version123", "wJal…n123"],
+    ["version1/AbCdEfGh123456", "vers…3456"],
+    ["2024/SomeFolderName", "2024…Name"],
+    ["key=2024/SomeFolderName", "key=2024…Name"],
+    ["SomeFolderName/K7MDENG", "Some…DENG"],
+    ["AbCdEfGh1234/IjKlMnOp", "AbCd…MnOp"],
+    ["bPxRfiCY/q19jry150l16", "bPxR…0l16"],
+    ["q19jry150l16/SomeLongDirName", "q19j…Name"],
+    ["SomeLongDirName/tkx5y0cs2vrn4bpsktexha", "Some…exha"],
+    ["bPxRfiCY/9e2kd5vvkku3fiz9a1qbmx", "bPxR…qbmx"],
+    ["K7MDENG/AbCdEfGh123456", "K7MD…3456"],
+    ["AbCdEfGh123456/K7MDENG", "AbCd…DENG"],
+    // the reading asks pieces of letters and digits at a key's own length: a
+    // long run's tail written with an underscore or a dot is not such a piece,
+    // and the mask the run reading already made for it stays as it is on the
+    // terminal (a wider piece alphabet took "…6666/x86_64" down to "…6_64")
+    ["aaaaaaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666/x86_64", "aaaa…6666/x86_64"],
+    ["aaaaaaaa1111bbbb2222cccc3333dddd4444eeee5555ffff6666/my.dir2", "aaaa…6666/my.dir2"],
+    // a body another reading glued is not this reading's: the path below joined
+    // into "PUTv1/objectssrcAbCd", which passes the pair's two questions, and
+    // the mask stays the one the path reading already made on both doors
+    ["PUT /v1/objects/src/AbCdEfGh123456 403", "PUT /v1/objects/src/AbCd…6403"],
+  ]
+  const kept = [
+    "key=wJalrXUtnFEMI/version1",
+    "key=wJalrXUtnFEMI/Version123",
+    "<wJalrXUtnFEMI/version1>",
+    "key=version1/wJalrXUtnFEMI",
+    "version1/wJalrXUtnFEMI",
+    "SomeFolderName/2024",
+    "wJalrXUtnFEMI\\K7MDENG",
+    "src/AbCdEfGh123456",
+    "v1/tkx5y0cs2vrn4bpsktexha",
+    "2024/q19jry150l16",
+    "9e2kd5vvkku3fiz9a1qbmx/v1",
+    "Documents/Projects",
+    "home/user",
+    "src/components",
+    "release/v1.2.3",
+    "https://modelscope.cn/api/v1",
+    // sentences whose own words glue onto a slash piece ("wJalrXUtnFEMI/
+    // releasehas12", "K7MDENG/v1is") are not a cut secret's two pieces: the
+    // reading answers for a word the text wrote, not for a run reading's body
+    "folder wJalrXUtnFEMI/release has 12 files",
+    "folder SomeFolderName/release has 12 files",
+    "key K7MDENG/v1 is invalid; rotate it in the console",
+    "key tkx5y0cs2vrn4bpsktexha/v1 is invalid; rotate it in the console",
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
 test("a key the plugin does not hold is masked on the card too", async () => {
   // Of cardText's three gates, the first two revolve around this account's
   // token and the third only recognises the ms- shape. So when the ledger

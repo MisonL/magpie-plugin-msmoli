@@ -3519,7 +3519,11 @@ const vendorSpanOf = (w) => {
   return null
 }
 const vendorBodyKey = (w) => vendorSpanOf(w) !== null
-const isKeyWord = (w, letters = true) => {
+// the third argument names whose reading is being answered: "" is a body some
+// other reading glued together, "word" is a word the text itself wrote, and
+// "frame" is a value behind a frame the writer added ("key=<v>", "<v>") — the
+// last two are the only ones the slash-pair reading below answers for
+const isKeyWord = (w, letters = true, mode = "") => {
   if (w.length < 12) return false
   // a product or a path segment with its build number ("ModelScope20261031",
   // "SomeFolderName2024") is a name, not a key: two or more capitalised words
@@ -3678,6 +3682,67 @@ const isKeyWord = (w, letters = true) => {
       (s.match(VOWELS) ?? []).length / s.length < 0.24
     )
   }
+  // a secret cut once by its own slash, whose halves are the size a generated
+  // run is: "wJalrXUtnFEMI/K7MDENG" is an AWS secret's first two pieces (13 and
+  // 7 characters), and the card printed them whole while the terminal masked
+  // them. This is the CLI's cut reading (splitKeys' piece test and its joined
+  // body's evidence) asked of the same two pieces: neither of them a word that
+  // spells nothing but letters ("src/AbCdEfGh123456" stays, a path's folder),
+  // the join carrying a numeral and a run long enough to be a key's body (a page
+  // of lowercase pieces like "v1/tkx5y0cs2vrn4bpsktexha" has none, and the
+  // CLI's runs-off reading leaves it), a prose head whose every piece is prose
+  // keeping its sentence ("version1/wJalrXUtnFEMI" stays, as the CLI leaves it),
+  // and a framed pair of two written names staying framed ("key=wJalrXUtnFEMI/
+  // version1" is the CLI's joinFramed wordy pair: the frame's reading, not the
+  // cut's, is what answers for it). Only a forward slash cuts a secret here; a
+  // backslash is a Windows path's separator, which the CLI's walk does not
+  // join. The reading answers for a word the text wrote ("word"/"frame"), not
+  // for a body the run reading glued: "PUT /v1/objects/src/AbCd…" joined is
+  // "PUTv1/objectssrcAbCd" and "folder wJalrXUtnFEMI/release has 12 files" is
+  // "wJalrXUtnFEMI/releasehas12" — both pass the two questions above and both
+  // are the sentence's own, which is what the terminal prints.
+  const slashPair = () => {
+    if (core.includes("\\")) return false
+    const pair = core.split("/")
+    if (pair.length !== 2) return false
+    if (!pair.every((seg) => /^[A-Za-z0-9]+$/.test(seg) && seg.length <= 48)) return false
+    if (
+      pair.some(
+        (seg) =>
+          /^[A-Za-z]{3,}$/.test(seg) &&
+          !/^[A-Z]+$/.test(seg) &&
+          !alternates(seg) &&
+          !(seg.match(RUN) ?? []).some((r) => keyRun(r, letters)),
+      )
+    )
+      return false
+    const joined = pair[0] + pair[1]
+    if (joined.length < 12 || !/[0-9]/.test(joined)) return false
+    if (!(joined.match(RUN) ?? []).some((r) => keyRun(r, letters))) return false
+    let mark = -1
+    for (const c of "=:([{,\"'`") {
+      const q = pair[0].lastIndexOf(c)
+      if (q > mark) mark = q
+    }
+    const head = mark >= 0 ? pair[0].slice(mark + 1) : pair[0]
+    if ((mode === "frame" || mark >= 0) && wordyPiece(head) && wordyPiece(pair[1])) return false
+    const h0 = proseHead(head)
+    if (h0 && prosePiece(head, h0) && prosePiece(pair[1], h0)) return false
+    return true
+  }
+  // the CLI's wordyPiece (bin/sync.mjs): a piece written like a word or a name
+  // ("wJalrXUtnFEMI" reads as a proper noun's shape, "version1" as a name with
+  // its numeral), unless it fronts a vendor key's own
+  const wordyPiece = (t) => {
+    if (VENDOR.test(t) || VFRONT.test(t)) return false
+    const alphaRuns = t.match(/[A-Za-z]+/g) ?? []
+    if (
+      alphaRuns.some((r) => /^[A-Z][a-z]{2,}/.test(r)) &&
+      alphaRuns.every((r) => (r.match(/[A-Z]/g) ?? []).length <= 2)
+    )
+      return true
+    return namePiece(t)
+  }
   return (
     coreSegs.length >= 3 &&
     ((!coreSegs.some((seg, i) => wordy(seg, i)) && isKeyWord(compact(core), letters)) ||
@@ -3690,7 +3755,8 @@ const isKeyWord = (w, letters = true) => {
     (coreSegs.length === 2 &&
       coreSegs.every((seg) => /^[A-Za-z0-9]+$/.test(seg)) &&
       coreSegs.every((seg, i) => vowelLow(seg, i, 10)) &&
-      compact(core).length >= 24)
+      compact(core).length >= 24) ||
+    (mode !== "" && slashPair())
 }
 
 // maskAll is the three readings a card's text gets, in order: the run reading
@@ -7364,7 +7430,7 @@ const maskKeys = (s, letters = true) => {
         !keyRun(left) &&
         !isKeyWord(left, false) &&
         !val.includes("…") &&
-        isKeyWord(val, letters)
+        isKeyWord(val, letters, "frame")
       ) {
         const at = word.indexOf(val, eqAt + 1)
         return word.slice(0, at) + maskToken(val) + word.slice(at + val.length)
@@ -7409,7 +7475,7 @@ const maskKeys = (s, letters = true) => {
     if (namedList(word)) return word
     const masked =
       !markupIn &&
-      ((PATHY.test(word) ? false : MAYKEY(body) && body.length >= 12 && isKeyWord(body, letters)) || isKeyWord(word, letters) || (encl !== "" && isKeyWord(encl, letters)) || keyCells)
+      ((PATHY.test(word) ? false : MAYKEY(body) && body.length >= 12 && isKeyWord(body, letters, lead !== "" ? "frame" : "word")) || isKeyWord(word, letters) || (encl !== "" && isKeyWord(encl, letters)) || keyCells)
         ? maskToken(body)
         : body.replace(RUN, (r) => (keyRun(r, letters) ? maskToken(r) : r)).replace(UUID_ANY, (m) => maskToken(m))
     return lead + masked + tail

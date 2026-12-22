@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's third batch: a secret cut once by its own slash
+  masks on the card as it does in the terminal. "wJalrXUtnFEMI/K7MDENG" is an
+  AWS secret's first two pieces, 13 characters and 7; the card's slash reading
+  asked two pieces of 12+ that mix cases, so neither half reached it and the
+  pair printed whole on all four card doors while the terminal masked it. The
+  card now asks the terminal's cut reading of such a pair — each piece letters
+  and digits rather than a folder's word, the join carrying a numeral and a run
+  long enough to be a key's body — and keeps what that reading keeps: a Windows
+  path's backslash, a folder in front of a key's run ("src/AbCdEfGh123456"), a
+  page of lowercase pieces the terminal's runs-off reading leaves
+  ("v1/tkx5y0cs2vrn4bpsktexha"), a prose head whose every piece is prose
+  ("version1/wJalrXUtnFEMI"), and a pair of two written names behind a frame
+  ("key=wJalrXUtnFEMI/version1", which is the frame's case and not the cut one).
+  The reading answers only for a word the text wrote: a body the run reading
+  glued together ("PUT /v1/objects/src/…" joined to "PUTv1/objectssrcAbCd")
+  keeps the span that reading made, as on the terminal. Measured over 20808
+  framed shapes and 6000 sentence shapes: 1104 and 275 more the card masks with
+  the terminal that it had left, and none it masks alone.
+- The publish gate's floors follow the suite (1343 tests, per file
+  797/516/8/22).
 - The round-31 parity sweep's second batch: the two doors read a cut the same
   way again. On the card a key cut by a wide blank run ("AKIAIOSF
   ODNN7EXAMPLE" in a column layout), by a display's math mark (the minus
@@ -26,8 +46,6 @@ All notable changes to this project are documented here. The format follows
   "1111-b", "2222-cccc", "3333-dddd"') is masked whole. A key cut into two
   quoted pieces is masked whole on the card as it was on the terminal: the
   card took the second piece on its own and left the first printed.
-- The publish gate's floors follow the suite (1342 tests, per file
-  796/516/8/22).
 
 - Round-31 audit, group 3 (the false-positive readings):
   - A value written in groups whose head is not a vendor front but joins the
