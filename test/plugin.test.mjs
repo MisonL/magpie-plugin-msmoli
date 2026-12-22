@@ -22880,3 +22880,118 @@ test("a secret behind a full-width label mark masks on the terminal as it does o
     }
   }
 })
+
+test("a vendor-fronted token in a cut stretch masks on the terminal as it does on the card", () => {
+  // Round-31 parity sweep, the short vendor-token family. The card's stretch
+  // reader (maskSepStretch) asks a vendor front's body the keyBody question
+  // (a digit in a printable run, an 11+ hex run) and masks when it holds;
+  // the terminal's markCut had two narrower vendor arms (ms- runs, and
+  // all-capitals ids), so a lower-case fronted token with a digit run went
+  // out whole on arg and scrub while the card masked it (measured 2026-12-22:
+  // "xoxb-123456789012-abcdef," printed whole on the terminal, "xoxb…cdef," on
+  // the card; 35 of the 2244 parity-corpus shapes were that value).
+  //
+  // The stretch now asks the card's two questions - a vendor front leading
+  // the stretch, and a vendor front inside it behind the field's name the
+  // cut glued on ("token;xoxb-…", "token=xoxb-…,") - and keeps the sentence's
+  // trailing mark after the mask, as the card does (a comma after a masked
+  // stretch was dropped on the terminal and printed on the card).
+  const masked = [
+    ["xoxb-123456789012-abcdef,", "xoxb…cdef,"],
+    ["token: xoxb-123456789012-abcdef,", "token: xoxb…cdef,"],
+    ["token：xoxb-123456789012-abcdef", "token：xoxb…cdef"],
+    ["token：xoxb-123456789012-abcdef end", "token：xoxb…cdef end"],
+    ["token;xoxb-123456789012-abcdef", "token;xoxb…cdef"],
+    ["token;xoxb-123456789012-abcdef,", "token;xoxb…cdef,"],
+    ["token，xoxb-123456789012-abcdef", "token，xoxb…cdef"],
+    ["token；xoxb-123456789012-abcdef", "token；xoxb…cdef"],
+    ["token、xoxb-123456789012-abcdef", "token、xoxb…cdef"],
+    ["token、xoxb-123456789012-abcdef,", "token、xoxb…cdef,"],
+    ["token=xoxb-123456789012-abcdef,", "token=xoxb…cdef,"],
+    ["key=xoxb-123456789012-abcdef,", "key=xoxb…cdef,"],
+    ["skxoxb-123456789012-abcdef,", "skxoxb…cdef,"],
+    ["api_key: xoxb-123456789012-abcdef,", "api_key: xoxb…cdef,"],
+    ["Bearer xoxb-123456789012-abcdef,", "Bearer xoxb…cdef,"],
+    ["xoxp-123456789012-abcdef,", "xoxp…cdef,"],
+    ["xapp-1234567890-abcdef,", "xapp…cdef,"],
+    ["xoxa-123456789012-abcdef,", "xoxa…cdef,"],
+    // the vendor body question behind a label: a ghp_ body that mixes cases
+    // with a digit is key material to the card's framed question (msBody
+    // alone reads no punctuation in it, and the terminal masked the whole
+    // word from its label before)
+    ["token;ghp_AbCdEfGh1234", "token;ghp_…1234"],
+    ["token;ghp_AbCdEfGh1234,", "token;ghp_…1234,"],
+    ["token=ghp_AbCdEfGh1234,", "token=ghp_…1234,"],
+    ["akia-1234567890,", "akia…7890,"],
+    ["sg.abc123def456,", "sg.a…f456,"],
+    ["asia-1234-5678-9012,", "asia…9012,"],
+    ["aida-2024-01-01,", "aida…1-01,"],
+    ["aliyun-2024-01-01,", "aliy…1-01,"],
+    ["ssh-rsa-2024-01-01,", "ssh-…1-01,"],
+    ["sk-ant-api03-abcdef123456,", "sk-a…3456,"],
+    ["sk-proj-abc123def456,", "sk-p…f456,"],
+    // the trade the card's rule already made: a word behind "sk-" with a
+    // digit in it is a run of key material to keyBody, and the card masked
+    // these while the terminal kept them. The terminal now agrees; with no
+    // cut mark in the stretch both doors still keep the word (below).
+    ["sk-learn-2024-10-01,", "sk-l…0-01,"],
+    ["sk-preset-20261031,", "sk-p…1031,"],
+    ["sk-learn-2024,", "sk-l…2024,"],
+    // the sentence's trailing mark after a masked stretch was dropped on the
+    // terminal and kept on the card (a comma, a semicolon)
+    ["AKIAIOSFODNN7EXAMPLE,", "AKIA…MPLE,"],
+    ["AKIAIOSFODNN7EXAMPLE;", "AKIA…MPLE;"],
+    ["token: AKIAIOSFODNN7EXAMPLE,", "token: AKIA…MPLE,"],
+    ["token;AKIAIOSFODNN7EXAMPLE,", "token;AKIA…MPLE,"],
+    ["ms-abcdef1234567890,", "ms-a…7890,"],
+    ["AbCd1234+/EfGh5678+/IjKl9012==,", "AbCd…12==,"],
+  ]
+  const kept = [
+    // a stretch with no cut mark is the word passes' own, as on the card
+    "xoxb-123456789012-abcdef",
+    "xoxb-123456789012-abcdef end",
+    "token: xoxb-123456789012-abcdef",
+    "token: xoxb-123456789012-abcdef end",
+    "token=xoxb-123456789012-abcdef",
+    "token=xoxb-123456789012-abcdef end",
+    "sk-learn-2024-10-01",
+    // a name behind the front carries no digit: no key body, no mask
+    "sk-anti-fraud-review-team",
+    "sk-anti-fraud-review-team,",
+    // the shapes the full-width label batch pinned stay kept
+    "token：Documents/Projects",
+    "token：release/v1.2.3",
+    "token：https://modelscope.cn/api/v1",
+    "token：q19jry150l16",
+    "token：苹果，香蕉，橙子",
+    "token：第 12 页，共 3 段",
+    "token：请更新你的令牌",
+    "token：编号、订单号 1234567890",
+    "token：a=1;b=2",
+    "token：10:30",
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

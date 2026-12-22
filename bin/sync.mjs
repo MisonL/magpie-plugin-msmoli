@@ -5250,6 +5250,10 @@ const foldedSpans = (raw) => {
 // took the variable's own name into the mask)
 const MARK_CUT = /[,、。｜|;：，；—–​‍⁠﻿]+/
 const MARK_CUT_ALL = new RegExp(MARK_CUT.source, "g")
+// the marks a cut leaves at a stretch's end are the sentence's, not the
+// value's: the card prints them after the mask ("xoxb…cdef,"), and this
+// reader dropped them
+const MARK_CUT_TAIL = new RegExp(MARK_CUT.source + "$")
 const MARK_STRETCH = /[A-Za-z0-9+/=_.:-]|[,、。｜|;：，；—–​‍⁠﻿]/
 // cpOffsets maps code-point indices of a [...s] array back to UTF-16 offsets in
 // s: the walks below count code points (an emoji is one step), and their output
@@ -5309,10 +5313,44 @@ function markCut(s) {
       continue
     }
     const flat = piece.replace(MARK_CUT_ALL, "")
+    const tail = (piece.match(MARK_CUT_TAIL) ?? [""])[0]
     const led = /^ms-/i.test(flat) && flat.length > 12 && /\d/.test(flat) && isKey(flat, false)
     // an all-capitals vendor id keeps no digit of its own ("AKIA…"): the
     // front is the evidence — the rule cutSpanKey and the card's stretch read
     const vendorCap = VENDOR.test(flat) && !/[a-z]/.test(flat) && flat.length >= 12
+    // a vendor front leads the cut the way an ms- front does: the front is
+    // the evidence, and its body need not read as a key word by word, only
+    // as key material (a digit in a printable run, an 11+ hex run). The card
+    // asks exactly this of a stretch (maskSepStretch's led), and this reader
+    // asked only the all-capitals case above, so a lower-case fronted token
+    // ("xoxb-123456789012-abcdef,") went out whole on the terminal while the
+    // card masked it (round-31 parity sweep, measured 2026-12-22)
+    const vendorLed = VENDOR.test(flat) && flat.length > 12 && msBody(flat)
+    // the same front inside the stretch, behind the field's name a cut mark
+    // glued to the value ("token;xoxb-…", "token=xoxb-…,"): the card peels
+    // the name and asks the value the framed question (maskSepStretch's
+    // VSPAN branch), the name prints as written, and the value is masked
+    // from its front. The value behind the front is asked as the card asks
+    // it: key material, or the vendor body question (vendorFrontKey)
+    const vinside = (() => {
+      if (VENDOR.test(flat)) return null
+      VENDOR_SPAN.lastIndex = 0
+      const m = VENDOR_SPAN.exec(flat)
+      VENDOR_SPAN.lastIndex = 0
+      if (!m || m.index === 0) return null
+      const inner = flat.slice(m.index)
+      if (!(VENDOR.test(inner) && inner.length > 12 && (msBody(inner) || vendorFrontKey(inner)))) return null
+      // map the joined index back to the raw piece: flat dropped the marks,
+      // and the name in front of the value prints exactly as the text has it
+      let seen = 0
+      let rawAt = piece.length
+      for (let q = 0; q < piece.length; q += 1) {
+        if (MARK_CUT.test(piece[q])) continue
+        if (seen === m.index) { rawAt = q; break }
+        seen += 1
+      }
+      return { rawAt, inner }
+    })()
     // a 16-character hex digest cut once is one at its own floor — but a
     // mask we wrote is not a cut: the tail of "ms-F…6789" followed by a value
     // joins into a 16-character hex "digest" with the value's own first half
@@ -5325,7 +5363,8 @@ function markCut(s) {
     // folders as written. The key's own segments stay theirs
     const folderish = flat.includes("/") && flat.split("/").some((g) => /^[a-z]{2,}$/.test(g) && /[aeiouy]/.test(g) && !/^[0-9a-f]+$/i.test(g))
     const bare = !folderish && (flat.length >= 20 || digestBare) && isKey(flat, false)
-    if (led || vendorCap || bare) out += s.slice(off[at], off[k]) + mask(flat)
+    if (vinside) out += s.slice(off[at], off[k]) + piece.slice(0, vinside.rawAt) + mask(vinside.inner) + tail
+    else if (led || vendorCap || bare || vendorLed) out += s.slice(off[at], off[k]) + mask(flat) + tail
     else out += s.slice(off[at], off[end])
     at = end
     k = end

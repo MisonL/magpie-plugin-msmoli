@@ -8,6 +8,35 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's fifth batch: a vendor-fronted token in a cut
+  stretch masks on the terminal as it does on the card. The card's stretch
+  reader masks a stretch whose value a vendor front leads when the body reads
+  as key material (a digit in a printable run, an 11+ hex run), and the same
+  front behind a field's name a cut mark glued on ("token;xoxb-…",
+  "token=xoxb-…,"); the terminal's copy had only the ms- and the all-capitals
+  arms, so a lower-case fronted token with a digit run went out whole while
+  the card masked it ("xoxb-123456789012-abcdef," printed whole on arg and
+  scrub, "xoxb…cdef," on the card; 35 of the parity corpus's 2244 shapes were
+  this value). The terminal's stretch reader now asks the card's two questions
+  - a vendor front leading the stretch, and a vendor front inside it behind
+  the name it peels - and keeps the sentence's trailing mark after a masked
+  stretch as the card does (a comma, a semicolon: a masked "AKIA…MPLE" lost
+  its comma on the terminal and kept it on the card). Measured with
+  tools/parity-corpus.mjs over the 2244 label, value and tail shapes (792
+  secrets): 31 fewer shapes the terminal prints a secret whole, 25 fewer
+  span-only differences, 56 more masked alike, no card number changed. The
+  trade the card's rule already made is now the terminal's too: a word behind
+  "sk-" carrying a digit ("sk-learn-2024-10-01,", "sk-preset-20261031,") is
+  key material to the card's question, and both doors mask it; with no cut
+  mark in the stretch both still keep the word. What is left of this family
+  is recorded rather than fixed: the terminal's folded-span reader still
+  masks a full-width-labelled stretch with the trailing comma inside its mask
+  ("token：xoxb…def," against the card's "token：xoxb…cdef,"), the card masks
+  a stretch whole where its vendor-body question misses a front that carries
+  its own separator ("token;sk_live_AbCdEfGh1234" now keeps its name on the
+  terminal), and a value behind a space-separated ASCII label is still read
+  only when a cut mark follows ("TOKEN: xoxb-…" and "access_key_id: xoxb-…,"
+  without one).
 - The round-31 parity sweep's fourth batch: a secret behind a full-width label
   mark masks on the terminal as it does on the card. Both doors keep a field's
   name outside the mask of the value it names ("token:AKIAIOSFODNN7EXAMPLE"),
@@ -48,8 +77,8 @@ All notable changes to this project are documented here. The format follows
   keeps the span that reading made, as on the terminal. Measured over 20808
   framed shapes and 6000 sentence shapes: 1104 and 275 more the card masks with
   the terminal that it had left, and none it masks alone.
-- The publish gate's floors follow the suite (1344 tests, per file
-  798/516/8/22).
+- The publish gate's floors follow the suite (1345 tests, per file
+  799/516/8/22).
 - The terminal's own interrupted-`--force` fixture raced its runner: the step's
   child slept a fixed three seconds, so a starved CI machine woke the poll that
   waits for the first call after that child had finished, the signal landed
