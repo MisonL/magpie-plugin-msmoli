@@ -4406,6 +4406,13 @@ const CARD_CELLS_SPLIT = new RegExp("[" + CARD_GAP_CHARS + "]+", "gu")
 const CARD_GAP_ONLY = new RegExp("^[" + CARD_GAP_CHARS + "]+$", "u")
 const CARD_GAP_HEAD = new RegExp("^[" + CARD_GAP_CHARS + "]+", "u")
 const CARD_GAP_TAIL = new RegExp("[" + CARD_GAP_CHARS + "]+$", "u")
+// the marks a field's name is written with before its value. The CJK and
+// compatibility forms are the twins of the ASCII ones already here, and this
+// engine's tables carried the ASCII spellings only until a Chinese-labelled
+// line printed its secret whole (round-31's CJK label sweep, 2026-12-22).
+// A full-width mark is never part of an ASCII key, so naming one here cannot
+// cut a key's own text in half.
+const LABEL_MARKS = '=:([{",\'`：，；＝（［｛;';
 const SEPCUT = new RegExp("[" + SEPCUT_CHARS + "]+", "u")
 // (the replace needs the g flag; the test must not have it — a global regexp
 // carries lastIndex between calls, and the next test() would start mid-string)
@@ -6095,7 +6102,8 @@ const maskSepStretch = (s, letters = true) => {
       // passes' business, and asking it again only costs them their reading
       if (!SEPCUT.test(piece)) return null
       const tail = (piece.match(SEPCUT_TAIL) ?? [""])[0]
-      const core = piece.slice(0, piece.length - tail.length).replace(SEPCUT_ALL, "").replace(/ /g, "")
+      const headOf = piece.slice(0, piece.length - tail.length)
+      const core = headOf.replace(SEPCUT_ALL, "").replace(/ /g, "")
       // a frame's name in front of a vendor front ("token=ghp_…",
       // "Qqqqqqq=ms-…") is not key material: the stretch is the front's and
       // its body's from the front on, and the frame prints as typed. Refusing
@@ -6178,6 +6186,35 @@ const maskSepStretch = (s, letters = true) => {
       {
         const cells = piece.split(/[^A-Za-z0-9]+/).filter(Boolean)
         if (cells.length >= 2 && cells.every(namePiece)) return null
+      }
+      // a field's name in front of the mark is the copy's, as a vendor front's
+      // is above. The full-width colon, comma and semicolon are cut marks, so
+      // the stretch ran from the name through the value and printed
+      // "toke…DENG" where the same line with an ASCII colon - which is no cut
+      // mark at all - printed "token:wJal…DENG" (measured 2026-12-22). Behind a
+      // name the value is asked the framed question, the one maskKeys asks a
+      // "name=value" body, and the name prints as written.
+      let nameAt = -1
+      for (const c of LABEL_MARKS) {
+        // the marks a cut leaves at the piece's end are the sentence's, not a
+        // frame's: searching the whole piece put the peel past the value, and
+        // "token：wJalrXUtnFEMI/K7MDENG," kept its name inside the mask
+        const q = headOf.lastIndexOf(c)
+        if (q > nameAt) nameAt = q
+      }
+      if (nameAt > 0) {
+        const inner = piece.slice(nameAt + 1).replace(SEPCUT_ALL, "").replace(/ /g, "")
+        const innerKey =
+          (inner.length >= 12 && isKeyWord(inner, letters, "frame")) ||
+          (inner.length >= 20 &&
+            (isKeyWord(inner, letters) || (inner.match(/[A-Za-z0-9]+/g) ?? []).some((r) => keyRun(r, letters))))
+        if (innerKey) {
+          // the blank between a name and its value is the line's own; the
+          // joined core drops it, so the frame is printed up to the value
+          let rawAt = nameAt + 1
+          while (rawAt < piece.length && /[ \t\u00a0\u3000]/.test(piece[rawAt])) rawAt += 1
+          return { core: inner, tail, pre: piece.slice(0, rawAt) }
+        }
       }
       return led || bare ? { core, tail } : null
     }

@@ -22678,9 +22678,6 @@ test("a label whose own name spells a vendor front keeps the name, and a value's
     ["akia: AKIAIOSFODNN7EXAMPLE", "akia: AKIA…MPLE"],
     ["akia:     AKIAIOSFODNN7EXAMPLE", "akia:     AKIA…MPLE"],
     ["akia: ghp_AbCdEfGh1234", "akia: ghp_…1234"],
-    // the full-width colon is no label on either door: the whole line reads
-    // as one key there, and stays that way
-    ["akia： AKIAIOSFODNN7EXAMPLE", "akia…MPLE"],
     ["abcdef12: ghp_AbCdEfGhIjKl", "abcdef12: ghp_AbCdEfGhIjKl"],
     ["abcdef12: sk_live_AbCdEfGhIjKl", "abcdef12: sk_live_AbCdEfGhIjKl"],
     ["abcdef12: ghp_AbCdEfGh1234", "abcdef12: ghp_…1234"],
@@ -22698,6 +22695,23 @@ test("a label whose own name spells a vendor front keeps the name, and a value's
     ]) {
       assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
     }
+  }
+  // The same line with a full-width colon, recorded rather than agreed. The
+  // card now keeps the name ("akia： AKIA…MPLE"); the terminal still masks from
+  // inside it ("akia…MPLE"). Both hide the secret, so this is a span and not an
+  // exposure — the round-31 CJK sweep's remaining item, pinned here so the day
+  // the terminal reads a full-width label the way the card does, this fails.
+  const wide = "akia： AKIAIOSFODNN7EXAMPLE"
+  for (const out of [
+    testables.cardText(wide, ""),
+    testables.hostText(wide),
+    testables.nameText(wide, ""),
+    testables.maskAll(wide, true),
+  ]) {
+    assert.equal(out, "akia： AKIA…MPLE", `card: ${JSON.stringify(wide)} -> ${JSON.stringify(out)}`)
+  }
+  for (const out of [arg(wide), scrub(wide)]) {
+    assert.equal(out, "akia…MPLE", `terminal: ${JSON.stringify(wide)} -> ${JSON.stringify(out)}`)
   }
 })
 
@@ -22789,6 +22803,80 @@ test("a header line's date and an error line's prose are not part of the value's
       ["scrub", scrub(v)],
     ]) {
       assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a secret behind a full-width label mark masks on the terminal as it does on the card", () => {
+  // Round-31 parity sweep, the CJK label family. Every frame table in both
+  // doors named the ASCII marks only, so "token：" was no field name to the
+  // terminal: the same line written with an ASCII colon masked its value, and
+  // with the full-width one the secret went out as typed (measured 2026-12-22
+  // on the round-31 tree - "token：wJalrXUtnFEMI/K7MDENG" printed whole by arg
+  // and scrub). The card did mask it, but it reads a full-width colon as a cut
+  // mark, so its stretch ran from the name through the value and printed
+  // "toke…DENG" - the field's own name taken into the mask.
+  //
+  // Both doors now know the CJK and compatibility forms of the marks an
+  // assignment is written with, and the ASCII "；"/";" pair with them: a
+  // Chinese log line is the case this plugin's users have, and a mark no
+  // reading knows is a secret one reading prints.
+  const masked = [
+    ["token：wJalrXUtnFEMI/K7MDENG", "token：wJal…DENG"],
+    ["token：wJalrXUtnFEMI/K7MDENG end", "token：wJal…DENG end"],
+    ["token：wJalrXUtnFEMI/K7MDENG,", "token：wJal…DENG,"],
+    ["token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "token：wJal…EKEY"],
+    ["token，wJalrXUtnFEMI/K7MDENG", "token，wJal…DENG"],
+    ["token；wJalrXUtnFEMI/K7MDENG", "token；wJal…DENG"],
+    ["token;wJalrXUtnFEMI/K7MDENG", "token;wJal…DENG"],
+    ["密钥：wJalrXUtnFEMI/K7MDENG", "密钥：wJal…DENG"],
+    ["token：AKIAIOSFODNN7EXAMPLE", "token：AKIA…MPLE"],
+    ["token：AKIAIOSFODNN7EXAMPLE end", "token：AKIA…MPLE end"],
+    ["token：tkx5y0cs2vrn4bpsktexha", "token：tkx5…exha"],
+    ["token：AbCdEfGh1234IjKlMnOp", "token：AbCd…MnOp"],
+    ["abcdef12：9a8b7c6d5e6f7a8b", "abcdef12：9a8b…7a8b"],
+    // the set stops at the marks a field is written with: a bar is a column
+    // separator, not one, and the join there is the reading's own (widening the
+    // table to "|" makes the two doors disagree on this line - the shape is
+    // pinned so the set is not widened by accident)
+    ["src|AbCdEfGh1234IjKlMnOp", "srcA…MnOp"],
+  ]
+  const kept = [
+    "token：Documents/Projects",
+    "token：release/v1.2.3",
+    "token：home/user",
+    "token：src/components",
+    "token：https://modelscope.cn/api/v1",
+    "token：q19jry150l16",
+    "token：苹果，香蕉，橙子",
+    "token：第 12 页，共 3 段",
+    "token：请更新你的令牌",
+    "token：编号、订单号 1234567890",
+    "token：a=1;b=2",
+    "token：10:30",
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
     }
   }
 })

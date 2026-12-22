@@ -3963,7 +3963,7 @@ const cutMid = (text) => {
     // measured 2026-12-06). The name is a parameter's — lowercase with
     // underscores — not key material ("AbCdEf+GhIjKl=AbCd…YQ==" is a mask
     // behind a value's own run, and the reading above owns it)
-    if (/(?:^|[^A-Za-z0-9+/=_.-])[a-z_][a-z0-9_]*[=:([{"'`<][A-Za-z0-9+/=_.-]{4}…[A-Za-z0-9+/=_.-]{1,4}(?:&|$)/.test(word)) return word
+    if (/(?:^|[^A-Za-z0-9+/=_.-])[a-z_][a-z0-9_]*[=:([{"'`<：，；＝（［｛;][A-Za-z0-9+/=_.-]{4}…[A-Za-z0-9+/=_.-]{1,4}(?:&|$)/.test(word)) return word
     const joined = body.replace(/…/g, "").replace(/\.{3,}/g, "")
     const label = /^[A-Za-z_][A-Za-z0-9_]*["']?[=:[]["']?/.exec(joined)
     const span = label ? joined.slice(label[0].length) : joined
@@ -4154,7 +4154,7 @@ const SHORTGRID_GAP = new RegExp("^(?:[ \\t\\u00a0\\u3000]{0,8}[" + CUT_MARKS + 
 // that carries no lower-case letter of its own is a cell and not a field's
 // ("AKIA:IOSF:ODNN:7EXA:MPLE" is one grid), and a body that starts at a slash
 // is a path's, not a field's.
-const GRID_FRAME = /^([^A-Za-z0-9]*)([A-Za-z_][A-Za-z0-9_.-]{0,15})([=:([{"'`<])/
+const GRID_FRAME = /^([^A-Za-z0-9]*)([A-Za-z_][A-Za-z0-9_.-]{0,15})([=:([{"'`<：，；＝（［｛;])/
 const framedCells = (w) => {
   const m = GRID_FRAME.exec(w)
   if (!m) return ["", w]
@@ -5502,7 +5502,7 @@ const frameSpan = (w) => {
 // ("wJalr…K7MDENG") on the terminal. A head that already reads as a key on its
 // own is left to the passes that own it, so a truncated key beside a separate
 // word keeps the reading it had.
-const FRAME_AT = /[=:([{,"'`<>]/
+const FRAME_AT = /[=:([{,"'`<>：，；＝（［｛;]/
 const KEYCH = /^[A-Za-z0-9+/=_.-]+$/
 const STEM = /[^A-Za-z0-9+/=_.-]+$/
 function joinFramed(s) {

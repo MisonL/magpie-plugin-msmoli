@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's fourth batch: a secret behind a full-width label
+  mark masks on the terminal as it does on the card. Both doors keep a field's
+  name outside the mask of the value it names ("token:AKIAIOSFODNN7EXAMPLE"),
+  but every table that says where a value starts named the ASCII marks only, so
+  the Chinese spelling of one was no label: "token：wJalrXUtnFEMI/K7MDENG"
+  printed the AWS pair whole from the terminal's two doors, and the card masked
+  it from inside the name ("toke…DENG" printed) because a
+  full-width colon is a cut mark there and its stretch ran across it. The
+  terminal's frame, grid and masked-name tables now admit "： ， ； ＝ （ ［ ｛"
+  and the ASCII ";", and the card's cut-stretch reader peels a field's name the
+  way its vendor-front rule already does, so a line written with either twin
+  masks the same on all six doors. A mark is a boundary here, never part of a
+  key: no full-width form is in the key alphabet, so admitting one cannot cut a
+  key's own text. Measured with tools/parity-corpus.mjs over 2244 label, value
+  and tail shapes (792 of them secrets): 32 fewer shapes the terminal prints a
+  secret whole, no shape the card newly prints whole, 9 fewer card false masks
+  against 4 more terminal ones - the last are the folder pairs behind a label,
+  which the terminal already masks behind an ASCII one. What is left of this
+  family is recorded rather than fixed: the card still takes a name into the
+  mask for a value front-led in one word ("token：sk_live_AbCdEfGh1234"), and
+  the terminal still masks from inside the label where the name ends a word
+  ("akia： AKIAIOSFODNN7EXAMPLE"); both are pinned in the tests as divergences.
 - The round-31 parity sweep's third batch: a secret cut once by its own slash
   masks on the card as it does in the terminal. "wJalrXUtnFEMI/K7MDENG" is an
   AWS secret's first two pieces, 13 characters and 7; the card's slash reading
@@ -26,8 +48,8 @@ All notable changes to this project are documented here. The format follows
   keeps the span that reading made, as on the terminal. Measured over 20808
   framed shapes and 6000 sentence shapes: 1104 and 275 more the card masks with
   the terminal that it had left, and none it masks alone.
-- The publish gate's floors follow the suite (1343 tests, per file
-  797/516/8/22).
+- The publish gate's floors follow the suite (1344 tests, per file
+  798/516/8/22).
 - The terminal's own interrupted-`--force` fixture raced its runner: the step's
   child slept a fixed three seconds, so a starved CI machine woke the poll that
   waits for the first call after that child had finished, the signal landed
