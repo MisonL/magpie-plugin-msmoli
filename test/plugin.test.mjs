@@ -23227,3 +23227,81 @@ test("a field's name glued to its value by a cut mark masks as the card masks it
     }
   }
 })
+
+test("a full-width cut mark and a spaced equals peel a field name on both doors", () => {
+  // Round-31 parity sweep, two leftovers of the field-name families.
+  //
+  // 1. The card and the terminal both already read the full-width label marks
+  // ("＝", "（") as field-name marks when they sit between name and value, but
+  // neither door's cut-mark set carried them. So "token＝wJalr…" on the card
+  // was not cut at the mark at all and the whole value went out, and on the
+  // terminal a field name behind "＝"/"（" was read through to the end, which
+  // ate a vendor front ("token＝ghp_…" printed "toke…IjKl").
+  // 2. On the card, "TOKEN =wJal…" left the "=" inside the body (the walk
+  // after a field name took "=" as part of the key alphabet), so the body was
+  // asked as a bare word rather than a value behind a mark and the whole
+  // value went out; the terminal printed "TOKEN =wJal…DENG" for the same text.
+  //
+  // Measured on the parity corpus (2244 shapes): card leaks 9 -> 0, terminal
+  // leaks 1 (unchanged), terminal over-masks 6 -> 4, kept-alike 1259 unchanged.
+  const masked = [
+    ["token＝wJalrXUtnFEMI/K7MDENG", "token＝wJal…DENG"],
+    ["token＝wJalrXUtnFEMI/K7MDENG end", "token＝wJal…DENG end"],
+    ["token＝wJalrXUtnFEMI/K7MDENG,", "token＝wJal…DENG,"],
+    ["token（wJalrXUtnFEMI/K7MDENG", "token（wJal…DENG"],
+    ["token（wJalrXUtnFEMI/K7MDENG end", "token（wJal…DENG end"],
+    ["token（wJalrXUtnFEMI/K7MDENG,", "token（wJal…DENG,"],
+    ["token＝tkx5y0cs2vrn4bpsktexha", "token＝tkx5…exha"],
+    ["token（tkx5y0cs2vrn4bpsktexha end", "token（tkx5…exha end"],
+    ["token＝ghp_AbCdEfGhIjKl", "token＝ghp_…IjKl"],
+    ["token（ghp_AbCdEfGhIjKl end", "token（ghp_…IjKl end"],
+    ["token（ghp_AbCdEfGhIjKl,", "token（ghp_…IjKl,"],
+    ["token＝AKIAIOSFODNN7EXAMPLE", "token＝AKIA…MPLE"],
+    ["token＝sk_live_AbCdEfGh1234", "token＝sk_l…1234"],
+    ["token＝xoxb-123456789012-abcdef", "token＝xoxb…cdef"],
+    ["token＝AbCdEfGh1234IjKlMnOp", "token＝AbCd…MnOp"],
+    ["TOKEN =wJalrXUtnFEMI/K7MDENG", "TOKEN =wJal…DENG"],
+    ["TOKEN =wJalrXUtnFEMI/K7MDENG,", "TOKEN =wJal…DENG,"],
+    ["TOKEN =tkx5y0cs2vrn4bpsktexha", "TOKEN =tkx5…exha"],
+    ["TOKEN =ghp_AbCdEfGhIjKl", "TOKEN =ghp_…IjKl"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a path behind the full-width mark is masked the same over-mask on every
+  // door (unchanged by this fix on the terminal, newly agreed on the card)
+  const overmasked = [
+    ["token＝2024/SomeFolderName", "token＝2024…Name"],
+    ["token（2024/SomeFolderName,", "token（2024…Name,"],
+    ["TOKEN =2024/SomeFolderName", "TOKEN =2024…Name"],
+    ["TOKEN =2024/SomeFolderName,", "TOKEN =2024…Name,"],
+  ]
+  for (const [v, want] of overmasked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a spaced equals not behind a field name is prose and stays
+  for (const v of ["a = b", "x == y", "= 5"]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

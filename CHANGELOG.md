@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's seventh batch, second part: a full-width cut mark
+  and a spaced equals peel a field name on both doors. Both doors already read
+  the full-width label marks (`＝`, `（`) as field-name marks between name and
+  value, but neither door's cut-mark set carried them. On the card,
+  "token＝wJalrXUtnFEMI/K7MDENG" was not cut at the mark at all and printed
+  whole ("token＝wJal…DENG" now, all four card readers and both terminal
+  readers alike). On the terminal, a name behind `＝`/`（` was read through to
+  the word's end and ate a vendor front ("token＝ghp_AbCdEfGhIjKl" printed
+  "toke…IjKl"; now "token＝ghp_…IjKl" on both doors). On the card,
+  "TOKEN =wJalrXUtnFEMI/K7MDENG" left the `=` inside the body (the walk after
+  a field name took `=` as key alphabet), so the body was asked as a bare word
+  and printed whole; a leading `=` is now a frame mark like `:`, and the card
+  prints "TOKEN =wJal…DENG" as the terminal already did. Measured with
+  tools/parity-corpus.mjs over the 2244 shapes (792 secrets): card leaks went
+  9 -> 0, terminal over-masks 6 -> 4 (two kept paths behind a full-width mark
+  or a spaced equals now mask the same on every door), spans 292, masked-alike
+  556, kept-alike 1259 and card over-masks 4 unchanged. 129 shapes still print
+  a secret whole on at least one door: 1 on the terminal ("token=q19jry150l16
+  end") and 128 on both.
+
 - The round-31 parity sweep's seventh batch: a field's name glued to its value
   by a cut mark masks as the card masks it. The card's stretch reader peels a
   field name at the mark it is written with and asks the value alone

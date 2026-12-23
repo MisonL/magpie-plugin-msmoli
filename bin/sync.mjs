@@ -5276,13 +5276,13 @@ const foldedSpans = (raw) => {
 // (the hyphen and the ASCII colon are the key alphabet, not a cell's
 // separator: a mark's set holding them made "key=ms-aaaa-…" one stretch and
 // took the variable's own name into the mask)
-const MARK_CUT = /[,、。｜|;：，；—–​‍⁠﻿]+/
+const MARK_CUT = /[＝（,、。｜|;：，；—–​‍⁠﻿]+/
 const MARK_CUT_ALL = new RegExp(MARK_CUT.source, "g")
 // the marks a cut leaves at a stretch's end are the sentence's, not the
 // value's: the card prints them after the mask ("xoxb…cdef,"), and this
 // reader dropped them
 const MARK_CUT_TAIL = new RegExp(MARK_CUT.source + "$")
-const MARK_STRETCH = /[A-Za-z0-9+/=_.:-]|[,、。｜|;：，；—–​‍⁠﻿]/
+const MARK_STRETCH = /[A-Za-z0-9+/=_.:-]|[＝（,、。｜|;：，；—–​‍⁠﻿]/
 // cpOffsets maps code-point indices of a [...s] array back to UTF-16 offsets in
 // s: the walks below count code points (an emoji is one step), and their output
 // is written with s.slice(), which counts UTF-16 units. With a surrogate pair

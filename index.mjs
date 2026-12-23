@@ -4376,7 +4376,7 @@ const wideCut = (s, letters) => {
 // terminal read each of these as a cut and the card kept the key as written).
 const SEPCUT_MARKS = "*"
 const SEPCUT_CHARS =
-  ",\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\uff0a\u204e\u2055\u2212\u2217\u2043\u204f\u02cd\u{1f7f0}\u{10EAD}" + SEPCUT_MARKS
+  "\uff1d\uff08,\u3001\u3002\uff5c|;\uff1a\uff0c\uff1b\u2014\u2013\u200b-\u200d\u2060\ufeff\u00b7\u2022\u2219\u2027\u30fb\u00ad\u061c\u180e\u200e\u200f\u2028-\u202e\u2061-\u206f\u034f\u058a\u05be\u1400\u1806\u2010\u2011\u2012\u2015\u2e17\u2e1a\u2e3a\u2e3b\u2e40\u2e5d\u301c\u3030\u30a0\ufe31\ufe32\ufe58\ufe63\uff0d\uff0a\u204e\u2055\u2212\u2217\u2043\u204f\u02cd\u{1f7f0}\u{10EAD}" + SEPCUT_MARKS
 
 // SEPCUT_CHARS is one class, shared by every reader that walks a cut. Beyond
 // the punctuation a Chinese keyboard writes (the comma, stop, bar and colon in
@@ -7372,6 +7372,12 @@ const maskKeys = (s, letters = true) => {
       const e = word.slice(a).match(ENT_AT)
       if (e) {
         a += e[0].length
+        continue
+      }
+      // a spaced equals ("TOKEN =wJal…") is a frame mark, not part of the
+      // key alphabet the body may start with
+      if (a === 0 && word[a] === "=") {
+        a += 1
         continue
       }
       if (a >= word.length || IDCH.has(word[a])) break
