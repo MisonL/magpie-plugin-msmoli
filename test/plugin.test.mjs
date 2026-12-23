@@ -23145,3 +23145,85 @@ test("a vendor front's short body is key material on both doors", () => {
     }
   }
 })
+
+test("a field's name glued to its value by a cut mark masks as the card masks it", () => {
+  // Round-31 parity sweep, the field-name peel family. A cut mark glued to a
+  // field's name ("token;tkx5…", "token、wJalr…/K7MDENG") is read two ways by
+  // the two doors: the card's stretch peels a field name at a label mark and
+  // asks the value alone, and at a list mark it masks the whole stretch from
+  // the name on ("toke…DENG"). The terminal's markCut joined name and value
+  // into one "flat" and asked isKey of the join: the name's letters raised the
+  // vowel share over the run's own floor, so a shapeless body below the flat
+  // 20-character floor went out whole while the card masked it (measured on
+  // the parity corpus: six shapes "token;tkx5y0cs2vrn4bpsktexha" /
+  // "token、tkx5…" printed whole on arg and scrub alone; three
+  // "token、wJalrXUtnFEMI/K7MDENG" shapes printed whole there while the card
+  // masked the stretch "toke…DENG").
+  //
+  // The terminal now peels a name behind a semicolon and asks the value
+  // isKey alone (the only label arm the corpus exercises: the full-width
+  // label marks never leak on the base and the vendor-front and slash arms
+  // find no shape), and at a list mark it masks the joined piece when isKey
+  // or one run in it is key material, as the card's bare question does.
+  const masked = [
+    ["token;tkx5y0cs2vrn4bpsktexha", "token;tkx5…exha"],
+    ["token;tkx5y0cs2vrn4bpsktexha end", "token;tkx5…exha end"],
+    ["token;tkx5y0cs2vrn4bpsktexha,", "token;tkx5…exha,"],
+    ["token、tkx5y0cs2vrn4bpsktexha", "toke…exha"],
+    ["token、tkx5y0cs2vrn4bpsktexha end", "toke…exha end"],
+    ["token、tkx5y0cs2vrn4bpsktexha,", "toke…exha,"],
+    ["token;AbCdEfGh1234IjKlMnOp", "token;AbCd…MnOp"],
+    ["token;AbCdEfGh1234IjKlMnOp end", "token;AbCd…MnOp end"],
+    ["token;AbCdEfGh1234IjKlMnOp,", "token;AbCd…MnOp,"],
+    ["token、wJalrXUtnFEMI/K7MDENG", "toke…DENG"],
+    ["token、wJalrXUtnFEMI/K7MDENG end", "toke…DENG end"],
+    ["token、wJalrXUtnFEMI/K7MDENG,", "toke…DENG,"],
+  ]
+  const kept = [
+    // a path of folder names behind the mark is not key material on either door
+    "token；Documents/Projects",
+    "token;Documents/Projects",
+    "token、Documents/Projects",
+    "token、2024/SomeFolderName",
+    "token、release/v1.2.3",
+    "token;release/v1.2.3",
+    "token、home/user",
+    "token;home/user",
+    "token;src/components",
+    // the shapeless body behind a list mark stays the text's when neither the
+    // joined piece nor a run in it is a key
+    "token、q19jry150l16",
+    "token;q19jry150l16",
+    "token、苹果，香蕉，橙子",
+    // a vendor front on a short body is no key on the card ("token;ghp_…"
+    // stays whole), and the peeled value is asked the card's question, not
+    // isKey's vendor arm
+    "token;ghp_AbCdEf12",
+    "token;sk_live_AbCd1234",
+    "token;AKIA1234567",
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

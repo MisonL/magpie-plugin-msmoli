@@ -8,6 +8,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's seventh batch: a field's name glued to its value
+  by a cut mark masks as the card masks it. The card's stretch reader peels a
+  field name at the mark it is written with and asks the value alone
+  (`maskSepStretch`'s LABEL_MARKS reading), and at a list mark it masks the
+  whole stretch from the name on ("toke…DENG"). The terminal's copy joined the
+  name to the value and asked the join, so the name's letters raised the vowel
+  share over the run's own floor and the value went out whole while both doors
+  of the card masked it. Measured on the parity corpus, 9 shapes were that
+  leak — "token;tkx5y0cs2vrn4bpsktexha" and "token、tkx5y0cs2vrn4bpsktexha" in
+  each of its three tails — and 3 more printed the same key at different spans
+  ("token;AbCdEfGh1234IjKlMnOp", the card peeling its name, the terminal
+  masking from the word's start). The terminal's stretch reader now peels a
+  name behind a semicolon and asks the value isKey, and at a list mark it asks
+  the joined piece the card's bare question — a key word by word, or one run
+  long enough to be a key's own, which is how "token、wJalrXUtnFEMI/K7MDENG"
+  joins to a run of 18 mixed-case characters. A vendor front on a body that
+  reaches none of the front's floors is the card's to keep
+  ("token;ghp_AbCdEf12" stays whole there), so the peeled value is not asked
+  isKey's own vendor arm. Measured with tools/parity-corpus.mjs over the 2244
+  shapes (792 secrets): 9 went from the terminal printing a secret whole to
+  masked alike, 3 more from a span difference to masked alike, and 1259
+  kept-alike shapes, 4 card over-masks and 10 terminal over-masks are the same
+  shapes they were. 138 shapes still print a secret whole on at least one
+  door: 9 on the card (a full-width `＝` or `（` frame the card does not peel
+  at), 1 on the terminal, 128 on both (values whose only evidence is the
+  label beside them).
+
 - The round-31 parity sweep's sixth batch: a vendor front's short body is key
   material on both doors. The card's vendor reading and the terminal's both ask
   a body behind the front three floors - one unbroken piece of 16+, 20+ of key

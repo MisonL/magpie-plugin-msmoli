@@ -5391,8 +5391,37 @@ function markCut(s) {
     // folders as written. The key's own segments stay theirs
     const folderish = flat.includes("/") && flat.split("/").some((g) => /^[a-z]{2,}$/.test(g) && /[aeiouy]/.test(g) && !/^[0-9a-f]+$/i.test(g))
     const bare = !folderish && (flat.length >= 20 || digestBare) && isKey(flat, false)
-    if (vinside) out += s.slice(off[at], off[k]) + piece.slice(0, vinside.rawAt) + mask(vinside.inner) + tail
-    else if (led || vendorCap || bare || vendorLed) out += s.slice(off[at], off[k]) + mask(flat) + tail
+    // the field's name a cut mark glued to its value ("token;tkx5y0cs2…",
+    // "token、wJalrXUtnFEMI/K7MDENG") is the copy's, not key material: the card
+    // peels the name and asks the value alone, so the name prints and the value
+    // masks. This reader joined the two and asked the join - the name's letters
+    // raise the vowel share over the run's own floor - so the whole value went
+    // out on the terminal while the card masked it.
+    // a semicolon reads as a label mark: the value after it is asked alone
+    const markAt = !(vinside || led || vendorCap || vendorLed) && piece.match(/^[A-Za-z]{2,24};+/)
+    const namePeel = markAt && (() => {
+      const inner = piece.slice(markAt[0].length).replace(MARK_CUT_ALL, "")
+      if (inner.length < 12 || inner.includes("…") || !isKey(inner)) return null
+      // a vendor front the value carries is not evidence by itself behind a
+      // name: "token;ghp_AbCdEf12" and "token;sk_live_AbCd1234" stay whole on
+      // the card, and isKey's own vendor arm took them on the terminal once
+      // the name was peeled away. The value is asked the card's question
+      // without that arm (isKeyWord's letters reading), so a real key behind
+      // the front ("token;ghp_AbCdEfGh1234") still masks
+      if (VENDOR.test(inner) && !vendorFrontKey(inner)) return null
+      return { rawAt: markAt[0].length, inner }
+    })()
+    // a list mark glued to the value: the card's stretch runs from the name
+    // through the value and masks the lot ("toke…exha"). The card asks the
+    // stretch's joined core the bare question - a key word by word, or one run
+    // long enough to be a key's own - and the joined piece is asked the same
+    // way: "tokenwJalrXUtnFEMI/K7MDENG" carries an 18-character mixed-case run
+    const listJoined =
+      /^[A-Za-z]{2,24}[、。｜|]+/.test(piece) &&
+      (isKey(flat, true) || (flat.length >= 20 && (flat.match(RUN) ?? []).some((r) => keyRun(r))))
+    if (namePeel) out += s.slice(off[at], off[k]) + piece.slice(0, namePeel.rawAt) + mask(namePeel.inner) + tail
+    else if (vinside) out += s.slice(off[at], off[k]) + piece.slice(0, vinside.rawAt) + mask(vinside.inner) + tail
+    else if (led || vendorCap || bare || vendorLed || listJoined) out += s.slice(off[at], off[k]) + mask(flat) + tail
     else out += s.slice(off[at], off[end])
     at = end
     k = end
