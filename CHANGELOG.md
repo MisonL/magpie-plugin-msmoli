@@ -8,6 +8,38 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's sixth batch: a vendor front's short body is key
+  material on both doors. The card's vendor reading and the terminal's both ask
+  a body behind the front three floors - one unbroken piece of 16+, 20+ of key
+  alphabet in three pieces with a numeral, or 12+ as a single piece mixing both
+  cases with a numeral - and a body that reached none of them was printed whole
+  whatever stood in front of it. Three real shapes are like that: an access-key
+  id copied with its tail cut ("AKIAIOSFODNN7EX" is fifteen characters, the full
+  id twenty), a token whose body is letters alone ("ghp_AbCdEfGhIjKl" carries no
+  numeral, so no arm saw it), and a value whose only long run is its number
+  ("xoxb-123456789012-abcdef", the shape Slack writes, with two pieces under
+  every floor). Measured on the parity corpus, 210 of its 2244 shapes were these
+  values printed whole on both doors. The two readings now share three more arms:
+  twelve or more characters that alternate case with no run of three either way,
+  eleven or more digits, or AKIA/ASIA/AIDA with eleven more of capitals and
+  digits, and a front a copy glued behind other front's letters ("skghp_…") is
+  reached inside the word on the terminal as it always was on the card - through
+  letters only, never through a frame's mark, which moved the terminal's mask off
+  the span the card masks. A name behind the same front keeps its words
+  ("sk-anti-fraud-review-team", "ghp_management_console", "xoxb-slack-bot-token"
+  each carry a lower-case run of three). "ms-" is asked the two new body
+  questions like any other front: it is ModelScope's own, and the terminal had
+  already masked "ms-AbCdEfGhIjKl" and "ms-202612231200" through its other
+  readings while the card printed them whole. Measured with
+  tools/parity-corpus.mjs over the 2244 shapes (792 secrets): 125 went to masked
+  alike, and 34 more went from printing the secret to masking it on both doors at
+  different spans (a card that reaches back into its own label, a terminal that
+  masks from the word's start instead of the front's) - the span family, recorded
+  below. 147 shapes still print a secret whole on at least one door: 9 on the
+  card, 10 on the terminal, 128 on both. Nothing the corpus asks to keep is now
+  masked: the two over-mask counts are unchanged (4 on the card, 10 on the
+  terminal), and its 1259 kept-alike shapes are the same 1259.
+
 - The round-31 parity sweep's fifth batch: a vendor-fronted token in a cut
   stretch masks on the terminal as it does on the card. The card's stretch
   reader masks a stretch whose value a vendor front leads when the body reads
@@ -36,7 +68,7 @@ All notable changes to this project are documented here. The format follows
   its own separator ("token;sk_live_AbCdEfGh1234" now keeps its name on the
   terminal), and a value behind a space-separated ASCII label is still read
   only when a cut mark follows ("TOKEN: xoxb-…" and "access_key_id: xoxb-…,"
-  without one).
+  without one, both of which the sixth batch below reads).
 - The round-31 parity sweep's fourth batch: a secret behind a full-width label
   mark masks on the terminal as it does on the card. Both doors keep a field's
   name outside the mask of the value it names ("token:AKIAIOSFODNN7EXAMPLE"),
@@ -77,8 +109,8 @@ All notable changes to this project are documented here. The format follows
   keeps the span that reading made, as on the terminal. Measured over 20808
   framed shapes and 6000 sentence shapes: 1104 and 275 more the card masks with
   the terminal that it had left, and none it masks alone.
-- The publish gate's floors follow the suite (1345 tests, per file
-  799/516/8/22).
+- The publish gate's floors follow the suite (1346 tests, per file
+  800/516/8/22).
 - The terminal's own interrupted-`--force` fixture raced its runner: the step's
   child slept a fixed three seconds, so a starved CI machine woke the poll that
   waits for the first call after that child had finished, the signal landed

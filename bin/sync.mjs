@@ -2097,14 +2097,42 @@ const VENDOR = /^(?:sk-|sk_(?:live|test)_|gsk_|gh[pousr]_|xox[abposr]-|akia|asia
 // into one- or two-character cells starts with the key's front ("ms", "sk-…")
 const PAGEY_FRONT = /^(?:ms-|ms_|sk-|sk_(?:live|test)_|gsk_|gh[pousr]_|github_pat_|xox[abposr]-|glpat-|akia|asia|aida|sg\.|xapp-)/i
 const vendorFrontKey = (word) => {
-  if (typeof word !== "string" || word.includes("…") || !fronted(word)) return false
+  if (typeof word !== "string" || word.includes("…")) return false
+  if (!fronted(word)) {
+    // a front a copy glued behind another front's letters ("skghp_…",
+    // "skxoxb-…") is the same front: the card searches inside the word for it,
+    // and letters that are themselves no name are nothing to stand on. A frame's
+    // mark is not that glue - "=AKIA…" is the label readers' work, and reaching a
+    // front through it moved the terminal's mask off the span the card masks.
+    VENDOR_SPAN.lastIndex = 0
+    const m = VENDOR_SPAN.exec(word)
+    VENDOR_SPAN.lastIndex = 0
+    if (!m || m.index === 0) return false
+    if (!/^[A-Za-z]+$/.test(word.slice(0, m.index))) return false
+    return vendorFrontKey(word.slice(m.index))
+  }
   const stripped = word.replace(FRONTED, "")
   const rest = stripped === word ? word.replace(VENDOR, "") : stripped
   if (!rest || !/^[A-Za-z0-9+/=.\_-]+$/.test(rest)) return false
   const pieces = rest.split(/[-_.\/]/).filter(Boolean)
   if (!pieces.length) return false
+  // three narrow readings of a body behind a vendor front, measured the same in
+  // both doors:
+  // - altKey: twelve or more that alternate case with no run of three either
+  //   way — "ghp_AbCdEfGhIjKl" (a token whose body is letters alone) and
+  //   "sk_live_AbCdEfGh1234" went out whole while their longer spellings masked.
+  //   A name behind the same front keeps its words: "anti", "fraud", "review",
+  //   "Configuration" each carry a lower-case run of three.
+  // - digitRun: eleven or more digits — a Slack id's numeric piece, the middle
+  //   of "xoxb-123456789012-abcdef", which no run floor reaches on its own.
+  // - awsId: an access-key id written in one run, AKIA and its sixteen, with
+  //   its tail cut ("AKIAIOSFODNN7EX" is fifteen characters).
+  // "ms-" is asked the same two questions as any other front, as on the card
+  const altKey = (p) => p.length >= 12 && /[a-z]/.test(p) && /[A-Z]/.test(p) && !/[a-z]{3,}/.test(p) && !/[A-Z]{3,}/.test(p)
+  const digitRun = (p) => /^[0-9]{11,}$/.test(p)
   return (
-    pieces.some((p) => p.length >= 16) ||
+    /^(?:akia|asia|aida)[A-Z0-9]{11,}$/i.test(word) ||
+    pieces.some((p) => p.length >= 16) || pieces.some(altKey) || pieces.some(digitRun) ||
     (rest.length >= 20 && pieces.length >= 3 && pieces.every((p) => /^[A-Za-z0-9]+$/.test(p)) && pieces.some((p) => /[0-9]/.test(p))) ||
     (pieces.length === 1 && rest.length >= 12 && /[0-9]/.test(rest) && /[a-z]/.test(rest) && /[A-Z]/.test(rest))
   )

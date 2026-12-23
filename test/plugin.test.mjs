@@ -22670,16 +22670,16 @@ test("a label whose own name spells a vendor front keeps the name, and a value's
   // "akia:" is a vendor front by its spelling, and the card read the label as
   // the key's first piece ("akia…MPLE") while the terminal kept the name. And
   // a value behind a label was judged with the label's own characters — and
-  // the value's front — in its body: "abcdef12: ghp_AbCdEfGhIjKl" masked on
-  // the card where the terminal asks the body behind the front, which is
-  // twelve characters, under a key's floor. A front is the marker, not key
-  // material; a value that reaches the floor without it still masks.
+  // the value's front — in its body: the mask begins at the value's own front,
+  // so "abcdef12:" keeps its name whatever the body behind "ghp_" reaches. A
+  // front is the marker, not key material; the body is what the floors ask, and
+  // since the sixth batch a body of twelve that alternates case clears them.
   const cases = [
     ["akia: AKIAIOSFODNN7EXAMPLE", "akia: AKIA…MPLE"],
     ["akia:     AKIAIOSFODNN7EXAMPLE", "akia:     AKIA…MPLE"],
     ["akia: ghp_AbCdEfGh1234", "akia: ghp_…1234"],
-    ["abcdef12: ghp_AbCdEfGhIjKl", "abcdef12: ghp_AbCdEfGhIjKl"],
-    ["abcdef12: sk_live_AbCdEfGhIjKl", "abcdef12: sk_live_AbCdEfGhIjKl"],
+    ["abcdef12: ghp_AbCdEfGhIjKl", "abcdef12: ghp_…IjKl"],
+    ["abcdef12: sk_live_AbCdEfGhIjKl", "abcdef12: sk_l…IjKl"],
     ["abcdef12: ghp_AbCdEfGh1234", "abcdef12: ghp_…1234"],
     ["abcdef12: ghp_AbCdEfGhIjKlMnOpQrSt", "abcdef12: ghp_…QrSt"],
     ["token: AKIAIOSFODNN7EXAMPLE", "token: AKIA…MPLE"],
@@ -22945,15 +22945,17 @@ test("a vendor-fronted token in a cut stretch masks on the terminal as it does o
     ["token;AKIAIOSFODNN7EXAMPLE,", "token;AKIA…MPLE,"],
     ["ms-abcdef1234567890,", "ms-a…7890,"],
     ["AbCd1234+/EfGh5678+/IjKl9012==,", "AbCd…12==,"],
+    // a stretch with no cut mark used to be the word passes' own, and the word
+    // passes asked a longer body than these values have: the sixth batch's
+    // arms read them, so the xoxb value masks with or without a mark on it
+    ["xoxb-123456789012-abcdef", "xoxb…cdef"],
+    ["xoxb-123456789012-abcdef end", "xoxb…cdef end"],
+    ["token: xoxb-123456789012-abcdef", "token: xoxb…cdef"],
+    ["token: xoxb-123456789012-abcdef end", "token: xoxb…cdef end"],
+    ["token=xoxb-123456789012-abcdef", "token=xoxb…cdef"],
+    ["token=xoxb-123456789012-abcdef end", "token=xoxb…cdef end"],
   ]
   const kept = [
-    // a stretch with no cut mark is the word passes' own, as on the card
-    "xoxb-123456789012-abcdef",
-    "xoxb-123456789012-abcdef end",
-    "token: xoxb-123456789012-abcdef",
-    "token: xoxb-123456789012-abcdef end",
-    "token=xoxb-123456789012-abcdef",
-    "token=xoxb-123456789012-abcdef end",
     "sk-learn-2024-10-01",
     // a name behind the front carries no digit: no key body, no mask
     "sk-anti-fraud-review-team",
@@ -22987,6 +22989,154 @@ test("a vendor-fronted token in a cut stretch masks on the terminal as it does o
       ["card", testables.cardText(v, "")],
       ["host", testables.hostText(v)],
       ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a vendor front's short body is key material on both doors", () => {
+  // Three bodies behind a vendor front cleared no floor of either door, and
+  // each of them is a key the day it is copied one character short:
+  // - an access-key id with five characters of its tail off ("AKIAIOSFODNN7EX"
+  //   is fifteen where the full id is twenty) — masked at twenty, printed whole
+  //   at fifteen, with or without the label in front of it;
+  // - a token whose body is letters alone ("ghp_AbCdEfGhIjKl") — every arm that
+  //   reads a body asked for a numeral in it, so a letters-only body of twelve
+  //   alternating characters was ordinary text;
+  // - a value whose only long run is its number ("xoxb-123456789012-abcdef",
+  //   the shape Slack writes) — no piece reaches sixteen, and the three-piece
+  //   arm wants twenty characters and three pieces.
+  // Measured on the parity corpus, 210 of its 2244 shapes were these values
+  // printed whole on both doors. The card's vendor reading and the terminal's
+  // now ask the same three questions of the body: twelve or more characters
+  // that alternate case with no run of three either way, eleven or more digits,
+  // or AKIA/ASIA/AIDA with eleven more of capitals and digits. A name behind the
+  // same front keeps its words ("anti", "fraud", "review", "Configuration" each
+  // carry a lower-case run of three). "ms-" is asked the two new body questions
+  // like any other front - it is ModelScope's own, and the terminal had masked
+  // "ms-AbCdEfGhIjKl" through its other readings while the card printed it.
+  const masked = [
+    ["AKIAIOSFODNN7EX", "AKIA…N7EX"],
+    ["AKIAIOSFODNN7EX end", "AKIA…N7EX end"],
+    ["AKIAIOSFODNN7EX,", "AKIA…N7EX,"],
+    ["AKIAIOSFODNNEXAMPLE", "AKIA…MPLE"],
+    ["token: AKIAIOSFODNN7EX", "token: AKIA…N7EX"],
+    ["token: AKIAIOSFODNN7EX end", "token: AKIA…N7EX end"],
+    ["api_key: AKIAIOSFODNN7EX", "api_key: AKIA…N7EX"],
+    ["secret: AKIAIOSFODNN7EX", "secret: AKIA…N7EX"],
+    ["access_key_id: AKIAIOSFODNN7EX", "access_key_id: AKIA…N7EX"],
+    ["Bearer AKIAIOSFODNN7EX", "Bearer AKIA…N7EX"],
+    ["key=AKIAIOSFODNN7EX end", "key=AKIA…N7EX end"],
+    ['"api_key":"AKIAIOSFODNN7EX"', '"api_key":"AKIA…N7EX"'],
+    ["ghp_AbCdEfGhIjKl", "ghp_…IjKl"],
+    ["ghp_AbCdEfGhIjKl end", "ghp_…IjKl end"],
+    ["ghp_AbCdEfGhIjKl,", "ghp_…IjKl,"],
+    ["token: ghp_AbCdEfGhIjKl", "token: ghp_…IjKl"],
+    ["token: ghp_AbCdEfGhIjKl,", "token: ghp_…IjKl,"],
+    ["key=ghp_AbCdEfGhIjKl", "key=ghp_…IjKl"],
+    ["key=ghp_AbCdEfGhIjKl end", "key=ghp_…IjKl end"],
+    ["Bearer ghp_AbCdEfGhIjKl", "Bearer ghp_…IjKl"],
+    ['"api_key":"ghp_AbCdEfGhIjKl"', '"api_key":"ghp_…IjKl"'],
+    ["xoxb-123456789012-abcdef", "xoxb…cdef"],
+    ["xoxb-123456789012-abcdef end", "xoxb…cdef end"],
+    ["xoxb-123456789012-abcdef,", "xoxb…cdef,"],
+    ["token: xoxb-123456789012-abcdef", "token: xoxb…cdef"],
+    ["token=xoxb-123456789012-abcdef", "token=xoxb…cdef"],
+    ["access_key_id: xoxb-123456789012-abcdef", "access_key_id: xoxb…cdef"],
+    ["sk_live_AbCdEfGh1234", "sk_l…1234"],
+    ["sk_live_AbCdEfGh1234 end", "sk_l…1234 end"],
+    ["sk_live_AbCdEfGh1234,", "sk_l…1234,"],
+    ["token=sk_live_AbCdEfGh1234", "token=sk_l…1234"],
+    ["key=sk_live_AbCdEfGh1234", "key=sk_l…1234"],
+    ["abcdef12: ghp_AbCdEfGhIjKl", "abcdef12: ghp_…IjKl"],
+    ["abcdef12: sk_live_AbCdEfGhIjKl", "abcdef12: sk_l…IjKl"],
+    // "ms-" is asked the same two questions: it is ModelScope's own front, and
+    // the terminal already masked these through its other readings while the
+    // card printed them whole
+    ["ms-AbCdEfGhIjKl", "ms-A…IjKl"],
+    ["ms-202612231200", "ms-2…1200"],
+    ["ms-1734912000000", "ms-1…0000"],
+    // a frame's mark is not glue to reach a front through: the label readers
+    // mask these from the value, and they do it the same way on both doors
+    ["TOKEN =AKIAIOSFODNN7EX", "TOKEN =AKIA…N7EX"],
+    ["TOKEN =xoxb-123456789012-abcdef", "TOKEN =xoxb…cdef"],
+  ]
+  const kept = [
+    // a name behind the front carries words, and words carry a lower-case run
+    // of three: "anti" and "fraud" and "Configuration" are not key material at
+    // any length the arms read
+    "sk-anti-fraud-review-team",
+    "sk-anti-fraud-review-team,",
+    "sk-configuration-guide",
+    "ghp_management_console",
+    // twelve characters that mix case and no longer carry a plain three-letter
+    // run of one case are a name's syllables, not a key's alternation
+    "ghp_ProjectFolder",
+    // the floor is twelve, not eleven: the same body one character short stays
+    // the text's, which is what says the arm's length means something
+    "ghp_AbCdEfGhIjK",
+    "xoxb-slack-bot-token",
+    "sk-learn-2024-10-01",
+    // a front spelled with its own separator is a provider id's name, and the
+    // pieces are a word and short numbers
+    "akia-1234567890",
+    "sk-preset: 9f8e7d6c",
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // The same front a copy glued behind other front's letters: the card reaches
+  // it by searching inside the word, and the terminal now does the same. The
+  // span the two mask differs (the card begins at the front, the terminal at the
+  // word it was given), which is the span family's work, not this one - what is
+  // asked here is that no door prints the value whole.
+  for (const [v, secret] of [
+    ["skghp_AbCdEfGhIjKl", "AbCdEfGhIjKl"],
+    ["skghp_AbCdEfGhIjKl end", "AbCdEfGhIjKl"],
+    ["skxoxb-123456789012-abcdef", "123456789012"],
+    ["skxoxb-123456789012-abcdef end", "123456789012"],
+  ]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.ok(longestKeptIn(out, secret).length < 12, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a word that only ends in a front's letters is a name, and no reading reaches
+  // a key through it
+  for (const v of ["notakeyghp_abc", "xoxb-slack-bot-token"]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
       ["maskAll", testables.maskAll(v, true)],
       ["arg", arg(v)],
       ["scrub", scrub(v)],

@@ -3494,11 +3494,30 @@ const vendorSpanOf = (w) => {
   const shortFront = /^ms-/i.test(span)
   const runKey = (p) =>
     p.length >= 16 && (!shortFront || /[0-9]/.test(p) || /[A-Z]/.test(p))
+  // three narrow readings of a body behind a vendor front, measured the same in
+  // both doors:
+  // - altKey: twelve or more that alternate case with no run of three either
+  //   way — "ghp_AbCdEfGhIjKl" (a token whose body is letters alone) and
+  //   "sk_live_AbCdEfGh1234" went out whole while their longer spellings masked.
+  //   A name behind the same front keeps its words: "anti", "fraud", "review",
+  //   "Configuration" each carry a lower-case run of three.
+  // - digitRun: eleven or more digits — a Slack id's numeric piece, the middle
+  //   of "xoxb-123456789012-abcdef", which no run floor reaches on its own.
+  // - awsId: an access-key id written in one run, AKIA and its sixteen, with
+  //   its tail cut ("AKIAIOSFODNN7EX" is fifteen characters).
+  // "ms-" is not stood down behind these two, as it is behind the run floor:
+  // the terminal masked "ms-AbCdEfGhIjKl" and "ms-202612231200" through its own
+  // readings while the card printed them, and a ModelScope token is written
+  // exactly that way. What the run floor guards is a long lower-case word, and
+  // an alternating or numeric body is not one.
+  const altKey = (p) => p.length >= 12 && /[a-z]/.test(p) && /[A-Z]/.test(p) && !/[a-z]{3,}/.test(p) && !/[A-Z]{3,}/.test(p)
+  const digitRun = (p) => /^[0-9]{11,}$/.test(p)
   // one unbroken run of 16+ is a key's length in one piece; 20+ of key
   // alphabet is a key whose pieces are short; 12+ mixing both cases with a
   // numeral is a body copied with its tail cut off
   const key =
-    pieces.some(runKey) ||
+    /^(?:akia|asia|aida)[A-Z0-9]{11,}$/i.test(span) ||
+    pieces.some(runKey) || pieces.some(altKey) || pieces.some(digitRun) ||
     (body.length >= 20 && pieces.length >= 3 && pieces.every((p) => /^[A-Za-z0-9]+$/.test(p)) && pieces.some((p) => /[0-9]/.test(p))) ||
     (pieces.length === 1 && body.length >= 12 && /[0-9]/.test(body) && /[a-z]/.test(body) && /[A-Z]/.test(body))
   if (key) return { at: m.index, text: span }
