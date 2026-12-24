@@ -23,7 +23,9 @@ All notable changes to this project are documented here. The format follows
   blocking `spawnSync`, schedule the pump, spin past its 5 ms, and read the flag the
   await sees. That test is red on the old pump every time (`got=0`) and green on the
   new one, under both node and bun; it declines on Windows, whose skip allowance
-  therefore moves 9 -> 10 and the passing floor's margin 13 -> 14.
+  therefore moves 9 -> 10 and the passing floor's margin 13 -> 14, and Bun's Windows
+  allowance 11 -> 12 (CI run 51532584290 measured the twelfth skip there; the
+  allowance said 11 and failed a green suite).
 
 - The round-31 parity sweep's eighth batch, second part: "token、2024/SomeFolderName
   end" is kept whole on the card, as the terminal keeps it. The card read the

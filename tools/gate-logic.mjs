@@ -349,13 +349,13 @@ export const runnerMissing = (r, usedShell) => {
 // the three HOME-rewriting checks (5); macOS runs the case-folding pair on
 // its case-insensitive volume and skips the three HOME checks, since Bun
 // caches homedir() there too (3); Windows skips its POSIX-only set — the
-// chmod-based fixtures, the symlinks, the named pipe and the five SIGTERM
-// checks (11, measured on Bun 1.4.4 in CI run on 2026-12-20; the allowance
-// said 10 and the eleventh skip failed a green suite). A count above the
+// chmod-based fixtures, the symlinks, the named pipe and the six SIGTERM
+// checks (12, measured on Bun 1.4.4 in CI run 51532584290 on 2026-12-24; the
+// allowance said 11 and the twelfth skip failed a green suite). A count above the
 // platform's own means a runtime ability the suite relies on was lost to a
 // skip. A single number calibrated on macOS failed every ubuntu CI job on
 // 2026-12-16.
-export const bunSkipAllowance = (platform) => (platform === "win32" ? 11 : platform === "darwin" ? 3 : 5)
+export const bunSkipAllowance = (platform) => (platform === "win32" ? 12 : platform === "darwin" ? 3 : 5)
 
 // One file's verdict, as a list of reasons — pure, so the boundary cases
 // (a short file, a skip past the platform's allowance, a critical test

@@ -201,7 +201,7 @@ test("the floors and the named files stay in step", () => {
   // the passing floor's margin has to cover any one run's legitimate skips:
   // a Windows node run skips 10 in test/sync.test.mjs and 4 in
   // test/plugin.test.mjs (the POSIX-only fixtures), and Bun on Windows skips
-  // 11 — a 9-test margin failed every one of them while the suite was green
+  // 12 — a 9-test margin failed every one of them while the suite was green
   assert.equal(MIN_TESTS - MIN_PASS >= 14, true, `the passing floor's margin is ${MIN_TESTS - MIN_PASS}, under Windows' 14 skips`)
   // skip allowances and critical names only on files the gate runs
   for (const file of [...Object.keys(SKIP_ROOM), ...Object.keys(MUST_RUN)]) assert.equal(FILES.includes(file), true, file)
@@ -339,11 +339,11 @@ test("a packed file that imports a module the tarball does not carry fails the p
 test("the Bun skip allowance is the count each platform's own suite reports", () => {
   // Bun's skips are platform-shaped: Linux skips the two case-folding-volume
   // checks and the three HOME-rewriting checks (5); macOS runs the pair and
-  // skips the three HOME checks (3); Windows skips its POSIX-only set (10).
+  // skips the three HOME checks (3); Windows skips its POSIX-only set (12).
   // A single macOS number failed every ubuntu prepublish job on 2026-12-16.
   assert.equal(bunSkipAllowance("linux"), 5)
   assert.equal(bunSkipAllowance("darwin"), 3)
-  assert.equal(bunSkipAllowance("win32"), 11)
+  assert.equal(bunSkipAllowance("win32"), 12)
   // any other POSIX platform gets the Linux allowance, not the macOS one
   assert.equal(bunSkipAllowance("freebsd"), 5)
 })
