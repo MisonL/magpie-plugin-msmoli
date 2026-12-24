@@ -8,6 +8,25 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's tenth batch, first part: the terminal's fold masks the value,
+  not the mark the sentence wrote behind it. "token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,"
+  came off the `arg` door as "token：wJal…KEY," where every other reader shows four of the
+  key's own characters at the end ("token：wJal…EKEY,"): the fold had masked the span with
+  the comma inside the body. It peels the mark first now and prints it behind the mask.
+  Only ASCII marks are peeled — a value written in full-width characters is nobody's
+  punctuation, and the first cut of this peel called it that and handed such a key back in
+  the clear (two pinned cases, "（4 字符）ａａａ…" and "（8 字符）ＯＤＮＮ…"). Measured on the
+  2244-shape grid, the terminal's two doors no longer disagree with each other on 10 of the
+  21 shapes they did (SPAN 233 -> 203, masked-alike 727 -> 757, kept-alike 1281 unchanged),
+  and the leak side is unmoved: CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3, one whole secret of
+  the 792 secret shapes on each door as before. A floor under the peel (do not peel what
+  leaves fewer than twelve characters) was dropped once it proved inert: the suite and the
+  grid are identical without it, and untested insurance is not protection. Eleven shapes
+  stay, all of them the label rather than the tail, and they are the next two batches.
+  The suite is 1354 tests; the new case pins the ten shapes across all six doors and the
+  full-width agreement — removing the peel reddens it, and widening the mark class to
+  full-width characters reddens it together with the pinned full-width case.
+
 - The round-31 parity sweep's ninth batch: a folder tree stays whole on both doors,
   whatever a reader glued beside it. "access_key_id: MyDirectory/SomeFolderName2024"
   names a folder, yet the terminal's framed join walked across its slash, read the

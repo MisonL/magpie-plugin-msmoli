@@ -23562,3 +23562,54 @@ test("a folder tree is kept whole on both doors, behind a label or beside a word
     }
   }
 })
+
+test("a folded span masks the value, not the mark the page wrote behind it", () => {
+  // "token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY," — the terminal's fold read
+  // the span, then masked it with the sentence's comma inside the body, so the
+  // mask showed three of the key's characters plus a comma ("wJal…KEY,") where
+  // the card and both other readers show the key's own four ("wJal…EKEY,"). The
+  // fold peels its trailing marks now, but only ASCII ones, and only what leaves
+  // a maskable body behind: a value written in full-width characters is not
+  // punctuation, and peeling those handed the key back in the clear (measured, as
+  // "（4 字符）ａａａ１１１１－…" on two pinned sync cases).
+  const masked = [
+    ["token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,", "token：wJal…EKEY,"],
+    ["token：AbCd1234+/EfGh5678+/IjKl9012==,", "token：AbCd…12==,"],
+    ["token＝wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,", "token＝wJal…EKEY,"],
+    ["token＝AbCd1234+/EfGh5678+/IjKl9012==,", "token＝AbCd…12==,"],
+    ["token；wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,", "token；wJal…EKEY,"],
+    ["token；AbCd1234+/EfGh5678+/IjKl9012==,", "token；AbCd…12==,"],
+    ["token，wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,", "token，wJal…EKEY,"],
+    ["token，AbCd1234+/EfGh5678+/IjKl9012==,", "token，AbCd…12==,"],
+    ["token（wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,", "token（wJal…EKEY,"],
+    ["token（AbCd1234+/EfGh5678+/IjKl9012==,", "token（AbCd…12==,"],
+    // padding is the value's own: a fold that peeled "==" would print the key's
+    // tail two characters short
+    ["token：AbCd1234+/EfGh5678+/IjKl9012==", "token：AbCd…12=="],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // and what the fold leaves alone: a value written in full-width characters,
+  // with the sentence's mark behind it — all six doors agree on it today
+  for (const v of ["token：ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰ", "token：ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰ,"]) {
+    const outs = [
+      testables.cardText(v, ""),
+      testables.hostText(v),
+      testables.nameText(v, ""),
+      testables.maskAll(v, true),
+      arg(v),
+      scrub(v),
+    ]
+    assert.equal(new Set(outs).size, 1, `${JSON.stringify(v)} -> ${JSON.stringify(outs)}`)
+  }
+})

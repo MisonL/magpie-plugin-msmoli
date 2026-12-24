@@ -5337,7 +5337,14 @@ const foldedSpans = (raw) => {
     // span alone (a full-width vendor key: sk-ant-… is a word of its own)
     const keyish = joinedKey(folded.toLowerCase()) || (folded.length >= 12 && /\d/.test(folded) && argRun(folded) !== folded)
     if (keyish) {
-      parts.push(raw.slice(at, start), mask(text.replace(/\s+/g, "").trim()))
+      // the mark a span ends on is the page's, not the value's: the mask shows
+      // the key's own last characters, as every other reader prints it. Only the
+      // ASCII marks are peeled — a value written in full-width characters is no
+      // one's punctuation, and peeling those handed the key back in the clear
+      // (measured: "（4 字符）ａａａ１１１１－…" on a pinned case)
+      const foldBody = text.replace(/\s+/g, "").trim()
+      const foldTail = /[,;:!()\]}>\]"'`]{1,3}$/.exec(foldBody)?.[0] ?? ""
+      parts.push(raw.slice(at, start), mask(foldTail ? foldBody.slice(0, -foldTail.length) : foldBody), foldTail)
       at = stop
       hit = true
       spans += 1
