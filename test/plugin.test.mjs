@@ -22834,6 +22834,10 @@ test("a secret behind a full-width label mark masks on the terminal as it does o
     ["token：AKIAIOSFODNN7EXAMPLE end", "token：AKIA…MPLE end"],
     ["token：tkx5y0cs2vrn4bpsktexha", "token：tkx5…exha"],
     ["token：AbCdEfGh1234IjKlMnOp", "token：AbCd…MnOp"],
+    // a short key-shaped value behind the label is now the label's own
+    // evidence on both doors ("标签即证据"): "q19jry150l16" reads as key
+    // material (letters and digits both, no word's vowels, alternating)
+    ["token：q19jry150l16", "token：q19j…0l16"],
     ["abcdef12：9a8b7c6d5e6f7a8b", "abcdef12：9a8b…7a8b"],
     // the set stops at the marks a field is written with: a bar is a column
     // separator, not one, and the join there is the reading's own (widening the
@@ -22847,7 +22851,6 @@ test("a secret behind a full-width label mark masks on the terminal as it does o
     "token：home/user",
     "token：src/components",
     "token：https://modelscope.cn/api/v1",
-    "token：q19jry150l16",
     "token：苹果，香蕉，橙子",
     "token：第 12 页，共 3 段",
     "token：请更新你的令牌",
@@ -22964,7 +22967,6 @@ test("a vendor-fronted token in a cut stretch masks on the terminal as it does o
     "token：Documents/Projects",
     "token：release/v1.2.3",
     "token：https://modelscope.cn/api/v1",
-    "token：q19jry150l16",
     "token：苹果，香蕉，橙子",
     "token：第 12 页，共 3 段",
     "token：请更新你的令牌",
@@ -23169,9 +23171,9 @@ test("a field's name glued to its value by a cut mark masks as the card masks it
     ["token;tkx5y0cs2vrn4bpsktexha", "token;tkx5…exha"],
     ["token;tkx5y0cs2vrn4bpsktexha end", "token;tkx5…exha end"],
     ["token;tkx5y0cs2vrn4bpsktexha,", "token;tkx5…exha,"],
-    ["token、tkx5y0cs2vrn4bpsktexha", "toke…exha"],
-    ["token、tkx5y0cs2vrn4bpsktexha end", "toke…exha end"],
-    ["token、tkx5y0cs2vrn4bpsktexha,", "toke…exha,"],
+    ["token、tkx5y0cs2vrn4bpsktexha", "token、tkx5…exha"],
+    ["token、tkx5y0cs2vrn4bpsktexha end", "token、tkx5…exha end"],
+    ["token、tkx5y0cs2vrn4bpsktexha,", "token、tkx5…exha,"],
     ["token;AbCdEfGh1234IjKlMnOp", "token;AbCd…MnOp"],
     ["token;AbCdEfGh1234IjKlMnOp end", "token;AbCd…MnOp end"],
     ["token;AbCdEfGh1234IjKlMnOp,", "token;AbCd…MnOp,"],
@@ -23190,10 +23192,8 @@ test("a field's name glued to its value by a cut mark masks as the card masks it
     "token、home/user",
     "token;home/user",
     "token;src/components",
-    // the shapeless body behind a list mark stays the text's when neither the
-    // joined piece nor a run in it is a key
-    "token、q19jry150l16",
-    "token;q19jry150l16",
+    // a shapeless body that reads as key material behind the mark is the
+    // label's evidence on both doors; the sentence's own shapes stay
     "token、苹果，香蕉，橙子",
     // a vendor front on a short body is no key on the card ("token;ghp_…"
     // stays whole), and the peeled value is asked the card's question, not
@@ -23298,6 +23298,94 @@ test("a full-width cut mark and a spaced equals peel a field name on both doors"
   for (const v of ["a = b", "x == y", "= 5"]) {
     for (const [tag, out] of [
       ["card", testables.cardText(v, "")],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
+
+test("a credential label is evidence for a short key value on both doors", () => {
+  // the label names its value, so a short body that shape tests alone read as
+  // prose (q19jry150l16 as a file list, K7MDENG under the length floor) is
+  // masked the same way on every door; the value prints as one string on both
+  const masked = [
+    ["q19jry150l16", "q19j…0l16"],
+    ["q19jry150l16 end", "q19j…0l16 end"],
+    ["q19jry150l16,", "q19j…0l16,"],
+    ["token: q19jry150l16", "token: q19j…0l16"],
+    ["token：q19jry150l16", "token：q19j…0l16"],
+    ["token=q19jry150l16", "token=q19j…0l16"],
+    ["token=q19jry150l16 end", "token=q19j…0l16 end"],
+    ["token＝q19jry150l16", "token＝q19j…0l16"],
+    ["TOKEN: q19jry150l16", "TOKEN: q19j…0l16"],
+    ["TOKEN =q19jry150l16", "TOKEN =q19j…0l16"],
+    ["token :q19jry150l16", "token :q19j…0l16"],
+    ['"api_key":"q19jry150l16"', '"api_key":"q19j…0l16"'],
+    ["key=q19jry150l16", "key=q19j…0l16"],
+    ["secret: q19jry150l16", "secret: q19j…0l16"],
+    ["access_key_id: q19jry150l16", "access_key_id: q19j…0l16"],
+    ["skq19jry150l16", "skq19j…0l16"],
+    ["Bearer q19jry150l16", "Bearer q19j…0l16"],
+    ["密钥：q19jry150l16", "密钥：q19j…0l16"],
+    ["token;q19jry150l16", "token;q19j…0l16"],
+    ["token；q19jry150l16", "token；q19j…0l16"],
+    ["token，q19jry150l16", "token，q19j…0l16"],
+    ["token、q19jry150l16", "token、q19j…0l16"],
+    ["token（q19jry150l16", "token（q19j…0l16"],
+    ["token: K7MDENG", "token: （7 字符）"],
+    ["token：K7MDENG", "token：（7 字符）"],
+    ["token=K7MDENG", "token=（7 字符）"],
+    ["token=K7MDENG end", "token=（7 字符） end"],
+    ['"api_key":"K7MDENG"', '"api_key":"（7 字符）"'],
+    ["skK7MDENG", "sk（7 字符）"],
+    ["Bearer K7MDENG", "Bearer （7 字符）"],
+    ["access_key_id: K7MDENG", "access_key_id: （7 字符）"],
+    ["token、K7MDENG", "token、（7 字符）"],
+    ["key=K7MDENG", "key=（7 字符）"],
+    ["TOKEN =K7MDENG", "TOKEN =（7 字符）"],
+    // a value whose key continues past the mark belongs to the join readers,
+    // which mask the whole cut key instead of the label arm's first chunk
+    ["token=123e4567-e89b-12d3-a456-426614174000", "token=123e…4000"],
+    ["key=123e4567-e89b-12d3-a456-426614174000", "key=123e…4000"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a shapeless keep behind the same label stays: letters-only bodies, digit
+  // runs, vowel-carrying file lists and prose words are not key material
+  for (const v of [
+    "token: version1",
+    "token=version1",
+    "key=version1",
+    "Bearer version1",
+    "skversion1",
+    "token: abcdefghij",
+    "token: 1234567890",
+    "Bearer 1234567890",
+    "token: hello world",
+    "token: hello1234567890",
+    "skhello1234567890",
+    "token: file1file2file3",
+    "key=file1file2file3",
+    "token、file1file2file3",
+    "token: version1 end",
+  ]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
       ["arg", arg(v)],
       ["scrub", scrub(v)],
     ]) {

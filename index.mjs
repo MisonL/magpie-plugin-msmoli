@@ -1534,6 +1534,65 @@ const maskUrlCreds = (s) =>
 // value, keeping the field name readable. The label parts are bounded so a
 // long token without "=" never makes the engine backtrack.
 const CRED_ASSIGN = /([A-Za-z0-9_]{0,64}(?:PASSWORD|PASSWD)[A-Za-z0-9_]{0,64}\s*=\s*)(?!（\d+ 字符）)([^\s"'`]+)/gi
+// The label is the evidence: a credential label names the value behind it as
+// key material. The shape floors keep a short run whole on its own - "K7MDENG"
+// is seven characters, and no bare seven-character id can be told from a
+// product code. Behind "token=", "Bearer " or "密钥：" the label is the
+// evidence the run lacks, and the value alone is masked while the label
+// prints as written. The run still has to read as key material - letters and
+// digits both, a vowel share no word carries, letters and digits alternating
+// - so "token: version1", "token: 1234567890" and "token: hello1234567890"
+// stay. A field's name needs a mark before its value (": = ： ＝ ; ； , ， 、 （");
+// bare prose ("no key abcd… for provider", "the bearer of this note") is no
+// label, and a blank alone is the separator only behind "Bearer".
+const LABEL_RUN = /(^|[^A-Za-z0-9_])(["']?)(access[_-]?key[_-]?id|access[_-]?key|api[_-]?key|secret|bearer|token|key|密钥)(["']?)([ \t:=：＝;；,，、。（(\["'`]{1,4})([A-Za-z0-9]+)/gi
+const LABEL_SK = /(^|[^A-Za-z0-9_])sk([A-Za-z0-9]+)/g
+const labelValueShape = (v) => {
+  if (v.length < 7 || v.length > 40) return false
+  if (!/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) return false
+  if (/^[A-Za-z]{1,3}\d{8,}$/.test(v)) return false
+  if ((v.match(/[aeiouy]/gi) ?? []).length / v.length >= 0.2) return false
+  if (/^(?:[a-z]+\d+)+$/.test(v)) {
+    const runs = v.split(/\d+/)
+    if (runs.some((p) => p.length >= 3) && runs.every((p) => p.length < 3 || /[aeiou]/.test(p))) return false
+  }
+  return (v.match(/(?=[a-z][0-9]|[0-9][a-z])/gi) ?? []).length >= 2
+}
+// a value whose key goes on past a gap ("token=123e4567 /-e89b-…",
+// "token: 9f8e…\n        1706…", "token=AbCd…· 9012…") is the join readers'
+// whole cut key, not a lone short run
+const labelKeyGoesOn = (str, end) => {
+  const next = str[end] ?? ""
+  if (!next) return false
+  if (/[+/=_…]/.test(next)) return true
+  if (/[-.]/.test(next)) return /[A-Za-z0-9]/.test(str[end + 1] ?? "")
+  let i = end
+  while (i < str.length && /[ \t\r\n,，;；、。|·•∙‧・⋅]/.test(str[i])) i += 1
+  if (i === end) return false
+  const rest = str.slice(i)
+  if (/^[+/=_/]/.test(rest)) return true
+  if (/^[-.]/.test(rest)) return /[A-Za-z0-9]/.test(rest[1] ?? "")
+  const w = /^[A-Za-z0-9]+/.exec(rest)?.[0] ?? ""
+  return Boolean(w) && /[A-Za-z]/.test(w) && /[0-9]/.test(w)
+}
+// the card speaks the terminal's mask form for a value under the mask's
+// twelve-character length ("（7 字符）"), so the two doors print one string
+const maskLabelShort = (v) => (v.length >= 12 ? maskToken(v) : `（${v.length} 字符）`)
+const maskLabelValue = (s) => {
+  if (typeof s !== "string") return s
+  const maskOf = (val, end, str) =>
+    labelValueShape(val) && !labelKeyGoesOn(str, end) ? maskLabelShort(val) : null
+  let out = s.replace(LABEL_RUN, (m, _p, _q1, label, _q2, sep, val, off, str) => {
+    if (!/[^ \t]/.test(sep) && label.toLowerCase() !== "bearer") return m
+    const masked = maskOf(val, off + m.length, str)
+    return masked === null ? m : m.slice(0, m.length - val.length) + masked
+  })
+  out = out.replace(LABEL_SK, (m, pre, val, off, str) => {
+    const masked = maskOf(val, off + m.length, str)
+    return masked === null ? m : `${pre}sk${masked}`
+  })
+  return out
+}
 const maskCredLabels = (s) =>
   typeof s === "string" && s.includes("=") && /(?:PASSWORD|PASSWD)/i.test(s)
     ? s.replace(CRED_ASSIGN, (m, head, value) =>
@@ -3423,6 +3482,14 @@ const randomish = (r) => {
 // ("LmNo2468PqRs1357…") is a key's, and the list this rejects is a run of
 // ordinary words with numerals — "file1file2file3")
 const LISTY = /^(?:[a-z]+\d+)+$/
+// a list's pieces have to read as words: "file1file2file3" is a list of
+// words with numerals, and "q19jry150l16" is a key whose groups happen to end
+// in digits ("jry" carries no vowel a word would)
+const listy = (w) => {
+  if (!LISTY.test(w)) return false
+  const runs = w.split(/\d+/)
+  return runs.some((p) => p.length >= 3) && runs.every((p) => p.length < 3 || /[aeiou]/.test(p))
+}
 // The vendor fronts the CLI reads as evidence on their own, unanchored (a key
 // can sit behind a frame or inside a URL). The span runs over key characters;
 // what it stops at is whitespace or a character no key carries.
@@ -3557,7 +3624,7 @@ const isKeyWord = (w, letters = true, mode = "") => {
   if (/^[A-Z][A-Z0-9_]*[a-z]{2,}[A-Z][A-Z0-9_]*$/.test(w) && !/[0-9]/.test(w)) return false
   // (a word followed by its numeral — "d8e3a6f0b5c9" — is no match: the
   // letters there are not a word)
-  if (LISTY.test(w) && /[A-Za-z]{3,}/.test(w)) return false
+  if (listy(w)) return false
   // an upper-cased vendor key is the same key, and its pieces are too short
   // for the run floors ("SK-ANT-API03-EYAI1PKJRF_KBWT"). A provider id in
   // lower case ("sk-preset-20261031") is not this arm's
@@ -5088,7 +5155,7 @@ const maskCutJoin = (s, letters) => {
 }
 const maskAll = (s, letters) => {
   if (typeof s !== "string") return s
-  const { text, names } = protectCredFields(maskCredLabels(s))
+  const { text, names } = protectCredFields(maskLabelValue(maskCredLabels(s)))
   // the b64 reading runs last: the join readings above are opaque to a mask,
   // and a fragment masked first would stop maskSpaced from reading a key cut
   // by a space ("AbCd…+/Ef Gh5678+/IjKl 9012==" stayed half-masked)
@@ -7813,7 +7880,7 @@ const cardText = (value, token, max = 200) => {
   // the tail's eight characters on every door once the shape pass had masked
   // the first half). The punctuation and cell readings still run before it,
   // and maskAll carries them too
-  s = maskAll(maskSep(maskCellCut(maskEchoes(s, token), true), true), true).replace(tokenShaped, maskShapeAt)
+  s = maskAll(maskSep(maskCellCut(maskLabelValue(maskEchoes(s, token)), true), true), true).replace(tokenShaped, maskShapeAt)
   return text(doorCut(s), max)
 }
 // The account's own name is text the user picked, not a server's message: a
@@ -7831,7 +7898,7 @@ const nameText = (value, token, max = 200) => {
   // the shape pass runs last here for the same reason as cardText's: it
   // writes a mask that the readings joining a cut across blanks cannot see
   // through
-  return text(doorCut(maskAll(maskSep(maskCellCut(maskEchoes(s, token), !token), !token), !token).replace(tokenShaped, maskShapeAt)), max)
+  return text(doorCut(maskAll(maskSep(maskCellCut(maskLabelValue(maskEchoes(s, token)), !token), !token), !token).replace(tokenShaped, maskShapeAt)), max)
 }
 
 // hostText is cardText for the two exits where there is no token to split on:

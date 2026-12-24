@@ -8,6 +8,33 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's seventh batch, third part: a credential label is
+  evidence for the value behind it. 129 shapes still printed a secret whole —
+  128 on both doors ("token: q19jry150l16" and its families, 62 shapes;
+  "token: K7MDENG" and its families, 66) and 1 on the terminal
+  ("token=q19jry150l16 end"). Two holes, two fixes. The card and the terminal
+  both kept a list of words with numerals out of the random-run arm (LISTY),
+  and read "q19jry150l16" as that list because its groups end in digits — but
+  a list's pieces have to read as words, and this one's (q, jry, l) carry no
+  vowel a word would; "file1file2file3" and "hello1234567890" stay lists. The
+  run is now asked with its pieces, and the bare shape masks on both doors.
+  "K7MDENG" is seven characters, and no bare seven-character id can be told
+  from a product code, so its floor stays; behind "token=", "Bearer " or
+  "密钥：" the label is the evidence the run lacks. A new arm on both doors
+  masks the value alone in that case, and the card speaks the terminal's short
+  mask form ("（7 字符）") so both doors print one string. The shape floors
+  still hold: a field's name needs a mark before its value, a blank alone is a
+  separator only behind "Bearer", and letters-only bodies, digit runs and
+  vowel-carrying words stay ("token: version1", "token: 1234567890"). A value
+  whose key goes on past the mark belongs to the join readers, which mask the
+  whole cut key ("token=123e4567-e89b-12d3-a456-426614174000" prints
+  "token=123e…4000"). Measured with tools/parity-corpus.mjs over the 2244
+  shapes (792 secrets): card leaks 0, terminal leaks 1 -> 0, both-door leaks
+  128 -> 3, spans 292 -> 279, masked-alike 556 -> 695; kept-alike 1259 and the
+  two over-mask counts (4 / 4) unchanged. 3 shapes still print a secret whole
+  on both doors — the bare "K7MDENG" behind no label at all, where neither
+  door has evidence and both agree to keep it.
+
 - The round-31 parity sweep's seventh batch, second part: a full-width cut mark
   and a spaced equals peel a field name on both doors. Both doors already read
   the full-width label marks (`＝`, `（`) as field-name marks between name and

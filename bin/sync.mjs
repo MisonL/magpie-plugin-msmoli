@@ -1130,6 +1130,62 @@ const maskB64Fold = (s) => {
 // mask. Protect the names while the readers run, then put them back; the value
 // itself is masked by maskCredLabels before protection.
 const CRED_FIELD_NAME = /([A-Za-z0-9_]{0,64}(?:PASSWORD|PASSWD)[A-Za-z0-9_]{0,64})(?=\s*=)/gi
+// The label is the evidence: a credential label names the value behind it as
+// key material. The shape floors keep a short run whole on its own - "K7MDENG"
+// is seven characters, and no bare seven-character id can be told from a
+// product code. Behind "token=", "Bearer " or "密钥：" the label is the
+// evidence the run lacks, and the value alone is masked while the label
+// prints as written. The run still has to read as key material - letters and
+// digits both, a vowel share no word carries, letters and digits alternating
+// - so "token: version1", "token: 1234567890" and "token: hello1234567890"
+// stay. A field's name needs a mark before its value (": = ： ＝ ; ； , ， 、 （");
+// bare prose ("no key abcd… for provider", "the bearer of this note") is no
+// label, and a blank alone is the separator only behind "Bearer".
+const LABEL_RUN = /(^|[^A-Za-z0-9_])(["']?)(access[_-]?key[_-]?id|access[_-]?key|api[_-]?key|secret|bearer|token|key|密钥)(["']?)([ \t:=：＝;；,，、。（(\["'`]{1,4})([A-Za-z0-9]+)/gi
+const LABEL_SK = /(^|[^A-Za-z0-9_])sk([A-Za-z0-9]+)/g
+const labelValueShape = (v) => {
+  if (v.length < 7 || v.length > 40) return false
+  if (!/[A-Za-z]/.test(v) || !/[0-9]/.test(v)) return false
+  if (/^[A-Za-z]{1,3}\d{8,}$/.test(v)) return false
+  if ((v.match(/[aeiouy]/gi) ?? []).length / v.length >= 0.2) return false
+  if (/^(?:[a-z]+\d+)+$/.test(v)) {
+    const runs = v.split(/\d+/)
+    if (runs.some((p) => p.length >= 3) && runs.every((p) => p.length < 3 || /[aeiou]/.test(p))) return false
+  }
+  return (v.match(/(?=[a-z][0-9]|[0-9][a-z])/gi) ?? []).length >= 2
+}
+// a value whose key goes on past a gap ("token=123e4567 /-e89b-…",
+// "token: 9f8e…\n        1706…", "token=AbCd…· 9012…") is the join readers'
+// whole cut key, not a lone short run
+const labelKeyGoesOn = (str, end) => {
+  const next = str[end] ?? ""
+  if (!next) return false
+  if (/[+/=_…]/.test(next)) return true
+  if (/[-.]/.test(next)) return /[A-Za-z0-9]/.test(str[end + 1] ?? "")
+  let i = end
+  while (i < str.length && /[ \t\r\n,，;；、。|·•∙‧・⋅]/.test(str[i])) i += 1
+  if (i === end) return false
+  const rest = str.slice(i)
+  if (/^[+/=_/]/.test(rest)) return true
+  if (/^[-.]/.test(rest)) return /[A-Za-z0-9]/.test(rest[1] ?? "")
+  const w = /^[A-Za-z0-9]+/.exec(rest)?.[0] ?? ""
+  return Boolean(w) && /[A-Za-z]/.test(w) && /[0-9]/.test(w)
+}
+const maskLabelValue = (s) => {
+  if (typeof s !== "string") return s
+  const maskOf = (val, end, str) =>
+    labelValueShape(val) && !labelKeyGoesOn(str, end) ? mask(val) : null
+  let out = s.replace(LABEL_RUN, (m, _p, _q1, label, _q2, sep, val, off, str) => {
+    if (!/[^ \t]/.test(sep) && label.toLowerCase() !== "bearer") return m
+    const masked = maskOf(val, off + m.length, str)
+    return masked === null ? m : m.slice(0, m.length - val.length) + masked
+  })
+  out = out.replace(LABEL_SK, (m, pre, val, off, str) => {
+    const masked = maskOf(val, off + m.length, str)
+    return masked === null ? m : `${pre}sk${masked}`
+  })
+  return out
+}
 const protectCredFields = (s) => {
   if (typeof s !== "string" || !s.includes("=") || !/(?:PASSWORD|PASSWD)/i.test(s)) return { text: s, names: [] }
   const names = []
@@ -1835,6 +1891,14 @@ const randomish = (r) => {
   return transitions >= 2 || digits >= 4
 }
 const LISTY = /^(?:[A-Za-z]+\d+)+$/
+// a list's pieces have to read as words: "file1file2file3" is a list of
+// words with numerals, and "q19jry150l16" is a key whose groups happen to end
+// in digits ("jry" carries no vowel a word would)
+const listy = (w) => {
+  if (!LISTY.test(w)) return false
+  const runs = w.split(/\d+/)
+  return runs.some((p) => p.length >= 3) && runs.every((p) => p.length < 3 || /[aeiou]/i.test(p))
+}
 // isKey judges one word as it was written. A word the readings cut and join
 // back together is asked with runs = false: it was never one word, and the
 // vowel-less arm below reads a run of numerals as a key ("no 42 20261031"
@@ -1907,7 +1971,7 @@ const isKey = (word, runs = true) => {
     /[0-9]/.test(word) &&
     word.split(/[-_.]/).some((p) => /[a-z]/.test(p) && /[A-Z]/.test(p) && /[0-9]/.test(p))
   ) return true
-  if (runs && /^[a-z0-9]+$/.test(word) && !(LISTY.test(word) && /[A-Za-z]{3,}/.test(word)) && randomish(word)) return true
+  if (runs && /^[a-z0-9]+$/.test(word) && !listy(word) && randomish(word)) return true
   // a long run of lowercase letters with no word's vowel share is a key's
   // alphabet without a prefix or a digit; randomish's band ends at 40 and
   // asks for digits, so this arm takes the longer run.
@@ -3846,7 +3910,7 @@ export const seamMerge = (s) => {
 }
 
 export function arg(v) {
-  const labeled = maskCredLabels(maskUrlCreds(compatGrid(String(v ?? ""))))
+  const labeled = maskLabelValue(maskCredLabels(maskUrlCreds(compatGrid(String(v ?? "")))))
   const { text, names } = protectCredFields(labeled)
   // the fold reading runs on the finished text: a stretch a reader already
   // masked carries "…", which ends the b64 run, so it reads only what the
@@ -7239,7 +7303,7 @@ export function scrub(out, ...secrets) {
   // first and read the raw text: a key with a paste mark before its padding
   // was half-masked here, and arg() then saw a mask instead of the key
   // (measured 2026-12-05, "AbCd…678+/IjKl9012==")
-  const labeled = maskCredLabels(maskUrlCreds(maskTagJoin(compatGrid(String(out ?? "")).replace(GLUE, ""))))
+  const labeled = maskLabelValue(maskCredLabels(maskUrlCreds(maskTagJoin(compatGrid(String(out ?? "")).replace(GLUE, "")))))
   const { text: protectedText, names: credNames } = protectCredFields(labeled)
   // the early cut pass keeps the old yield guard: a span whose blank-carried
   // word joins it into a key is the whole-run readers' below, and masking it
