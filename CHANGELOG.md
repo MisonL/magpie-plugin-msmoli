@@ -8,6 +8,46 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's ninth batch: a folder tree stays whole on both doors,
+  whatever a reader glued beside it. "access_key_id: MyDirectory/SomeFolderName2024"
+  names a folder, yet the terminal's framed join walked across its slash, read the
+  two written names as one thirty-character body and masked it
+  ("access_key_id: MyDi…2024") while the card kept the line — the four CLI-OVER
+  shapes the grid still reported. The card over-masked the same tree the other way,
+  and the grid hid it as SPAN: a field's name glued in front
+  ("token: MyDirectory/SomeFolderName2024" -> "toke…2024") or the sentence's word
+  behind ("MyDirectory/SomeFolderName2024 end" -> "MyDirectory/Some…4end", against
+  the terminal's "MyDi…2024 end"). Both doors now ask one folder question
+  (folderTree): every slash component a name a person wrote — a word, a camel run of
+  words, such a name with a year glued on, or a bare year — and a component carrying
+  a digit inside it ("K7MDENG", "version1", "AbCdEfGh123456") is no name, so a
+  slashed secret keeps its reading. The card asks it of the body its reader had
+  already built, glue and all (folderFused), at the spaced-run and the cut join; the
+  terminal asks it of the run its framed join was about to mask. The two versions
+  differ in one place, deliberately: the card's does not hold a numeral-led tree
+  back, because a reading declined there is still asked by the word pass, which
+  masks the value alone ("token: 2024/SomeFolderName end" and
+  "密钥：2024/SomeFolderName end" mask to the terminal's width on all six doors),
+  while on the terminal the framed join is the only reader for
+  "key=2024/SomeFolderName" — dropping that condition there handed the value back
+  whole, which is the red the new test shows. Measured on the 2244-shape grid:
+  CLI-OVER 4 -> 0, CARD-OVER 0, SPAN 277 -> 233, kept-alike 1263 -> 1281, and the
+  leak side unmoved: CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3 (the bare "K7MDENG"
+  residual the seventh batch documented), one secret whole of the 792 secret shapes
+  on three doors as before, and intra-card / intra-side counts unchanged. A separate
+  probe of folder paths sharing a line with a real secret (12 secrets x 5 paths x 8
+  sentence shapes, all six doors) found no value this change handed back. The suite
+  is 1353 tests. Each guard here is load-bearing, shown by removal in an isolated
+  copy: dropping the terminal's join test, either term of the card's spaced-run test
+  (the tree among the pieces, or the tree under its glue), the card's cut-join test,
+  either door's year-named arm, the card's two-capital-name arm or the terminal's
+  rule that the tree open with a name turns the new six-door case red — and that
+  last one reddens three older tests too, which is where the card/terminal
+  asymmetry is pinned. One clause that looked natural did not: asking the card's
+  spaced run about the path it read before the field's name. It changed nothing on
+  the 2244-shape grid, nor across 1020 lines of paths beside a secret, so it was
+  dropped instead of kept as insurance no test can spend.
+
 - A signal that lands while a step's child is running no longer lets the next step
   spawn. The CLI blocks the event loop inside `spawnSync`, so `yieldToSignal` turns
   the loop over on a 5 ms timer and lets libuv deliver the pending SIGTERM before the

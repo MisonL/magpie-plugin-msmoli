@@ -3298,6 +3298,7 @@ function maskSpaced(s, letters, frameValues = true) {
     // name, and the path's own components are written names with no digit
     // among them — the terminal keeps the line, and this reading does too)
     if (folderPath(hp) && !/[0-9]/.test(ht) && rest.length > 0 && rest.every((w) => /^[a-z]{2,}$/.test(w.replace(/[^A-Za-z0-9]+$/g, "")))) continue
+    if (rest.some(folderTree) || folderFused(hf + keyText)) continue
     out.push(s.slice(from, at(head)), hf, maskToken(keyText), tailP)
     // the mask ends at the last piece it kept; a word after a middot that the
     // run read past is text, and stays as written ("… · 4 次")
@@ -3365,6 +3366,47 @@ const wordyCamel = (r) => {
   return /^[a-z]*$/.test(r.replace(/[A-Z][a-z]{2,}/g, ""))
 }
 
+// a name a person wrote: a word, a camel run of words, such a name with a year
+// glued on, or a bare year on its own
+const folderName = (g) =>
+  /^\d{1,4}$/.test(g) ||
+  /^[a-z]{3,}$/.test(g) ||
+  wordyCamel(g) ||
+  (/^[A-Za-z]+$/.test(g) && (g.match(/[A-Z]/g) ?? []).length <= 2 && /[a-z]{3,}/.test(g) && /[aeiouy]/i.test(g) && !/[^aeiouy]{4,}/i.test(g)) ||
+  (() => {
+    const m = /^([A-Za-z]+)(\d{1,4})$/.exec(g)
+    return m !== null && wordyCamel(m[1])
+  })()
+// a folder tree: every slash component one of those names, a bare year included. A
+// component carrying a digit inside it is key material ("K7MDENG", "version1",
+// "AbCdEfGh123456"), so a slashed secret never reads this way. Unlike the terminal's
+// version this one does not hold a numeral-led tree back, because declining a
+// reading here is not the end of the question: the word pass still reads the value
+// on its own and masks it ("2024/SomeFolderName" and "key=2024/SomeFolderName" stay
+// masked on all six doors), while the join readings mask whatever they glue round
+// it, which is what made the card eat a field's name and the next word with it.
+// The terminal asks the same question of its framed join (bin/sync.mjs'
+// folderTree); the card asks it of the body its own readers produced, glue and
+// all (folderFused below).
+const folderTree = (b) => {
+  const segs = b.split("/").filter((g) => g !== "")
+  return segs.length >= 2 && segs.every(folderName)
+}
+// the same tree as a reader sees it: one may glue the field's name in front of the
+// path ("token:MyDirectory/SomeFolderName2024") or leave the sentence's word
+// stuck behind it ("MyDirectory/SomeFolderName2024end"), and the tree under that
+// glue is still the tree
+const folderFused = (b) => {
+  const x = b.replace(/^[^A-Za-z0-9/]+/, "").replace(/[^A-Za-z0-9/]+$/, "")
+  if (folderTree(x)) return true
+  for (let k = 1; k < x.length; k += 1) {
+    if (!/[A-Z]/.test(x[k]) || !/^[A-Za-z][A-Za-z0-9_]*[:：=＝;，、]?$/.test(x.slice(0, k))) continue
+    if (folderTree(x.slice(k))) return true
+  }
+  const tailRun = (/[a-z]+$/.exec(x)?.[0] ?? "").length
+  for (let m = 2; m <= tailRun; m += 1) if (folderTree(x.slice(0, x.length - m))) return true
+  return false
+}
 // a folder path is a path, not a key cut by slashes: every component reads as
 // a written name (a year-like numeral, a camel run of words, or a plain
 // lowercase word). A component carrying a digit inside a name fails the test,
@@ -7037,6 +7079,7 @@ function maskCut(s, letters) {
     // the mask is the key's characters alone; the separators it was cut by
     // stay inside it, as in the run reading
     const spanned = run.map((x) => x[0]).join("").replace(/[·•∙‧・⋅]/g, "")
+    if (folderFused(spanned)) continue
     out.push(s.slice(from, at(i)), maskToken(spanned))
     from = end(j)
     i = j

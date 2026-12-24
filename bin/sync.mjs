@@ -1755,6 +1755,31 @@ const wordyCamel = (r) => {
   if (humps.length < 2 || !humps.every((h) => /[aeiouy]/i.test(h))) return false
   return /^[a-z]*$/.test(r.replace(/[A-Z][a-z]{2,}/g, ""))
 }
+// a name a person wrote: a word, a camel run of words, such a name with a year
+// glued on, or a bare year on its own
+const folderName = (g) =>
+  /^\d{1,4}$/.test(g) ||
+  /^[a-z]{3,}$/.test(g) ||
+  wordyCamel(g) ||
+  (/^[A-Za-z]+$/.test(g) && (g.match(/[A-Z]/g) ?? []).length <= 2 && /[a-z]{3,}/.test(g) && /[aeiouy]/i.test(g) && !/[^aeiouy]{4,}/i.test(g)) ||
+  (() => {
+    const m = /^([A-Za-z]+)(\d{1,4})$/.exec(g)
+    return m !== null && wordyCamel(m[1])
+  })()
+// a folder tree: every slash component a written name, and the tree opening with a
+// name rather than a numeral — "MyDirectory/SomeFolderName2024" is a folder, while
+// "2024/SomeFolderName" is the shape a key cut after its first group has. What is
+// no name: a component carrying a digit inside it ("K7MDENG", "version1"), which
+// is what a slashed secret's pieces look like, so one never reads this way.
+// The card asks this of a wider set of bodies (index.mjs' folderTree, folderFused):
+// there a declined reading is still asked by the word pass, which masks the value
+// alone, so its tree test need not hold a numeral back; here the framed join is the
+// only reader for "key=2024/SomeFolderName", and dropping the test would print that
+// value whole (measured: arg handed it back unchanged).
+const folderTree = (b) => {
+  const segs = b.split("/").filter((g) => g !== "")
+  return segs.length >= 2 && /^[A-Za-z]/.test(segs[0]) && segs.every(folderName)
+}
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // one word, and something in it looks like a key
 // slashUuid is a UUID whose line was wrapped inside one of its groups and the
@@ -6042,7 +6067,9 @@ function joinFramed(s) {
       }
       if (stopHere) break
     }
-    if (best) {
+    // a run of written names across a slash is a folder the walk walked through,
+    // not one key cut at its slashes
+    if (best && !folderTree(s.slice(words[i].at + headAt, bestEnd))) {
       const startAt = words[i].at + headAt
       // a word of nothing but punctuation after the run is the frame's
       // ("(ghp_…7890 )"), not the key's: maskCut pops that word and prints it

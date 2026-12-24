@@ -23489,3 +23489,76 @@ test("a folder path behind a list mark does not take the sentence's word as its 
     }
   }
 })
+
+test("a folder tree is kept whole on both doors, behind a label or beside a word", () => {
+  // "access_key_id: MyDirectory/SomeFolderName2024" names a folder, not a key cut
+  // at its slashes, yet the terminal walked the framed join across the slash and
+  // read the two names as one thirty-character body ("access_key_id: MyDi…2024")
+  // while the card kept the line. The card over-masked the same tree the other
+  // way whenever a reader glued something onto it: the field's name in front
+  // ("token:MyDirectory/SomeFolderName2024" -> "toke…2024") or the sentence's word
+  // behind ("MyDirectory/SomeFolderName2024end" -> "MyDirectory/Some…4end").
+  // Both doors now ask one folder question (folderTree, and folderFused for the
+  // body a reader glued): every slash component a name a person wrote — a word, a
+  // camel run of words, such a name with a year glued on, or a bare year. What no
+  // name is: a component carrying a digit inside it ("K7MDENG", "version1",
+  // "AbCdEfGh123456"), which is how a slashed secret's pieces look, so one keeps
+  // its reading. A value the tree rule declines to join is still asked by the word
+  // pass on its own, which is why "2024/SomeFolderName" — the shape the slash
+  // contract has always called a cut — stays masked, and masked to the same width
+  // on both doors.
+  const kept = [
+    "MyDirectory/SomeFolderName2024",
+    "MyDirectory/SomeFolderName2024,",
+    "MyDirectory/SomeFolderName2024 end",
+    "MyDirectory/SomeFolderName2024/Notes",
+    "access_key_id: MyDirectory/SomeFolderName2024",
+    "access_key_id: MyDirectory/SomeFolderName2024,",
+    "token: MyDirectory/SomeFolderName2024",
+    "token: MyDirectory/SomeFolderName2024,",
+    "token: MyDirectory/SomeFolderName2024 end",
+    "Bearer MyDirectory/SomeFolderName2024",
+    "Documents/Projects",
+    "src/components",
+  ]
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // what the tree rule must not swallow: a slashed cut secret whose components are
+  // no written names, and a slashed value that opens with a numeral
+  const masked = [
+    ["token=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "token=wJal…EKEY"],
+    ["token: wJalrXUtnFEMI/K7MDENG", "token: wJal…DENG"],
+    ["SomeFolderName/K7MDENG", "Some…DENG"],
+    ["q19jry150l16/SomeLongDirName", "q19j…Name"],
+    ["version1/AbCdEfGh123456", "vers…3456"],
+    ["2024/SomeFolderName", "2024…Name"],
+    ["key=2024/SomeFolderName", "key=2024…Name"],
+    ["token: 2024/SomeFolderName", "token: 2024…Name"],
+    ["token: 2024/SomeFolderName end", "token: 2024…Name end"],
+    ["TOKEN: 2024/SomeFolderName end", "TOKEN: 2024…Name end"],
+    ["密钥：2024/SomeFolderName end", "密钥：2024…Name end"],
+    ["token=AbCd1234EfGh5678 /IjKl9012MnOp", "token=AbCd…MnOp"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
