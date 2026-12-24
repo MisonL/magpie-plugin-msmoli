@@ -2651,6 +2651,12 @@ function maskSpaced(s, letters, frameValues = true) {
           }
           continue
         }
+        // (a slash-led piece with three or more components of four letters is
+        // a directory tree, not a wrapped key's tail: its slashes are what
+        // joined the words, and read away they left one lowercase run that
+        // said key — "Bearer /home/user/docs" masked whole on the card while
+        // the terminal kept it, as its own PATHY guards do)
+        if (/^[\\/]/.test(x) && x.split(/[\\/]/).filter((g) => g.length >= 4).length >= 3) break
         // the slash glued to the next word is the same cut (a wrapped line
         // breaks right before it): "…EfGh /56XyZ9" is one value, and the
         // slashes are the key's own

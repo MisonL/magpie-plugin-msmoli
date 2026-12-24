@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's eighth batch, first part: a directory path behind a
+  word is kept on the card as the terminal keeps it. The card's spaced-run
+  reading joins a slash-led piece to the word in front of it, because a key
+  wrapped at a line width breaks right before its slash ("…EfGh /56XyZ9"), and a
+  directory tree is the same spelling: "Bearer /home/user/docs" lost its slashes
+  inside the join and the lowercase run left over read as a key, so the card
+  masked a path whole ("Bear…docs") on all three of its tails while both
+  terminal readers kept it as written. A slash-led piece with three or more
+  components of four letters is a path and ends the run there, which is what the
+  terminal's own PATHY guards already say. A wrapped secret's piece carries
+  digits and fails the count, so "token=AbCd1234EfGh5678 /IjKl9012MnOp" and
+  "token=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" mask on every door as before.
+  Measured with tools/parity-corpus.mjs over the 2244 shapes (792 secrets):
+  card over-masks went 4 -> 1 and kept-alike 1259 -> 1262; card, terminal and
+  both-door leaks (0 / 0 / 3), the terminal's 4 over-masks and the 279 spans are
+  unchanged. The one shape left is "token、2024/SomeFolderName end", where three
+  card readings each take the path plus the word behind it, so the guard belongs
+  at the card's mask-writing points rather than in one reading — recorded as the
+  batch's open item rather than patched reader by reader.
+
 - The round-31 parity sweep's seventh batch, third part: a credential label is
   evidence for the value behind it. 129 shapes still printed a secret whole —
   128 on both doors ("token: q19jry150l16" and its families, 62 shapes;

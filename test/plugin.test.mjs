@@ -23393,3 +23393,51 @@ test("a credential label is evidence for a short key value on both doors", () =>
     }
   }
 })
+
+test("a directory path behind a word is kept on the card as the terminal keeps it", () => {
+  // the spaced-run reading joins a slash-led piece to what stands in front of
+  // it, because a key wrapped at a line width breaks right before its slash
+  // ("…EfGh /56XyZ9"). A directory tree is the same spelling and a different
+  // thing: "Bearer /home/user/docs" read as one lowercase run once its slashes
+  // were taken away, and the card masked a path the terminal kept.
+  const kept = [
+    "Bearer /home/user/docs",
+    "Bearer /home/user/docs end",
+    "Bearer /home/user/docs,",
+    "token: /home/user/docs",
+    "key=/var/log/app/nginx.conf",
+    "token、/home/user/docs",
+    "key=/home/u1/x",
+    "Bearer /etc/passwd",
+  ]
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a value whose slashed piece carries digits is still the key's: the wrap is
+  // read as one secret on every door, path or not
+  const masked = [
+    ["token=AbCd1234EfGh5678 /IjKl9012MnOp", "token=AbCd…MnOp"],
+    ["token=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "token=wJal…EKEY"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
