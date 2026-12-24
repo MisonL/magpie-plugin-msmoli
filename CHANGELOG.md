@@ -8,6 +8,36 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's eleventh batch: a card run that opens on a field's name
+  masks the value, not the name. "token: AbCdEfGh1234IjKlMnOp" is a name, its mark, a
+  blank and a value, and the card's joined run read the three as one key cut in pieces:
+  it spent the mask's four leading characters on the name and printed "toke…MnOp" where
+  every terminal door already printed "token: AbCd…MnOp". The same shape behind an
+  all-capital name ("TOKEN: xoxb-123456789012-abcdef" printed "TOKE…cdef") came from the
+  other spaced reader, whose label guard only recognised a lower-case name. Both now read
+  it the way the pinned policy says: a name that ends in a frame mark, or is an ordinary
+  capitalised word, stands outside the mask, while a head carrying key material joins.
+  Measured on the 2244-shape grid: 15 shapes come to six-door agreement and 14 more move
+  to the card's correct side (they now disagree with the terminal, which is the next
+  batch's work), SPAN 198 -> 194, masked-alike 762 -> 763, and three shapes surface as
+  CLI-OVER because the card stopped agreeing with the terminal's over-mask. The leak side
+  is unmoved: CARD-LEAK 0, CLI-LEAK 0, CARD-OVER 0, BOTH-LEAK 3, one whole secret of the
+  792 secret shapes on each door. Two guards were tried and dropped as measured inert:
+  asking the value to look like a key on its own, and asking the name to carry no digit,
+  both of which left the grid and a prose probe unchanged.
+- The parity grid's own accounting, so its numbers name work rather than blanks. The card
+  trims a line on its three display paths and not on `maskAll`, so a line whose label
+  opens with blanks is reported as four identical strings plus two with the indent kept:
+  102 shapes were counted as a card self-disagreement and 101 of the SPANs were the same
+  blanks seen sideways. The grid now says which is which ("maskAll alone, display doors
+  agree: 102", "101 of them differ only by a label's leading blanks") and prints the
+  intra-side count split by side, with `--only card` and `--only cli` listing one side's
+  self-disagreement alone. No masking behaviour changed and no class count moved.
+- The gate's own comment arithmetic: it described a full Linux run as "1352 passing and
+  2 skipped" against a 1355-test suite, one short of the 1353 the CI log reports
+  (`test (24)`, run 51624058990). Corrected alongside this batch's floor, so the margin it
+  argues for is the margin it has.
+
 - The round-31 parity sweep's tenth batch, second part: one of our own masks keeps a field's
   glued name out of it. "token:AbCd…MnOp," is a line this tool wrote a moment ago — name
   outside, value masked — and the pass that looks for a key a display cut in two read it

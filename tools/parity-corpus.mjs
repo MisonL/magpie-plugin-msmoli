@@ -17,6 +17,8 @@
 //   node tools/parity-corpus.mjs              counts, grouped by family
 //   node tools/parity-corpus.mjs --list 20    the biggest families, with outputs
 //   node tools/parity-corpus.mjs --only span  one kind only
+//   node tools/parity-corpus.mjs --list 20 --only cli
+//                                             only the terminal's self-disagreement
 //
 // Every value carries an intent, because "the secret survived" and "the path
 // survived" are opposite findings. LEAK means a door handed a secret back whole
@@ -157,23 +159,36 @@ const shapes = () => {
 // is not a parity question, it is the card reading itself twice.
 //
 // The display paths trim the line and maskAll does not, so a shape whose only
-// difference is leading or trailing blanks is the card's own design and not a
-// disagreement about masking. Those are counted apart from the real ones.
+// difference is blanks is the card's own design, not a disagreement about
+// masking. That is counted apart from the real ones, and counted twice: the
+// plain trim-only number, and how much of it is only the label's own leading
+// indentation with the other three card doors printing one string. Measured on
+// today's doors, all 102 trim-only shapes are of that kind and come from the one
+// label that opens with blanks ("  token: "), which is why the second number is
+// worth printing: a shape the card trims on three doors is not work, and a shape
+// where the display doors stop agreeing with each other is.
+const blankOnly = (side, group) => {
+  if (side !== "card") return false
+  const display = new Set([group.card, group.host, group.name])
+  return display.size === 1 && new Set(Object.values(group)).size === 2
+}
 const intraSide = (rows) => {
   const bad = []
   let trimOnly = 0
+  let blank = 0
   for (const r of rows) {
     for (const [side, group] of [["card", r.card], ["cli", r.cli]]) {
       const variants = [...new Set(Object.values(group))]
       if (variants.length < 2) continue
       if (variants.every((s) => s.trim() === variants[0].trim())) {
         trimOnly += 1
+        if (blankOnly(side, group)) blank += 1
         continue
       }
       bad.push({ ...r, side, variants })
     }
   }
-  return { bad, trimOnly }
+  return { bad, trimOnly, blank }
 }
 
 const classify = (r) => {
@@ -233,9 +248,20 @@ const report = (rows, list, only) => {
     "kept-alike",
   ]
   console.log(`shapes ${rows.length}: ${LABELS.length} labels x ${VALUES.length} values x ${TAILS.length} tails`)
+  // the same leading blanks that split the card's own doors also stop six doors
+  // from being "alike", so a shape can sit in SPAN for nothing but indentation.
+  // Counted here because the SPAN number is otherwise read as masking work; the
+  // class itself is left alone -- a real span whose doors also differ by blanks
+  // stays a span, this only says how many are nothing but blanks.
+  const spanRows = by.get("SPAN") || []
+  const spanBlank = spanRows.filter((r) => {
+    const outs = Object.values(doors(r))
+    return new Set(outs).size > 1 && new Set(outs.map((s) => s.replace(/^ +/, ""))).size === 1
+  }).length
   for (const kind of order) {
     const hits = by.get(kind) || []
     console.log(`${kind.padEnd(13)} ${String(hits.length).padStart(5)}`)
+    if (kind === "SPAN" && spanBlank) console.log(`              ${String(spanBlank).padStart(5)} of them differ only by a label's leading blanks`)
     if (list > 0 && hits.length && (only === "" || only === kind.toLowerCase())) {
       families(hits, only === "" ? Math.min(list, 6) : list)
     }
@@ -252,10 +278,14 @@ const report = (rows, list, only) => {
   const cliHoles = secrets.filter((r) => anyKeeps(r.cli, r)).length
   const shared = secrets.filter((r) => keepsWhole(r)).length
   console.log(`secret shapes ${secrets.length}: card prints one whole ${cardHoles}, terminal prints one whole ${cliHoles}, both ${shared}`)
-  const { bad, trimOnly } = intraSide(rows)
-  console.log(`intra-card trim-only ${trimOnly}`)
-  console.log(`intra-side real     ${bad.length}`)
-  for (const b of bad.slice(0, list)) {
+  const { bad, trimOnly, blank } = intraSide(rows)
+  console.log(`intra-card trim-only ${trimOnly} (maskAll alone, display doors agree: ${blank})`)
+  // a side that disagrees with itself, listed by side: --only card and --only cli
+  // pick one of the two, the same way --only span picks one class above
+  const cardBad = bad.filter((b) => b.side === "card").length
+  console.log(`intra-side real     ${bad.length} (card ${cardBad}, terminal ${bad.length - cardBad})`)
+  const shown = only === "card" || only === "cli" ? bad.filter((b) => b.side === only) : bad
+  for (const b of shown.slice(0, list)) {
     console.log(`  ${b.side}: ${JSON.stringify(b.line)} -> ${JSON.stringify(b.variants)}`)
   }
 }

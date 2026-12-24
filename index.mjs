@@ -3299,6 +3299,21 @@ function maskSpaced(s, letters, frameValues = true) {
     // among them — the terminal keeps the line, and this reading does too)
     if (folderPath(hp) && !/[0-9]/.test(ht) && rest.length > 0 && rest.every((w) => /^[a-z]{2,}$/.test(w.replace(/[^A-Za-z0-9]+$/g, "")))) continue
     if (rest.some(folderTree) || folderFused(hf + keyText)) continue
+    // a run that opens on a field's mark, or on an ordinary word, is not one key
+    // cut into pieces: the name is the sentence's and the mask belongs to the
+    // value behind it. Joining them spent the mask's four leading characters on
+    // the name and printed "toke…MnOp" for "token: AbCdEfGh1234IjKlMnOp" and
+    // "Bear…DENG" for "Bearer wJalrXUtnFEMI/K7MDENG", which is where the two
+    // doors disagreed. A head carrying key material ("AbCd1234Ef" beside its
+    // second half) is neither of those two shapes and still joins.
+    const headNamed = head === i && rest.length > 0 &&
+      (/[A-Za-z][A-Za-z0-9_-]*[:：=]+$/.test(hp) || /^[A-Z][a-z]{2,}$/.test(hp.replace(/[:：=]+$/, "")))
+    if (headNamed) {
+      out.push(s.slice(from, at(i + 1)), maskToken(rest.join("").replace(/^-+/, "")), tailP)
+      from = whole ? end(j) : end(head + Math.max(rest.length, 0))
+      i = j
+      continue
+    }
     out.push(s.slice(from, at(head)), hf, maskToken(keyText), tailP)
     // the mask ends at the last piece it kept; a word after a middot that the
     // run read past is text, and stays as written ("… · 4 次")
@@ -4675,13 +4690,15 @@ const sepSpacedCut = (s, letters) => {
   // acceptance asks every cell the same question: a cell is key material on
   // its own, or short material carrying a digit
   const cellKey = (w) => !CELL_CONST.test(w) && (sideKey(w) || (w.length >= 2 && /\d/.test(w) && !isKeyWord(w, letters)))
-  // a run whose head carries a mark glued to a word of plain lower-case
-  // letters is a sentence's or a list's, not a cut's ("akia: \"AKIAIOSF…\"",
+  // a run whose head carries a mark glued to a word of plain letters is a
+  // sentence's or a list's, not a cut's ("akia: \"AKIAIOSF…\"",
   // "(\"sk-preset\", \"sk-foreign\")"): the label keeps its own shape and the
-  // value behind it is read by the per-word pass (round-30 corpus sweep)
+  // value behind it is read by the per-word pass (round-30 corpus sweep). The
+  // name is a name written in any case — "TOKEN: xoxb-…" is the same frame, and
+  // the caps form was joined into the mask and printed "TOKE…cdef" (round-31)
   const gluedHead = (w) => {
     const core = coreOf(w)
-    return (w.match(MARK_TAIL) || [""])[0].length > 0 && /^[a-z][a-z0-9_-]*$/.test(core.c)
+    return (w.match(MARK_TAIL) || [""])[0].length > 0 && /^[A-Za-z][A-Za-z0-9_-]*$/.test(core.c)
   }
   // two vendor fronts are two values ("sk-preset" beside "sk-foreign", two
   // "ghp_" tokens in a list), never one key cut once: joining them wrote one

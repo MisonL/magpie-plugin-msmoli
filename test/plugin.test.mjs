@@ -23672,3 +23672,54 @@ test("one of our own masks keeps a field's glued name out of it", () => {
     }
   }
 })
+
+test("a name standing in front of a blank-separated frame is not the value's head", () => {
+  // "token: AbCdEfGh1234IjKlMnOp" is a name, its mark, a blank and a value. The
+  // card's joined run read the three as one key cut in pieces and spent the
+  // mask's four leading characters on the name: "toke…MnOp". The pinned policy
+  // (a field's own name stays outside the mask of the value it names) says the
+  // mask begins where the value begins, which is what the terminal already
+  // printed for every one of these shapes.
+  const rows = [
+    ["token: AbCdEfGh1234IjKlMnOp", "token: AbCd…MnOp"],
+    ["token: AbCdEfGh1234IjKlMnOp end", "token: AbCd…MnOp end"],
+    ["api_key: AbCdEfGh1234IjKlMnOp", "api_key: AbCd…MnOp"],
+    ["api_key: AbCdEfGh1234IjKlMnOp end", "api_key: AbCd…MnOp end"],
+    ["secret: AbCdEfGh1234IjKlMnOp", "secret: AbCd…MnOp"],
+    ["secret: AbCdEfGh1234IjKlMnOp end", "secret: AbCd…MnOp end"],
+    ["access_key_id: AbCdEfGh1234IjKlMnOp", "access_key_id: AbCd…MnOp"],
+    ["access_key_id: AbCdEfGh1234IjKlMnOp end", "access_key_id: AbCd…MnOp end"],
+    ["TOKEN: AKIAIOSFODNN7EX,", "TOKEN: AKIA…N7EX,"],
+    ["TOKEN: xoxb-123456789012-abcdef", "TOKEN: xoxb…cdef"],
+    ["TOKEN: xoxb-123456789012-abcdef end", "TOKEN: xoxb…cdef end"],
+    ["Bearer wJalrXUtnFEMI/K7MDENG", "Bearer wJal…DENG"],
+    ["Bearer wJalrXUtnFEMI/K7MDENG end", "Bearer wJal…DENG end"],
+    ["Bearer AbCdEfGh1234IjKlMnOp", "Bearer AbCd…MnOp"],
+    ["Bearer AbCdEfGh1234IjKlMnOp end", "Bearer AbCd…MnOp end"],
+  ]
+  for (const [v, want] of rows) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // and the guard's other side: a run whose first piece carries the value's own
+  // key material still joins, and an ordinary word behind a frame is no key
+  for (const [v, want] of [
+    ["note: abcdefghijklmnopqrst", "note: abcdefghijklmnopqrst"],
+    ["error: ms-QaZx1357•9bDf2468•aE1c", "error: ms-Q…aE1c"],
+  ]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})
