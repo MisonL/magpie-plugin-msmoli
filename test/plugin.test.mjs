@@ -23613,3 +23613,62 @@ test("a folded span masks the value, not the mark the page wrote behind it", () 
     assert.equal(new Set(outs).size, 1, `${JSON.stringify(v)} -> ${JSON.stringify(outs)}`)
   }
 })
+
+test("one of our own masks keeps a field's glued name out of it", () => {
+  // "token:AbCd…MnOp," is what this tool wrote a moment ago: the name outside,
+  // the value masked. The pass that looks for a key a display cut in two read
+  // that line again, saw an ellipsis with key material either side, took the
+  // field's name into the mask and printed "toke…MnOp,". Its guards for our own
+  // mask all wanted four characters in front of the ellipsis and nothing else,
+  // so every frame that glues a name to the value fell through — an ASCII ":" or
+  // "=", a full-width one, a name written in CJK.
+  const kept = [
+    "token:AbCd…MnOp,",
+    "token=AbCd…MnOp,",
+    "token：AbCd…MnOp,",
+    "token＝AbCd…MnOp,",
+    "token；AbCd…MnOp,",
+    "token，AbCd…MnOp,",
+    "token（AbCd…MnOp,",
+    "密钥：AbCd…MnOp,",
+    "access_token=wJal…EKEY&page=2",
+    "secret:AbCd…12==",
+  ]
+  for (const line of kept) {
+    for (const [tag, out] of [["arg", arg(line)], ["scrub", scrub(line)]]) {
+      assert.equal(out, line, `${tag}: ${JSON.stringify(line)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // the same line reached from the whole value: the name stands outside the mask
+  // on all six doors
+  const masked = [
+    ["token：AbCdEfGh1234IjKlMnOp,", "token：AbCd…MnOp,"],
+    ["token＝AbCdEfGh1234IjKlMnOp,", "token＝AbCd…MnOp,"],
+    ["token；AbCdEfGh1234IjKlMnOp,", "token；AbCd…MnOp,"],
+    ["token，AbCdEfGh1234IjKlMnOp,", "token，AbCd…MnOp,"],
+    ["token（AbCdEfGh1234IjKlMnOp,", "token（AbCd…MnOp,"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // and what that pass exists for: a key a display cut in two keeps being read,
+  // because the halves there are the screen's — eight characters in front of the
+  // mark, not the four this tool writes
+  for (const [v, want] of [
+    ["AKIAIOSF…MPLE", "AKIA…MPLE"],
+    ["key=AKIAIOSF…MPLE", "key=AKIA…MPLE"],
+  ]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

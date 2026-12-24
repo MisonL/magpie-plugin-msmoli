@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's tenth batch, second part: one of our own masks keeps a field's
+  glued name out of it. "token:AbCd…MnOp," is a line this tool wrote a moment ago — name
+  outside, value masked — and the pass that looks for a key a display cut in two read it
+  again, saw an ellipsis with key material either side, took the field's name into the mask
+  and printed "toke…MnOp,". It has guards for exactly that case, but each wanted four
+  characters in front of the ellipsis and nothing else, so every frame that glues a name to
+  the value fell through: an ASCII ":" or "=", a full-width one, a name written in CJK. A
+  name in any script now passes the guard, while a screen's own cut ("AKIAIOSF…MPLE", eight
+  in front) stays that pass's business. Measured on the 2244-shape grid: the terminal's two
+  doors stop disagreeing with each other on 5 of the remaining 11 shapes (SPAN 203 -> 198,
+  masked-alike 757 -> 762, kept-alike 1281 unchanged), and the leak side is unmoved:
+  CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3, one whole secret of the 792 secret shapes on each
+  door. Six shapes are left and all six are the label rather than the tail: "token、" behind
+  a list mark (the card masks the stretch from the name on, pinned since the seventh batch)
+  and "密钥：" (a CJK name the terminal's frame reader does not recognise at all). Those two
+  need a ruling on whether a field's name belongs inside a mask, not another guard.
+
 - The round-31 parity sweep's tenth batch, first part: the terminal's fold masks the value,
   not the mark the sentence wrote behind it. "token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY,"
   came off the `arg` door as "token：wJal…KEY," where every other reader shows four of the

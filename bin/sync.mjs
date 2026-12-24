@@ -4063,6 +4063,12 @@ const cutMid = (text) => {
     // this tool's own mask is one to four key characters either side, and its
     // word is left alone
     if (/^[A-Za-z0-9]{4}…[A-Za-z0-9]{1,4}$/.test(word.replace(/^[^A-Za-z0-9]+/, "").replace(/[^A-Za-z0-9]+$/, ""))) return word
+    // ...and when a field's name stands glued in front of that mask: the name is
+    // written in any script and the mark is whichever one the page used
+    // ("token:AbCd…MnOp", "token＝AbCd…MnOp", "密钥：AbCd…MnOp"). Reading the pair
+    // again as a display cut took the name into the mask and printed "toke…MnOp"
+    const namedCut = word.replace(/[^A-Za-z0-9…]+$/, "")
+    if (/^[\p{L}\p{N}_]{2,24}[=:：＝;；,，、（(\[][A-Za-z0-9]{4}…[A-Za-z0-9]{1,4}$/u.test(namedCut)) return word
     // ...also when the mask stands as a path's segment: "/keys/AbCd…12==" is
     // a value this tool already wrote, and reading it again took the folders
     // into the mask ("/keys…12==")
