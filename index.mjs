@@ -3293,6 +3293,11 @@ function maskSpaced(s, letters, frameValues = true) {
     // letter-only body a key's floor is asked of ("Bearer xoxb-1234567890"
     // stays masked) — round-31 parity sweep, the recorded P3
     if (head > i && labelHead && frontLed(ht) && !/\d/.test(keyText) && !frontedValueKey(keyText)) continue
+    // (a folder path is no key head: "token、2024/SomeFolderName end" only read
+    // as a key once the sentence's word behind the path was glued to its last
+    // name, and the path's own components are written names with no digit
+    // among them — the terminal keeps the line, and this reading does too)
+    if (folderPath(hp) && !/[0-9]/.test(ht) && rest.length > 0 && rest.every((w) => /^[a-z]{2,}$/.test(w.replace(/[^A-Za-z0-9]+$/g, "")))) continue
     out.push(s.slice(from, at(head)), hf, maskToken(keyText), tailP)
     // the mask ends at the last piece it kept; a word after a middot that the
     // run read past is text, and stays as written ("… · 4 次")
@@ -3358,6 +3363,16 @@ const wordyCamel = (r) => {
   const humps = r.match(/[A-Z][a-z]{2,}/g) ?? []
   if (humps.length < 2 || !humps.every((h) => /[aeiouy]/i.test(h))) return false
   return /^[a-z]*$/.test(r.replace(/[A-Z][a-z]{2,}/g, ""))
+}
+
+// a folder path is a path, not a key cut by slashes: every component reads as
+// a written name (a year-like numeral, a camel run of words, or a plain
+// lowercase word). A component carrying a digit inside a name fails the test,
+// so a slashed secret ("wJalrXUtnFEMI/K7MDENG/bPxRfi…") keeps its reading.
+const folderPath = (b) => {
+  if (!b.includes("/")) return false
+  const segs = b.split("/").filter((g) => g !== "")
+  return segs.length >= 2 && segs.every((g) => /^\d{1,4}$/.test(g) || wordyCamel(g) || /^[a-z]{3,}$/.test(g))
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 // slashUuid is a UUID whose line was wrapped inside one of its groups and the
@@ -6986,7 +7001,7 @@ function maskCut(s, letters) {
         pairMix = run.filter((y) => /[a-z]/.test(y[0]) && /[A-Z]/.test(y[0]) && !/^[A-Z][a-z]{2,}/.test(y[0])).length
         shortMix = pairMix > 0 && run.some((y) => y[0].length <= 12 && /[a-z]/.test(y[0]) && /[A-Z]/.test(y[0]))
       }
-      if (whole || flips >= 2 || (pairMix >= 2 && shortMix)) {
+      if (!folderPath(body) && (whole || flips >= 2 || (pairMix >= 2 && shortMix))) {
         j = k
         mixed = whole || flips >= 2
       }

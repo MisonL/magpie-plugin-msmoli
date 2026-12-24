@@ -23441,3 +23441,51 @@ test("a directory path behind a word is kept on the card as the terminal keeps i
     }
   }
 })
+test("a folder path behind a list mark does not take the sentence's word as its body", () => {
+  // "token、2024/SomeFolderName end" carries a folder path, not a key: the
+  // card's slash-join read the path's mixed-case name as a key body and glued
+  // the sentence's word behind it onto the tail ("2024/Some…eend"), while the
+  // terminal kept the line. A path whose components are all written names —
+  // a year-like numeral, a camel run of words, a plain lowercase word — is no
+  // key on either reader, and its word behind the path is no tail.
+  const kept = [
+    "token、2024/SomeFolderName end",
+    "token、2024/SomeFolderName end end",
+    "token、2024/SomeFolderName docs",
+  ]
+  for (const v of kept) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // with no label the same folder body is still masked by the label-free rule,
+  // and the card now stops where the terminal stops instead of taking the word
+  const masked = [
+    ["2024/SomeFolderName end", "2024…Name end"],
+    ["密钥：2024/SomeFolderName end", "密钥：2024…Name end"],
+    ["token: 2024/SomeFolderName", "token: 2024…Name"],
+    ["token=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY", "token=wJal…EKEY"],
+    ["token=AbCd1234EfGh5678 /IjKl9012MnOp", "token=AbCd…MnOp"],
+    ["token：q19jry150l16", "token：q19j…0l16"],
+    ["token、tkx5y0cs2vrn4bpsktexha", "token、tkx5…exha"],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

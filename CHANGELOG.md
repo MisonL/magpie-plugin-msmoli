@@ -8,6 +8,26 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's eighth batch, second part: "token、2024/SomeFolderName
+  end" is kept whole on the card, as the terminal keeps it. The card read the
+  folder path behind the list mark as a key body in two readings: the spaced-run
+  reading glued the sentence's word behind the path onto its last name
+  ("2024/SomeFolderNameend") and masked from the word in front, and the cut
+  reader joined the path's mixed-case name as a whole on its own. Both now ask
+  the same question first (folderPath): a slash path whose components are all
+  written names — a year-like numeral, a camel run of words, or a plain
+  lowercase word, no digit inside a name — is a path, not a key cut by its
+  slashes; a wrapped secret's slashed pieces carry digits and fail the test
+  ("token=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" masks as before). Measured
+  with tools/parity-corpus.mjs over the 2244 shapes (792 secrets): card
+  over-masks went 1 -> 0 and kept-alike 1262 -> 1263, and two shapes that both
+  doors already masked now stop where the terminal stops ("2024/SomeFolderName
+  end" and the same behind "密钥：" print "2024…Name end" on every door instead
+  of the card's "2024/Some…eend"), so masked-alike 695 -> 697 and spans
+  279 -> 277. Leaks (0 / 0 / 3), the terminal's 4 over-masks and every other
+  family are unchanged. One plugin test pins the shape and its controls; the
+  per-file floor follows (805).
+
 - The round-31 parity sweep's eighth batch, first part: a directory path behind a
   word is kept on the card as the terminal keeps it. The card's spaced-run
   reading joins a slash-led piece to the word in front of it, because a key
