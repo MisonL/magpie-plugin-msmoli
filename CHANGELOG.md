@@ -8,6 +8,23 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- A signal that lands while a step's child is running no longer lets the next step
+  spawn. The CLI blocks the event loop inside `spawnSync`, so `yieldToSignal` turns
+  the loop over on a 5 ms timer and lets libuv deliver the pending SIGTERM before the
+  plan continues. A timer callback resumes its `await` synchronously inside the loop's
+  timer phase, and when the machine had already spent those 5 ms by the time the loop
+  turned, poll — where signal callbacks are delivered — never ran: a `--force` pair
+  logged the account back in and only then answered 143 (measured 2026-12-24, on a
+  loaded Mac: `a SIGTERM with stdout already closed exits 143 and does not run the
+  next step` went red with both steps in the fake launcher's call log, and the same
+  case failed 1 of 3 runs in isolation). The pump now takes the timer and then a
+  `setImmediate`, which runs in the check phase, after poll. Pinned by a test that
+  forces the order rather than waiting for it: send ourselves a SIGTERM inside a
+  blocking `spawnSync`, schedule the pump, spin past its 5 ms, and read the flag the
+  await sees. That test is red on the old pump every time (`got=0`) and green on the
+  new one, under both node and bun; it declines on Windows, whose skip allowance
+  therefore moves 9 -> 10 and the passing floor's margin 13 -> 14.
+
 - The round-31 parity sweep's eighth batch, second part: "token、2024/SomeFolderName
   end" is kept whole on the card, as the terminal keeps it. The card read the
   folder path behind the list mark as a key body in two readings: the spaced-run

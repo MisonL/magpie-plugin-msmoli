@@ -10975,6 +10975,37 @@ test("a SIGTERM with stdout already closed exits 143 and does not run the next s
   }
 })
 
+test("the signal pump lets a pending SIGTERM run before the plan resumes", async (t) => {
+  // yieldToSignal waits on a 5 ms timer so a TERM that landed inside a
+  // blocking spawnSync gets its handler run before the next step spawns. On a
+  // loaded machine the loop can reach its timer phase with the timer already
+  // due: the timer callback then resumes the plan synchronously inside that
+  // phase, and poll — where libuv delivers signal callbacks — never ran, so
+  // the --force pair went on to the login before the 143 (measured 2026-12-24:
+  // the suite went red under load with both steps in the fake's call log, and
+  // the isolated case failed 1 of 3 on the same Mac). This test forces that
+  // order instead of hoping for it: the signal is sent to ourselves while the
+  // loop is blocked in spawnSync, the pump timer is scheduled, and the thread
+  // spins past its 5 ms before the loop turns again.
+  if (process.platform === "win32") return t.skip("sending SIGTERM to the parent needs a POSIX shell")
+  const href = new URL("../bin/sync.mjs", import.meta.url).href
+  const script = [
+    `import { spawnSync } from "node:child_process"`,
+    `import { yieldToSignal } from ${JSON.stringify(href)}`,
+    `let got = 0`,
+    `process.on("SIGTERM", () => { got = 143 })`,
+    `spawnSync("sh", ["-c", "kill -TERM $PPID"])`,
+    `const p = yieldToSignal()`,
+    `const end = Date.now() + 30`,
+    `while (Date.now() < end) {}`,
+    `await p`,
+    `process.stdout.write("got=" + got)`,
+  ].join("\n")
+  const r = spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 20_000 })
+  assert.equal(r.status, 0, `the probe child failed: ${r.stderr}`)
+  assert.equal(r.stdout, "got=143", `the pump resumed before the pending signal's handler ran: ${JSON.stringify(r.stdout)}`)
+})
+
 test("a SIGTERM after a step wrote says --status can prove what happened", { timeout: 40_000 }, async (t) => {
   // spawnSync blocks the loop, so a TERM lands only after the child exits —
   // and the child may have written the store before that (the fake does).

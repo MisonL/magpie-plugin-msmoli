@@ -5,9 +5,9 @@
 // first two holes (a per-file floor one below the count, a skip allowance
 // nobody spent) were both here, and neither was covered by a test.
 
-// Today's suite is 1351 tests: all of them run on a case-folding volume, and
+// Today's suite is 1352 tests: all of them run on a case-folding volume, and
 // two case-folding checks skip by design on a case-sensitive one (Linux CI),
-// so a full run there is 1349 passing and 2 skipped. The floor leaves room
+// so a full run there is 1350 passing and 2 skipped. The floor leaves room
 // for a legitimate consolidation while still catching a vanished
 // plugin or sync file.
 // The count is what the runner reports present — passing plus skipped — because
@@ -20,12 +20,12 @@ import { readFileSync } from "node:fs"
 import { builtinModules } from "node:module"
 import { posix } from "node:path"
 
-export const MIN_TESTS = 1351
+export const MIN_TESTS = 1352
 // Present is not the same as run. Counting skips as present is right for a
 // conditional skip, and wrong for a file whose tests were all switched to
 // `skip`: measured, three stub files of 580/359/7 skipped tests beside the two
 // probes printed "every mode passed" with 0 passing on Node 24. So the floor
-// has a second, passing-only bound: today's 1351 minus a margin wider than any
+// has a second, passing-only bound: today's 1352 minus a margin wider than any
 // one run's legitimate skips — a Windows node run spends 13 (9 in
 // test/sync.test.mjs, 4 in test/plugin.test.mjs, the POSIX-only fixtures) and
 // Bun on Windows 10, so a 9-test margin failed a green Windows suite.
@@ -48,7 +48,7 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // mode passed" at 762 — the line-ending, trailing-whitespace and indentation
 // checks had silently gone, and the publish went out on a suite missing a
 // file's worth of guards. So each file is also run on its own and held to a
-// floor of its own. The numbers are today's counts (805 / 516 / 8 / 22); keep them
+// floor of its own. The numbers are today's counts (805 / 517 / 8 / 22); keep them
 // current the way MIN_TESTS is. Each count is passing plus skipped, for the
 // same reason the global floor is — but a blanket skip allowance is exactly
 // the hole this gate had: a per-file `pass` floor one below the count let any
@@ -60,13 +60,13 @@ export const FILES = ["test/plugin.test.mjs", "test/sync.test.mjs", "test/style.
 // a short list of critical tests is required by name — a skipped or renamed
 // one fails the gate no matter what the counts say.
 export const SKIP_ROOM = {
-  // win32: the named pipe, the three SIGTERM checks (a POSIX shell and signal),
+  // win32: the named pipe, the four SIGTERM checks (a POSIX shell and signal),
   // the mode-000 folder (chmod is a no-op on NTFS, so the fixture stays
   // readable and the test declines), the two symlink checks (a symlinked
   // script and a second spelling of a path), which need a privilege the
   // runner may not have, and the two launcher-script checks (their fake
   // magpie is a shell script, which CreateProcess cannot run)
-  "test/sync.test.mjs": { linux: 2, win32: 9 },
+  "test/sync.test.mjs": { linux: 2, win32: 10 },
   // the two mkfifo checks and the mode-000 file (chmod is a no-op on NTFS, so
   // the fixture stays readable and the test declines), and the socket check
   // (a unix socket at a filesystem path does not exist there)
@@ -93,7 +93,7 @@ export const MUST_RUN = {
 }
 export const PER_FILE = [
   { file: "test/plugin.test.mjs", min: 805 },
-  { file: "test/sync.test.mjs", min: 516 },
+  { file: "test/sync.test.mjs", min: 517 },
   { file: "test/style.test.mjs", min: 8 },
   // the gate's own parsers are as load-bearing as the suite they guard: a
   // gate.test.mjs trimmed or switched to skips must not publish either

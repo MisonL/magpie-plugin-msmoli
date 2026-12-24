@@ -7478,8 +7478,14 @@ export function scrub(out, ...secrets) {
 // loop during the pump, and an unref'd timer let Node exit with the run
 // half-finished (measured: the first pump printed nothing after the logout
 // and left exit 0). Five milliseconds of ref'd timer cannot hold a process
-// that wants to end.
-const yieldToSignal = () => new Promise((r) => setTimeout(r, 5))
+// that wants to end. The timer alone still has a hole: a timer callback resumes
+// its await synchronously inside the timers phase, and when the machine was
+// slow enough that the 5 ms were already spent by the time the loop turned,
+// poll — where libuv delivers signal callbacks — never ran and the next step
+// spawned with the TERM still pending (measured 2026-12-24: the SIGTERM pair
+// test went red with the login in the fake's call log). The immediate after
+// the timer comes in the check phase, after poll, and closes it.
+export const yieldToSignal = () => new Promise((r) => setTimeout(() => setImmediate(r), 5))
 
 async function run(cmds, bin, { dryRun, log, spawn = spawnSync, timeout = 120_000, between = null, stamp = null, binStamp = null }) {
   for (let i = 0; i < cmds.length; i++) {
