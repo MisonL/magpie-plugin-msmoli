@@ -23723,3 +23723,52 @@ test("a name standing in front of a blank-separated frame is not the value's hea
     }
   }
 })
+
+test("the terminal leaves a field's name outside the mask it writes", () => {
+  // The card reads "TOKEN: AKIAIOSFODNN7EXAMPLE" as a name, its mark and a value,
+  // and masks from the value. The terminal's own readers joined the three and
+  // spent the mask's four leading characters on the name: "TOKE…MPLE". Three
+  // paths did it: the spaced run readers, which joined a capitalised name to the
+  // value behind its mark, and the mark cut, which knew only a semicolon as a
+  // label mark. A name whose mark hangs off a blank ("TOKEN =AKIA…") is a fourth
+  // shape still open: its halves reach the reader with the blank already gone.
+  const rows = [
+    ["TOKEN: AKIAIOSFODNN7EXAMPLE", "TOKEN: AKIA…MPLE"],
+    ["TOKEN: AKIAIOSFODNN7EXAMPLE end", "TOKEN: AKIA…MPLE end"],
+    ["TOKEN: AKIAIOSFODNN7EX", "TOKEN: AKIA…N7EX"],
+    ["TOKEN: AKIAIOSFODNN7EX end", "TOKEN: AKIA…N7EX end"],
+    ["TOKEN: sk_live_AbCdEfGh1234", "TOKEN: sk_l…1234"],
+    ["TOKEN: sk_live_AbCdEfGh1234 end", "TOKEN: sk_l…1234 end"],
+    ["TOKEN: sk_live_AbCdEfGh1234,", "TOKEN: sk_l…1234,"],
+    ["TOKEN: ghp_AbCdEfGhIjKl", "TOKEN: ghp_…IjKl"],
+    ["TOKEN: ghp_AbCdEfGhIjKl end", "TOKEN: ghp_…IjKl end"],
+    ["TOKEN: ghp_AbCdEfGhIjKl,", "TOKEN: ghp_…IjKl,"],
+    ["token=AbCdEfGh1234IjKlMnOp,", "token=AbCd…MnOp,"],
+  ]
+  for (const [v, want] of rows) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // the same frame spelled with the blank in front of the mark reaches the split
+  // readers after that blank was folded away, so the two terminal doors cannot be
+  // pinned against the card here -- but they are pinned against each other. Either
+  // door's name test going missing makes it eat the name and disagree with its own
+  // side, which is what the parity grid counts as an intra-side real shape.
+  for (const [v, want] of [
+    ["TOKEN =AKIAIOSFODNN7EXAMPLE", "TOKEN=AKIA…MPLE"],
+    ["TOKEN =AKIAIOSFODNN7EXAMPLE end", "TOKEN=AKIA…MPLE end"],
+    ["TOKEN =AKIAIOSFODNN7EXAMPLE,", "TOKEN=AKIA…MPLE,"],
+  ]) {
+    for (const [tag, out] of [["arg", arg(v)], ["scrub", scrub(v)]]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

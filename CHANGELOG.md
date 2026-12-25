@@ -8,6 +8,36 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's twelfth batch: the terminal leaves a field's name outside
+  the mask it writes. "TOKEN: AKIAIOSFODNN7EXAMPLE" came out "TOKE…MPLE" from the argument
+  and the scrub alike, while the card and the pinned policy ("a field's own name stays
+  outside the mask of the value it names") print the name and mask the value. Three of the
+  terminal's spaced readings joined a capitalised name to the value behind its mark: the
+  run reader that pairs a chain of cells, the pair reader that joins the two words either
+  side of a spaced mark, and the character-cut reader whose head test only knew a lower-case
+  name. The glued spelling "token=AbCdEfGh1234IjKlMnOp," was the mark cut's, which recognised
+  a semicolon as a label mark and no other, and the split-hunk path that masks a hunk whole
+  took the name with it in both the argument's walk and the scrub's line reader. A name is
+  now a name under one bound everywhere it is asked: two to eight capital letters, its mark,
+  and behind the mark a piece long enough to be the value on its own. The bound is what keeps
+  a real cut joined -- "AKIAIOSFOD: NN7EXAMP: LE" is a key in three groups, and an early
+  version of this change peeled its first group as a name and printed eight characters of the
+  key in the clear; the pinned case that caught it is "a key cut into colon groups with a
+  slash or base64 padding is masked whole". Measured on the 2244-shape grid: SPAN 194 -> 180,
+  masked-alike 763 -> 777, kept-alike 1281 -> 1284, CLI-OVER 3 -> 0, and the leak side
+  unmoved: CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3, one whole secret of the 792 secret shapes on
+  each door, with the terminal's self-disagreement still at 6. Still open in this family: a
+  name whose mark hangs off a blank ("TOKEN =sk_live_…") reaches the split reader with the
+  blank already gone, so the terminal prints "TOKEN=…" where the card prints "TOKEN =…", and
+  three of its shapes still take the name into the mask.
+- The two terminal doors are also pinned against each other on the spelling whose
+  blank ("TOKEN =AKIA…") the split readers fold away: the card keeps it and the
+  terminal cannot, so that shape is agreed between `arg` and `scrub` rather than
+  across all six. Without that second binding, each door's own name test could go
+  missing and only the parity grid would notice (measured: the terminal's
+  self-disagreement 6 -> 9).
+
+
 - The round-31 parity sweep's eleventh batch: a card run that opens on a field's name
   masks the value, not the name. "token: AbCdEfGh1234IjKlMnOp" is a name, its mark, a
   blank and a value, and the card's joined run read the three as one key cut in pieces:

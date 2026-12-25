@@ -3389,6 +3389,7 @@ const capsRun = (s) => {
     // three characters is a key's piece too ("AKI AIO SFO …" is a key cut
     // into threes); the join still has to be long enough to be one, so a
     // sentence of two capitals is not read
+    if (/[:：=＝]$/.test(head)) continue
     if (!/^[A-Z0-9]{3,}$/.test(head.replace(TAIL, "")) || !/[A-Z0-9]/.test(head)) continue
     let j = i
     let body = head.replace(TAIL, "")
@@ -4419,6 +4420,16 @@ const sepSpacedCutCli = (text) => {
     const core = coreOf(w)
     return (w.match(MARK_TAIL) || [""])[0].length > 0 && /^[a-z][a-z0-9_-]*$/.test(core.c)
   }
+  // a name in capitals is a name when it is short and the piece behind the mark
+  // is long enough to be the whole value: "TOKEN: AKIAIOSFODNN7EXAMPLE" names a
+  // key. A cut's first group ("AKIAIOSFOD: NN7EXAMP: LE") is ten characters of
+  // the key's own body beside a ten-character second group, and refusing that
+  // join printed eight characters of the key in the clear
+  const capsName = (w, rest) => {
+    const core = coreOf(w)
+    const tail = rest.map((x) => x.replace(/[^A-Za-z0-9+/=_-]/g, "")).filter((x) => x.length >= 12 && !x.includes("…"))
+    return (w.match(MARK_TAIL) || [""])[0].length > 0 && /^[A-Z]{2,8}$/.test(core.c) && tail.length > 0
+  }
   // two vendor fronts are two values ("sk-preset" beside "sk-foreign", two
   // "ghp_" tokens in a list), never one key cut once: joining them wrote one
   // mask over a list. A real cut carries the front once, at its head.
@@ -4533,6 +4544,7 @@ const sepSpacedCutCli = (text) => {
         if (
           body.length >= 16 &&
           !gluedHead(words[i][0]) &&
+          !capsName(words[i][0], parts.slice(1)) &&
           !twoFronts(parts[0], parts[1] ?? "") &&
           (!quoted || quotedRunOk(parts, body)) &&
           (parts.every(cellKey) || cutPair) &&
@@ -4565,7 +4577,7 @@ const sepSpacedCutCli = (text) => {
     const gap = text.slice(words[i].index + a.length - ca.trail, words[k].index + cb.lead)
     if (!spacedQ(gap)) continue
     if (/^[A-Z][a-z]{2,}/.test(A) && /^[A-Z][a-z]{2,}/.test(B)) continue
-    if (gluedHead(a)) continue
+    if (gluedHead(a) || capsName(a, [B])) continue
     const joined = A + B
     if (joined.length < 16 || !sideKey(A) || !sideKey(B)) continue
     if (twoFronts(A, B)) continue
@@ -5178,7 +5190,15 @@ function argInner(v, allowGrid) {
     let out = ""
     let at = 0
     for (const h of splits) {
-      out += arg(raw.slice(at, h.from)) + mask(h.body.replace(/\s+/g, ""))
+      // a frame's name glued to its value by the mark is the copy's, not the
+      // cut's first piece: the value behind the mark is asked whether it is a
+      // key on its own, and two halves of one cut ("AKIAIOSFOD: NN7EXAMP: LE")
+      // answer no, so they keep joining
+      const named = /^([A-Za-z][A-Za-z0-9_-]*\s*[:：=＝])([\s\S]*)$/.exec(h.body)
+      const rest = named ? named[2].replace(/\s+/g, "") : ""
+      if (named && rest.length >= 12 && !rest.includes("…")) {
+        out += arg(raw.slice(at, h.from)) + named[1] + mask(rest)
+      } else out += arg(raw.slice(at, h.from)) + mask(h.body.replace(/\s+/g, ""))
       at = h.to
     }
     return out + arg(raw.slice(at))
@@ -5500,7 +5520,7 @@ function markCut(s) {
     // raise the vowel share over the run's own floor - so the whole value went
     // out on the terminal while the card masked it.
     // a semicolon reads as a label mark: the value after it is asked alone
-    const markAt = !(vinside || led || vendorCap || vendorLed) && piece.match(/^[A-Za-z]{2,24};+/)
+    const markAt = !(vinside || led || vendorCap || vendorLed) && piece.match(/^[A-Za-z]{2,24}[;:：=＝]+/)
     const namePeel = markAt && (() => {
       const inner = piece.slice(markAt[0].length).replace(MARK_CUT_ALL, "")
       if (inner.length < 12 || inner.includes("…") || !isKey(inner)) return null
@@ -7458,7 +7478,15 @@ export function scrub(out, ...secrets) {
     let leaked = false
     for (let i = 0; i + 8 <= b.length; i += 1) if (c.includes(b.slice(i, i + 8))) { leaked = true; break }
     if (cut !== s && !leaked && cut.endsWith(s.slice(split.pre.length + split.body.length))) s = cut
-    else s = split.pre + mask(split.body.replace(/\s+/g, "")) + split.post
+    else {
+      // the frame's own name stays outside the mask, under the same bound as
+      // the argument's reading: a short capitalised name with a value of its own
+      // behind the mark, never a cut's first group
+      const named = /^([A-Z]{2,8}\s*[:：=＝])([\s\S]*)$/.exec(split.body)
+      const rest = named ? named[2].replace(/\s+/g, "") : ""
+      if (named && rest.length >= 12 && !rest.includes("…")) s = split.pre + named[1] + mask(rest) + split.post
+      else s = split.pre + mask(split.body.replace(/\s+/g, "")) + split.post
+    }
   }
 
   // a uniform grid is masked before maskCut: maskCut's tiny-run reading takes
