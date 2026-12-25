@@ -172,7 +172,7 @@ test("a summary cut before its own total is no count", () => {
 test("a short or unreadable file names its floor", () => {
   const short = fileVerdict({ passed: 620, skipped: 0, present: 620 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(short.length, 1)
-  assert.match(short[0], /620 tests .* floor of 810/)
+  assert.match(short[0], /620 tests .* floor of 811/)
   const unread = fileVerdict({ passed: NaN, skipped: 0, present: NaN }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(unread.length, 1)
   assert.match(unread[0], /no test count/)
@@ -195,7 +195,7 @@ test("the floors and the named files stay in step", () => {
   // and an entry without a file would spawn a missing path
   assert.deepEqual(FILES.slice().sort(), PER_FILE.map((e) => e.file).sort())
   // the per-file floors count what the suite's total is made of
-  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1357)
+  assert.equal(PER_FILE.reduce((n, e) => n + e.min, 0), 1358)
   assert.equal(MIN_TESTS <= PER_FILE.reduce((n, e) => n + e.min, 0), true)
   assert.equal(MIN_PASS < MIN_TESTS, true)
   // the passing floor's margin has to cover any one run's legitimate skips:
@@ -284,10 +284,10 @@ test("a file that grew past its floor fails until the floor follows", () => {
   // The floor only caught shrinkage: at 758 against 748 the gate passed, and
   // the ten-test margin stayed room for a deletion nobody would notice. A
   // legitimate addition raises the entry in the same change.
-  const grown = fileVerdict({ passed: 811, skipped: 0, present: 811 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
+  const grown = fileVerdict({ passed: 812, skipped: 0, present: 812 }, entry("test/plugin.test.mjs"), "darwin", ranAll)
   assert.equal(grown.length, 1)
   assert.match(grown[0], /grew and PER_FILE was not updated/)
-  assert.deepEqual(fileVerdict({ passed: 810, skipped: 0, present: 810 }, entry("test/plugin.test.mjs"), "darwin", ranAll), [])
+  assert.deepEqual(fileVerdict({ passed: 811, skipped: 0, present: 811 }, entry("test/plugin.test.mjs"), "darwin", ranAll), [])
 })
 
 test("a packed file that imports a module the tarball does not carry fails the pack", () => {

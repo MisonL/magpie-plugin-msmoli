@@ -23772,3 +23772,46 @@ test("the terminal leaves a field's name outside the mask it writes", () => {
     }
   }
 })
+
+test("the word a sentence wrote behind a key stays out of the mask", () => {
+  // "token: wJalrXUtnFEMI/K7MDENG end" is a key and the sentence's word. Both of
+  // the card's run readers joined the two and masked the pair, so the mask's four
+  // trailing characters came from "end" and the key's own tail was never shown:
+  // "token: wJal…Gend", where the terminal and every other door print
+  // "token: wJal…DENG end".
+  for (const [v, want] of [
+    ["token: wJalrXUtnFEMI/K7MDENG end", "token: wJal…DENG end"],
+    ["TOKEN: wJalrXUtnFEMI/K7MDENG end", "TOKEN: wJal…DENG end"],
+    ["api_key: wJalrXUtnFEMI/K7MDENG end", "api_key: wJal…DENG end"],
+    ["secret: wJalrXUtnFEMI/K7MDENG end", "secret: wJal…DENG end"],
+    ["access_key_id: wJalrXUtnFEMI/K7MDENG end", "access_key_id: wJal…DENG end"],
+  ]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+      ["arg", arg(v)],
+      ["scrub", scrub(v)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // the bound's other side: a key's own last group is not the sentence's word, and
+  // a name that reads as prose is never a key's tail
+  for (const [v, want] of [
+    ["token: AKIAIOSF ODNN7EXA MPLE", "token: AKIA…MPLE"],
+    ["token=ghp_AbCdEfGhIjKl see", "token=ghp_…IjKl see"],
+    ["Rebecca Deborah Bradford", "Rebecca Deborah Bradford"],
+    // the bound's cost, pinned so widening it is a decision and not an accident: a
+    // prose word longer than six letters is still inside this reading's body
+    ["token: wJalrXUtnFEMI/K7MDENG explanation", "token: wJal…tion"],
+  ]) {
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+    ]) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+})

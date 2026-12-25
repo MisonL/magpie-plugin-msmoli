@@ -8,6 +8,28 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's thirteenth batch: the word a sentence wrote behind a key
+  stays out of the mask. "token: wJalrXUtnFEMI/K7MDENG end" is a key and the sentence's
+  own word, and both of the card's run readers joined the two before masking, so the
+  mask's four trailing characters came from "end" and the key's own tail never appeared:
+  "token: wJal…Gend" against "token: wJal…DENG end" on every other door, and
+  "2024/SomeFolderName end" printed "2024…eend" beside the folder's name cut short. The
+  tail is now asked as a word, not as the end of a joined string: two to six plain
+  lower-case letters, with a body in front of it long enough to be a key on its own. The
+  bound matters in both directions — a key's own last group ("AKIAIOSF ODNN7EXA MPLE")
+  carries capitals and stays inside the mask, and a name longer than six letters
+  ("Rebecca Deborah Bradford") is prose the reader never calls a key. Measured on the
+  2244-shape grid: SPAN 180 -> 175, masked-alike 777 -> 782, five shapes come to six-door
+  agreement and three more move to the card's correct side without reaching it, and the
+  leak side is unmoved: CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3, one whole secret of the 792
+  secret shapes on each door, CLI-OVER 0, and the terminal's self-disagreement still at 6.
+  The reading lives at one site: an identical peel first went into the spaced run
+  reader too, and the grid, the suite and a prose probe all came back byte-identical
+  without it, so it was dropped rather than kept as insurance. A second probe is what
+  kept the two bounds: widening the tail class to any length and dropping the body floor
+  peeled "9012" out of "password: XyZ123456789012 authentication" and printed it whole.
+
+
 - The round-31 parity sweep's twelfth batch: the terminal leaves a field's name outside
   the mask it writes. "TOKEN: AKIAIOSFODNN7EXAMPLE" came out "TOKE…MPLE" from the argument
   and the scrub alike, while the card and the pinned policy ("a field's own name stays

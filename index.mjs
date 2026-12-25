@@ -1436,6 +1436,20 @@ function aliasOf(id, dir, label) {
   return ""
 }
 
+// proseTailWord answers whether the run's last word is the sentence's rather than
+// the key's own tail: plain lower-case letters, two to six of them, and the body in
+// front of it already long enough to be a key. Gluing such a word in took the key's
+// own last characters out of what the mask shows: "wJalrXUtnFEMI/K7MDENG end"
+// printed "wJal…Gend", and "2024/SomeFolderName end" printed the glued tail.
+// The two bounds are what the reading costs and what it risks: a longer prose word
+// stays glued today ("wJalrXUtnFEMI/K7MDENG explanation" prints "wJal…tion"), and
+// dropping either bound peeled words that a wrapped key ends with, printing them in
+// the clear (measured: "XyZ123456789012 authentication" gave back "9012").
+const proseTailWord = (w, bodyLength) => {
+  const core = w.replace(/[^A-Za-z0-9]+$/g, "")
+  return bodyLength - core.length >= 12 && /^[a-z]{2,6}$/.test(core) ? core : null
+}
+
 // maskToken hides all but the ends of a token, for messages that mention one.
 // The log is magpie's own, but a token has no business in it whole.
 const maskToken = (token) =>
@@ -7097,6 +7111,13 @@ function maskCut(s, letters) {
     // stay inside it, as in the run reading
     const spanned = run.map((x) => x[0]).join("").replace(/[·•∙‧・⋅]/g, "")
     if (folderFused(spanned)) continue
+    const pu = run.length > 1 ? proseTailWord(run[run.length - 1][0], spanned.length) : null
+    if (pu) {
+      out.push(s.slice(from, at(i)), maskToken(spanned.slice(0, spanned.length - pu.length)))
+      from = end(j - 1)
+      i = j
+      continue
+    }
     out.push(s.slice(from, at(i)), maskToken(spanned))
     from = end(j)
     i = j
