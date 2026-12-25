@@ -8,6 +8,137 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's fourteenth batch: the folder path a quote frame holds stays
+  whole. `"api_key":"MyDirectory/SomeFolderName2024"` is the same statement as
+  `api_key: MyDirectory/SomeFolderName2024`, which both doors keep, but every reader that
+  judges a word whole saw a quote where the tree's first name starts, declined the folder
+  question and masked the member: the card printed `"api_…2024"`, spending one of the mask's
+  four characters on the field's own underscore, and the terminal printed `"api…024"`,
+  spending two on the frame's quotes. The frame's punctuation now comes off before the tree
+  is asked (`framedFolder`), so a member, an object, an assignment and a flag read the way the
+  bare label does: `"api_key":"…path…"`, `{"api_key":"…path…"}`, `api_key="…path…"`,
+  `--api-key="…path…"`, `payload={"api_key":"…path…"}`, `'api_key':'…path…'` and
+  `"api_key":\`…path…\`` all stay as typed on all six doors. Four sites carry the rule — the
+  card's `maskKeys`, the terminal's `show()` flag arm, its `argWords` assignment branch and its
+  word pass — and three more were dropped once measured inert: a branch that asked the tree
+  question of a value whose frame was already off, a `maskSpaced` clause, and a redundant term in
+  the assignment branch's own condition. Re-adding the three together, or each one alone, leaves
+  this batch's case green and the grid and the frame stage byte-identical. Pulling each kept site
+  out once is caught, though not each by the same surface: the card's word pass moves CARD-OVER
+  0 -> 3, kept-alike 1287 -> 1284 and the frame stage back to kept 387 with divergent 219 (a
+  frame row counts as kept only where both doors agree, so either word site alone undoes the whole
+  move), and the terminal's word pass does the same with CLI-OVER 0 -> 3; the flag arm and the
+  assignment branch move no count on either surface — the grid holds no flag label and no glued
+  `name=` frame, and the frame stage neither — and are caught by this batch's case alone: without
+  the flag arm its flag row prints `--ap…024"`, and pulling the assignment branch's guard out
+  prints `api_key="MyD…024"` on the member row that guard protects (`toke…024"` on the glued row
+  is what asking that branch of the value rather than the cell does, two sentences on); and with
+  the name gate out, the case's card row prints `AKIAIOSFODNN7EXAMPLE="Notes/2024"` with its key whole.
+  The rule is asked only of a word that names itself (`framedMember`). Asked of a bare quoted
+  value it moved the mask onto the mark in front of it: `token:"…path…"` went from
+  `token:"MyD…024"` to `toke…024"`, spending the mask's leading characters on the field's own
+  name, which the pinned rule forbids (found in review, reproduced here, pinned both ways).
+  The name the frame reads has to be a name: `AKIAIOSFODNN7EXAMPLE="Notes/2024"` is a key with
+  a path behind it, and declining the word on the path alone sent the key out whole on all six
+  doors. `framedName` asks the same three questions the readers around it already ask of a
+  field name (`VENDOR`, `keyRun`, the key floor), and the case now pins seven such spellings
+  (found in review, reproduced here).
+  Measured on the 2244-shape grid: SPAN 175 -> 172, kept-alike 1284 -> 1287, masked-alike 782
+  unchanged, and the leak side unmoved (CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3, CLI-OVER 0,
+  CARD-OVER 0, one whole secret of the 792 secret shapes on each door before and after, the
+  terminal's self-disagreement still at 6). The grid walks one quoted label (`'"api_key":"'`) and
+  leaves the value bare behind every other one, so a member is all the frame it can spell: no
+  assignment, flag, single-quoted, CJK-marked or two-member frame is in it. The sweep now carries
+  a frame stage of its own for that
+  (`tools/parity-corpus.mjs`, and it is where the next batch of frame work reads its numbers):
+  816 shapes, 8 frames x 34 values x 3 tails, kept 387 -> 423, divergent 219 -> 153, and the one
+  the stage exists to watch — secrets whole on every door — 3 before and 3 after, out of 288
+  secret shapes. So the rule moved 36 shapes to being kept whole and settled 66 of the
+  disagreements without touching how many keys escape.
+  What the frame must not buy stays masked to the same width on all six doors, on the rows the
+  case pins: the numeral-led tree `"api_key":"2024/SomeFolderName"` (the shape a key cut after
+  its first group has), a component carrying a digit inside it (`q19jry150l16/…`, `version1/…`),
+  and a real key quoted as a value (`wJalrXUtnFEMI/K7MDENG`, `AKIA…`, a three-group `+/` run
+  ending in `==`). A two-group base64 run quoted as a value (`AbCd1234+/EfGh5678`) is not among
+  the pinned rows — the card keeps it whole there, a leak recorded in the Known issues below.
+  What the floors inside `treeBehind` are worth is stated honestly: taking the
+  numeral-led decline out of one copy or out of both moves nothing — grid, frame stage and this
+  case all unchanged (the frame stage walks `2024/SomeFolderName` in all eight frames), because
+  the readings that mask those shapes today catch them first — so it stays as the helper's
+  definition rather than a proven
+  guard, while the digit-inside-component decline does move 3 rows of the frame stage (its
+  removal settles them from divergent to masked-alike: 153 -> 150 and 240 -> 243). The
+  two-component floor is definitional — a quoted value with no slash is not a tree — and it
+  moves nothing either: with it out, the grid, the frame stage and direct one-component probes
+  (`{"token":"AbCdEfGh"}`, a sixteen- and a twenty-two-character run) print the same on the
+  two trees. Not because such values go unmasked — the runs do come out masked, `AbCd…MnOp`
+  and `tkx5…exha` on all six doors, and so does `api_key="SingleFolderName"` — but because
+  the readers that mask them are the key readers, not the frame rule, so the floor moves
+  them identically in or out.
+  Six of the case's rows pin doors that still part, and they are recorded rather than fixed: a
+  quoted value arriving as its own word differs by width (`"api_key": "MyDi…2024"` on the card
+  against `"MyD…024"` in the terminal), the card prints the frame's closing quote twice behind a
+  space (`token: "MyD…024""`), a numeral-led tree inside a frame stays masked on the terminal and
+  not on the card, and the last three — a comma, a second member or a bracket behind the frame —
+  are kept by the card while the terminal still masks the cell. The terminal's mask on those is
+  the one it had at 252835e; what this batch changed is that the card stopped masking them. Two
+  of the frame stage's eight frames are exactly those shapes with a key in the second member, and
+  its whole-secret count is 3 before and 3 after, so no door hands a key back in them.
+  The suite's existing 200 000-character punctuation case (`a pasted-back card keeps its mask
+  instead of masking around it`) caught a cost regression the first draft introduced: written as
+  `X+$`, peeling a word's trailing frame backtracks once per character of a run of marks. The peel
+  now finds the first and last word character by two linear scans (`frameCore`), and the cost of
+  the whole rule is at parity with the commit before it: the two 200 000-character lines this
+  batch's case walks (a title of `a!…!a` and a run of quotes) take 197–213 ms and 240–247 ms of
+  CPU here, both doors, against 197–204 ms and 235–245 ms at 252835e (two samples per tree on one
+  machine, the same order within their run-to-run drift). The new case pins that bound, and putting the
+  quadratic peel back reddens it at 89551 ms of CPU (measured here). Two arbitrary bounds tried
+  first (a length cap and a quote-presence bail) were dropped once the linear peel made them
+  unnecessary.
+
+### Known issues (carried to the next sweep batch, recorded here so they are not folklore)
+
+- The card prints a two-group base64 run whole where the terminal masks it:
+  `"api_key":"AbCd1234+/EfGh5678"` stays as typed on the card and prints `"api…5678"` in the
+  terminal. The card's run reader splits at `+/`, so each half is 8 characters and neither
+  reaches the 16-character run floor. The grid cannot see it (`VALUES` holds a three-group
+  run only), so the first move is adding that class there, then fixing the card.
+- A vendor token in the name position of an assignment, whose digit runs are followed by a
+  lower-case tail segment, is printed whole by the terminal while the card masks it:
+  `xoxb-123456789012-abcdef="Notes/Data"` stays as typed on `arg`/`scrub`
+  against `xoxb…Data"` on the card, and the same holds for `="Notes"`, `='Notes/Data'` and
+  `{"xoxb-…":"Notes/Data"}` (measured here, all six doors). A tail segment that carries a digit
+  (`aBcdEF1`, `abcdefgh1`) is masked, and a letters-only tail is masked only once it reaches the
+  run floor (15–16 characters: `aBcDeFgHiJkLmNoP`); letters-only tails below that — lower, upper
+  or mixed (`aBcDeFg`) — print whole on both trees (measured here and at 252835e). So the row
+  names the common spelling, and the class is wider than the probed shape, not narrower.
+  The terminal's readers do not ask
+  the left of the `=` when the right is a quoted value, and the frame rule is not what keeps it:
+  `framedName` already declines an `xoxb-` name through `VENDOR`, and the parent commit 252835e
+  prints the same shapes whole (measured). The corpus cannot see it — every grid label puts the
+  secret in the value position — so the first move of the next batch is a label family with the
+  secret on the name side, then the terminal's reading of the left of `=`.
+- A glued `name=value` spends mask characters on the field's own name on both doors:
+  `token=MyDirectory/SomeFolderName2024` prints `toke…2024` and `api_key=…` prints `api_…2024`,
+  against the rule that a field's name stays outside the mask of the value it names. The card's
+  reading of `token:"MyDirectory/SomeFolderName2024"` (`toke…2024"`) is pinned in this batch's
+  case as the wrong shape, not as the wanted one.
+- The frame stage walks eight frames and not the two this batch's rule also reaches:
+  there is no glued `token:"…"` frame and no `--flag="…"` frame in `FRAME_LABELS`, which is why
+  the flag arm and the assignment branch can be pulled out without moving a single count — for
+  the assignment guard both the replacement (asking it of the value) and the true removal leave
+  the grid and the frame stage byte-identical (measured), and the case catches each, and only
+  the case. Adding the two frames is the tool move that belongs with the next
+  frame batch, and it will move the stage's totals — they are quoted here as 816 shapes.
+- The frame's punctuation is still counted as a mask character in some shapes
+  (`--api-key="AKIAIOSFODNN7EXAMPLE"` prints `--ap…PLE"` on the terminal, where the frame's own
+  quote is inside the mask, against `--api-key="AKIA…MPLE"` on the card), and a whole JSON object
+  arriving as one word is masked end to end by the terminal while the card reads it member by
+  member.
+- `密钥：` as an attribute mark and `token、` as a list mark are the same question with no ruling
+  yet; the sixth batch's `toke…DENG` pin stands until that decision is made.
+- BOTH-LEAK 3 (the bare `K7MDENG` fragment) stays an accepted residual from the seventh batch.
+
 - The round-31 parity sweep's thirteenth batch: the word a sentence wrote behind a key
   stays out of the mask. "token: wJalrXUtnFEMI/K7MDENG end" is a key and the sentence's
   own word, and both of the card's run readers joined the two before masking, so the

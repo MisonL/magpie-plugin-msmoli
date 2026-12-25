@@ -23563,6 +23563,169 @@ test("a folder tree is kept whole on both doors, behind a label or beside a word
   }
 })
 
+test("the folder path a quote frame holds is kept whole on both doors", () => {
+  // '"api_key":"MyDirectory/SomeFolderName2024"' says the same thing as
+  // "api_key: MyDirectory/SomeFolderName2024", which both doors keep, but every
+  // reader that judges the word whole saw a quote where the tree's first name
+  // starts, declined the folder question, and masked the member: the card printed
+  // '"api_…2024"', spending a mask character on the field's own underscore, and the
+  // terminal printed '"api…024"', spending two on the frame's quotes. The frame's
+  // punctuation comes off before the tree is asked (framedFolder), so a member, an
+  // object, an assignment and a flag read the way the bare label does. A value that
+  // arrives as its own word is a different question: this door reads the mark glued in
+  // front of it first, so declining the value there moved the mask onto the name
+  // ('token:"MyDirectory/SomeFolderName2024"' -> 'toke…024"'), and the rule is asked of the
+  // self-named form
+  // only (framedMember).
+  const six = (v) => [
+    ["card", testables.cardText(v, "")],
+    ["host", testables.hostText(v)],
+    ["name", testables.nameText(v, "")],
+    ["maskAll", testables.maskAll(v, true)],
+    ["arg", arg(v)],
+    ["scrub", scrub(v)],
+  ]
+  const kept = [
+    '"api_key":"MyDirectory/SomeFolderName2024"',
+    '"api_key":"MyDirectory/SomeFolderName2024" end',
+    '"api_key":"MyDirectory/SomeFolderName2024",',
+    '"folder":"MyDirectory/SomeFolderName2024/Notes"',
+    '{"api_key":"MyDirectory/SomeFolderName2024"}',
+    '{"api_key": "Documents/Projects"}',
+    'api_key="MyDirectory/SomeFolderName2024"',
+    '--api-key="MyDirectory/SomeFolderName2024"',
+    'payload={"api_key":"MyDirectory/SomeFolderName2024"}',
+    "token: 'Documents/Projects'",
+    "'api_key':'MyDirectory/SomeFolderName2024'",
+    '"api_key":`MyDirectory/SomeFolderName2024`',
+  ]
+  for (const v of kept) {
+    for (const [tag, out] of six(v)) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // what the frame must not buy: a tree that opens on a numeral is the shape a key
+  // cut after its first group has, and a component carrying a digit inside it is key
+  // material. Those stay masked, and masked to the same width on all six doors — the
+  // last row is the one where "==" is the value's own padding, not a frame.
+  const masked = [
+    ['"api_key":"wJalrXUtnFEMI/K7MDENG"', '"api_key":"wJal…DENG"'],
+    ['"api_key":"AKIAIOSFODNN7EXAMPLE"', '"api_key":"AKIA…MPLE"'],
+    ['api_key="AKIAIOSFODNN7EXAMPLE"', 'api_key="AKIA…MPLE"'],
+    ['"api_key":"2024/SomeFolderName"', '"api_key":"2024…Name"'],
+    ['"api_key":"q19jry150l16/SomeLongDirName"', '"api_key":"q19j…Name"'],
+    ['"api_key":"version1/AbCdEfGh123456"', '"api_key":"vers…3456"'],
+    ['token: "wJalrXUtnFEMI/K7MDENG"', 'token: "wJal…DENG"'],
+    ['{"token":"AKIAIOSFODNN7EXAMPLE"}', '{"token":"AKIA…MPLE"}'],
+    ['--api-key="AbCd1234+/EfGh5678+/IjKl9012=="', '--api-key="AbCd…12=="'],
+  ]
+  for (const [v, want] of masked) {
+    for (const [tag, out] of six(v)) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // the name the frame reads has to be a name. "AKIAIOSFODNN7EXAMPLE="Notes/2024"" is a
+  // key with a path behind it, and asking the folder question of the path alone declined
+  // the word and sent the key out whole on all six doors (measured, batch 14 review).
+  const named = [
+    ['AKIAIOSFODNN7EXAMPLE="Notes/2024"', "AKIAIOSFODNN7EXAMPLE"],
+    ['ghp_AbCdEfGhIjKlMnOp="Notes/2024"', "ghp_AbCdEfGhIjKlMnOp"],
+    ['xoxb-123456789012-abcdef="Notes/2024"', "xoxb-123456789012-abcdef"],
+    ['"AKIAIOSFODNN7EXAMPLE":"Notes/2024"', "AKIAIOSFODNN7EXAMPLE"],
+    ['{"AKIAIOSFODNN7EXAMPLE":"Notes/2024"}', "AKIAIOSFODNN7EXAMPLE"],
+    ['--AKIAIOSFODNN7EXAMPLE="MyDirectory/SomeFolderName2024"', "AKIAIOSFODNN7EXAMPLE"],
+    ['sk-ant-api03-AbCdEfGhIjKlMnOp1234="Notes/2024"', "sk-ant-api03-AbCdEfGhIjKlMnOp1234"],
+  ]
+  for (const [v, key] of named) {
+    for (const [tag, out] of six(v)) {
+      assert.ok(!out.includes(key), `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // a mark glued in front of a quoted path is read before the frame is asked, so the
+  // name stays outside the mask on this door and the value alone is cut. The card's
+  // reading of the same cell ('toke…2024"') eats the name as it did before this batch,
+  // and the pinned rule says that is the wrong shape; it is batch 15's item 5, behind the
+  // card's two-group base64 hole, which is the one that leaks rather than over-masks.
+  for (const [v, want] of [
+    ['token:"MyDirectory/SomeFolderName2024"', 'token:"MyD…024"'],
+    ['token："MyDirectory/SomeFolderName2024"', 'token："MyD…2024"'],
+  ]) {
+    assert.equal(arg(v), want, `arg: ${JSON.stringify(v)} -> ${JSON.stringify(arg(v))}`)
+    assert.equal(scrub(v), want, `scrub: ${JSON.stringify(v)} -> ${JSON.stringify(scrub(v))}`)
+    // the card's reading of the same glued cell eats the name ('toke…2024"'), pinned here
+    // so the batch that closes it has to change this row
+    for (const [tag, out] of [
+      ["card", testables.cardText(v, "")],
+      ["host", testables.hostText(v)],
+      ["name", testables.nameText(v, "")],
+      ["maskAll", testables.maskAll(v, true)],
+    ]) {
+      assert.equal(out, 'toke…2024"', `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // where the two doors still part, pinned as they stand so the batch that closes one of
+  // them has to change this row: a quoted value that arrives as its own word is kept whole
+  // by the card and masked by the terminal (the last three rows are that family — a comma,
+  // a second member or a bracket behind the frame), the card prints the frame's closing
+  // quote twice behind a space, and a numeral-led tree inside a frame is the shape a cut
+  // key has. The terminal's mask on the last three is the one it had at 252835e; what this
+  // batch changed is that the card stopped masking them, so the pair is an over-mask on the
+  // terminal rather than the width difference it was. No door prints a key whole here: the
+  // frame stage's two pair frames walk this family, and its whole-secret count is 3 on the
+  // commit before this rule and 3 on this one, out of 288 secret shapes.
+  const split = [
+    [
+      '"api_key": "MyDirectory/SomeFolderName2024"',
+      ['"api_key": "MyDi…2024"', '"api_key": "MyDi…2024"', '"api_key": "MyDi…2024"', '"api_key": "MyDi…2024"', '"api_key": "MyD…024"', '"api_key": "MyD…024"'],
+    ],
+    [
+      'token: "MyDirectory/SomeFolderName2024"',
+      ['token: "MyD…024""', 'token: "MyD…024""', 'token: "MyD…024""', 'token: "MyD…024""', 'token: "MyD…024"', 'token: "MyD…024"'],
+    ],
+    [
+      '"path":"2024/SomeFolderName/Notes"',
+      ['"path":"2024/SomeFolderName/Notes"', '"path":"2024/SomeFolderName/Notes"', '"path":"2024/SomeFolderName/Notes"', '"path":"2024/SomeFolderName/Notes"', '"path":"2024…Name/Notes"', '"path":"2024…otes"'],
+    ],
+    [
+      '"api_key":"MyDirectory/SomeFolderName2024" end,',
+      ['"api_key":"MyDirectory/SomeFolderName2024" end,', '"api_key":"MyDirectory/SomeFolderName2024" end,', '"api_key":"MyDirectory/SomeFolderName2024" end,', '"api_key":"MyDirectory/SomeFolderName2024" end,', '"api…4end,', '"api…4end,'],
+    ],
+    [
+      '"api_key":"MyDirectory/SomeFolderName2024", "x":1',
+      ['"api_key":"MyDirectory/SomeFolderName2024", "x":1', '"api_key":"MyDirectory/SomeFolderName2024", "x":1', '"api_key":"MyDirectory/SomeFolderName2024", "x":1', '"api_key":"MyDirectory/SomeFolderName2024", "x":1', '"api…x":1', '"api…x":1'],
+    ],
+    [
+      '"api_key":"MyDirectory/SomeFolderName2024" (see notes)',
+      ['"api_key":"MyDirectory/SomeFolderName2024" (see notes)', '"api_key":"MyDirectory/SomeFolderName2024" (see notes)', '"api_key":"MyDirectory/SomeFolderName2024" (see notes)', '"api_key":"MyDirectory/SomeFolderName2024" (see notes)', '"api…otes)', '"api…otes)'],
+    ],
+  ]
+  for (const [v, want] of split) {
+    six(v).forEach(([tag, out], k) => {
+      assert.equal(out, want[k], `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    })
+  }
+  // the frame rule is asked of every word the passes walk, so its opening and closing
+  // peel is two linear scans rather than a trailing X+$ that backtracks once per
+  // character of a run of marks (measured: written that way, this very block spends
+  // 89 551 ms of CPU on the 200 000-character punctuation title, against the 4 000 ms
+  // bound below, where the linear peel costs about 200 ms). CPU time, not wall: the bound is the work.
+  for (const [name, line] of [
+    ["病态标点标题", "a" + "!".repeat(200_000) + "a"],
+    ["病态引号串", '"'.concat("!".repeat(200_000))],
+  ]) {
+    const t0 = process.cpuUsage()
+    testables.maskAll(line, true)
+    arg(line)
+    const spent = process.cpuUsage(t0)
+    const ms = (spent.user + spent.system) / 1000
+    // 4 000 ms rather than the punctuation case's 2 000: this block runs both doors,
+    // the quadratic peel lands here at 89 551 ms (over twenty times the bound) and the
+    // delivered peel at about 200 ms and about 245 ms, so the bound reddens the regression and
+    // still keeps a tenfold margin over the honest cost
+    assert.ok(ms < 4000, `${name} 耗时 ${Math.round(ms)}ms CPU`)
+  }
+})
+
 test("a folded span masks the value, not the mark the page wrote behind it", () => {
   // "token：wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY," — the terminal's fold read
   // the span, then masked it with the sentence's comma inside the body, so the

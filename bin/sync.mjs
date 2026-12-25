@@ -1688,7 +1688,10 @@ const show = (s) =>
       const ent = (ESC_TAIL.exec(w) ?? [""])[0]
       const core = ent ? w.slice(0, -ent.length) : w
       const upperVendor = isKey(core) && VENDOR.test(core) && core === core.toUpperCase()
-      const flag = core.startsWith("--") && core.includes("=") && isKey(core.slice(core.indexOf("=") + 1))
+      // a folder tree quoted as a flag's value is a path: the flag stays as typed. Asked
+      // of the value with its frame on, because isKey below reads the word as written.
+      const flagVal = core.slice(core.indexOf("=") + 1)
+      const flag = core.startsWith("--") && core.includes("=") && isKey(flagVal) && !framedFolder(flagVal)
       return upperVendor || flag ? mask(core) + ent : w
     })
     // the line and paragraph separators are line breaks to a terminal, as the
@@ -2470,6 +2473,70 @@ const namedList = (w) => {
   }
   if (!/^[\s,;:()[\]{}]*$/.test(w.slice(at))) return false
   return items.every((m) => namePiece(m[2]))
+}
+// framedFolder: a quoted folder path is a path somebody named, not a key the display
+// cut at its slashes. The quotes are the frame's, so the tree question is asked of the
+// value written inside them: '"api_key":"MyDirectory/SomeFolderName2024"' printed
+// "api_…2024" on the card and "api…024" in the terminal, while the same value behind
+// "api_key: " is kept whole. Like the terminal's folderTree this one declines a
+// numeral-led tree — "2024/SomeFolderName" is the shape a key cut after its first
+// group has, and the frame's quotes are no reason to call it a folder.
+const framedName = (n) => !VENDOR.test(n) && !keyRun(n) && !isKey(n, false)
+// the word without the punctuation that frames it: both ends are found by walking to the
+// first and the last character that can belong to the word, because a trailing run written
+// as [^word]+$ backtracks once per character of that run — measured: with the peel written
+// that way this batch's case spends 89551 ms of CPU on its punctuation title, against the
+// 4000 ms bound it asserts, where the same line costs about 200 ms with both doors run —
+// mask passes call this for every word.
+const frameCore = (w) => {
+  const open = /^[^A-Za-z0-9_'"`]*/.exec(w)[0].length
+  const close = /[A-Za-z0-9_'"`][^A-Za-z0-9_'"`]*$/.exec(w)
+  return close === null ? null : w.slice(open, close.index + 1)
+}
+const framedFolder = (w) => {
+  // the word's outer punctuation is the frame's, so a member reads the same whether it
+  // stands alone, inside an object, or behind a flag.
+  const core = frameCore(w)
+  if (core === null) return false
+  // the arms read a frame, not a dialect: the value's two quotes have to match each other
+  // (a backreference), the name's need not match them, and ":" and "=" are the same
+  // statement to a reader — "a":"v", 'a':`v` and a="v" all ask the tree question of v
+  const member = /^(?:(?<pf>[A-Za-z_][A-Za-z0-9_.-]*)=\{?)?["'`](?<n>[A-Za-z_][A-Za-z0-9_.-]*)["'`]\s*[:=]\s*(["'`])([^"'`\n]+)\3$/.exec(core)
+  if (member) {
+    // the name side is a field's name only if it is not itself key material:
+    // "AKIAIOSFODNN7EXAMPLE":"Notes/2024" is a key with a path behind it, and the
+    // readers around this one already say so ("the left of the ":" has to be a name,
+    // not the key's own first half"). Without this gate the frame rule declines the
+    // word and the key leaves whole on all six doors (measured, batch 14 review).
+    if (!framedName(member.groups.n) || (member.groups.pf && !framedName(member.groups.pf))) return false
+    return treeBehind(member[4])
+  }
+  const bare = /^(?:(?<pf>[A-Za-z_][A-Za-z0-9_.-]*)=\{?)?(["'`])([^"'`\n]+)\2$/.exec(core)
+  if (!bare) return false
+  // the same question of the name written in front of the frame: AKIAIOSFODNN7EXAMPLE="Notes/2024"
+  if (bare.groups.pf && !framedName(bare.groups.pf)) return false
+  return treeBehind(bare[3])
+}
+// a folder tree, as the frame reads it: at least two slash components, opening on a
+// written name rather than a numeral, and no component carrying a digit inside it
+const treeBehind = (value) => {
+  const segs = value.split("/").filter((g) => g !== "")
+  return segs.length >= 2 && /^[A-Za-z]/.test(segs[0]) && segs.every(folderName)
+}
+const framedMember = (w) => {
+  // the word that carries its own field name: this guard keeps cells that spell the name
+  // inside the frame ("api_key":"path", api_key="path", {"api_key":"path"}). A name glued
+  // outside the frame fails the member arm (it wants the name quoted), so it is left to the
+  // reading below, the one that masks the value and keeps the mark — asking that reading of
+  // the value alone declined a folder value and ate the name
+  // ('token:"MyDirectory/SomeFolderName2024"' -> 'toke…024"').
+  const core = frameCore(w)
+  if (core === null) return false
+  // what keeps a bare quoted value out of here is not this test — it is unanchored, and a
+  // value written with a mark inside it ('"a=b/c=d"') is already refused by folderName's
+  // component charset, so framedFolder is false before the name is asked. Widening that
+  // charset has to bring this test along with it, or a value's own mark reads as a field name.
+  return framedFolder(core) && /[A-Za-z_][A-Za-z0-9_.-]*(["'`]?\s*[:=]|=)/.test(core)
 }
 // wordyPiece is a written word or a name ("Qwen3-Max", "status200"): a run
 // whose every piece is one is a caption list, not a key cut by spaces (the
@@ -6440,7 +6507,23 @@ const argWords = (x) =>
         const at = w.indexOf(val, valueAt)
         return `${w.slice(0, at)}${mask(val)}${w.slice(at + val.length)}`
       }
-      if (!value.includes("…") && isKey(value)) {
+      // the same question of a cell whose name is glued outside the frame: that is what
+      // this branch masks ('token:"MyDirectory/SomeFolderName2024"'). A cell that spells
+      // its name inside the frame (api_key="path") reaches this branch too — what leaves
+      // it whole is the framedMember test below, not some earlier reading: pulling this
+      // guard out is what makes the branch itself mask that cell (the batch's case prints
+      // 'api_key="MyD…024"' then), and the framedMember return further down only sees
+      // cells this branch skipped. A short value like a/b never gets masked here, isKey
+      // declines it first. Asked of the cell as a whole (framedMember),
+      // not of the value again: the value's own tree question is already inside that
+      // test, and asking it twice bought a condition that measured inert — putting the
+      // second term back leaves the grid and the frame stage byte-identical, and the
+      // batch's case green with all three dropped candidates re-added. Asked of a cell
+      // that carries no name of its own, the mask stays on the value and off the mark in
+      // front of it: declining a folder value here moved the mask onto that mark and ate
+      // the field's name
+      // ('token:"MyDirectory/SomeFolderName2024"' -> 'toke…024"' instead of 'token:"MyD…024"').
+      if (!value.includes("…") && isKey(value) && !framedMember(w)) {
         const at = w.indexOf(value, valueAt)
         return `${w.slice(0, at)}${mask(value)}${w.slice(at + value.length)}`
       }
@@ -6496,6 +6579,11 @@ const argWords = (x) =>
     // not a key cut by punctuation ('["status200","retryFalse","codeENOENT"]'
     // went out as one mask) — round-31 audit, group 3
     if (namedList(w)) return w
+    // a quoted member that carries its own field name: kept here it stays exactly as
+    // typed, while a cell whose name is glued outside the frame is left to the reading
+    // below ("token:"MyDirectory/SomeFolderName2024""), where asking the guard of the
+    // value alone declined the folder and moved the mask onto the name
+    if (framedMember(w)) return w
     if (!w.includes("…") && !/\.{3,}/.test(w) && (isKey(w) || isKey(f))) {
       if (inFrame) return inFrame.lead + mask(inFrame.body) + inFrame.tail
       // a closing quote written as an entity is the frame's: masking it with

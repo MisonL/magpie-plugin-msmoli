@@ -133,12 +133,13 @@ const keptContiguous = (value, out) => {
 const lineOf = (label, value, tail) =>
   `${label}${value}${label === '"api_key":"' ? `"${tail}` : tail}`
 
-const readLine = (label, value, tail) => {
-  const line = lineOf(label, value, tail)
+const runDoors = (line) => {
   const card = Object.fromEntries(CARD_DOORS.map(([tag, fn]) => [tag, fn(line)]))
   const cli = Object.fromEntries(CLI_DOORS.map(([tag, fn]) => [tag, fn(line)]))
   return { line, card, cli }
 }
+
+const readLine = (label, value, tail) => runDoors(lineOf(label, value, tail))
 
 const doors = (r) => ({ ...r.card, ...r.cli })
 
@@ -290,6 +291,73 @@ const report = (rows, list, only) => {
   }
 }
 
+// The frame family: the same values the grid above walks, written inside a quote frame. The
+// grid holds one quoted label ('"api_key":"') and every other label leaves the value bare, so
+// a member is all the frame it can spell: no assignment, flag, single-quoted, CJK-marked or
+// two-member frame is in it. Batch 14 is
+// framedFolder, and the number this stage exists to keep in view is the last one: how many
+// secret shapes a frame buys an escape from. On the frame rule's own commit and on its
+// parent the three counts below come out the same, which is what "the frame reads a path,
+// it does not hand a key back" means in numbers. --only filters the classes above; this
+// stage always prints its totals and its --list rows are the frames' own divergences.
+const FRAME_LABELS = [
+  { at: "", q: '"' },
+  { at: "token: ", q: '"' },
+  { at: '"api_key": ', q: '"' },
+  { at: '"api_key":', q: '"' },
+  { at: '"api_key":', q: "'" },
+  { at: "密钥：", q: '"' },
+  // a member whose own value is a folder path, followed by the shape under test: this is a
+  // request body printed on one line, and it is where a rule about frames could hand a real
+  // key back in the clear while still reading the path correctly
+  { at: '"api_key":"MyDirectory/SomeFolderName2024", "token":', q: '"' },
+  { at: '[{"path":"Documents/Projects"},{"token":', q: '"', end: "}]}" },
+]
+
+const frameShapes = () => {
+  const out = []
+  for (const { at, q, end = "" } of FRAME_LABELS) {
+    for (const { v, want } of VALUES) {
+      for (const tail of TAILS) {
+        const line = `${at}${q}${v}${q}${end}${tail}`
+        out.push({ line, v, want, tail, ...runDoors(line) })
+      }
+    }
+  }
+  return out
+}
+
+const frameReport = (list) => {
+  const rows = frameShapes()
+  let kept = 0
+  let masked = 0
+  const span = []
+  for (const r of rows) {
+    const outs = Object.values(doors(r))
+    if (new Set(outs).size > 1) span.push(r)
+    else if (outs[0] === r.line) kept += 1
+    else masked += 1
+  }
+  const wholeAny = (r, group) => Object.values(group).some((o) => keptContiguous(r.v, o) === r.v.length)
+  const wholeAll = (r) => {
+    const group = { ...r.card, ...r.cli }
+    return Object.values(group).every((o) => keptContiguous(r.v, o) === r.v.length)
+  }
+  const secrets = rows.filter((r) => r.want === "secret")
+  const cardHoles = secrets.filter((r) => wholeAny(r, r.card)).length
+  const cliHoles = secrets.filter((r) => wholeAny(r, r.cli)).length
+  const shared = secrets.filter(wholeAll).length
+  console.log(`frame shapes ${rows.length}: ${FRAME_LABELS.length} frames x ${VALUES.length} values x ${TAILS.length} tails`)
+  console.log(`frame kept      ${String(kept).padStart(5)}`)
+  console.log(`frame masked    ${String(masked).padStart(5)}`)
+  console.log(`frame diverge   ${String(span.length).padStart(5)}`)
+  console.log(`frame secrets ${secrets.length}: card whole ${cardHoles}, terminal whole ${cliHoles}, every door whole ${shared}`)
+  for (const r of span.slice(0, list)) {
+    const d = doors(r)
+    console.log(`  ${JSON.stringify(r.line)} -> ${Object.entries(d).map(([k, o]) => `${k} ${JSON.stringify(o)}`).join(" | ")}`)
+  }
+}
+
 const main = () => {
   const argv = process.argv.slice(2)
   const at = argv.indexOf("--list")
@@ -297,6 +365,7 @@ const main = () => {
   const oAt = argv.indexOf("--only")
   const only = oAt >= 0 ? String(argv[oAt + 1] || "").toLowerCase() : ""
   report(shapes(), Number.isFinite(list) ? list : 0, only)
+  frameReport(Number.isFinite(list) ? list : 0)
 }
 
 main()
