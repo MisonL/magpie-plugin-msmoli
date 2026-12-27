@@ -23672,7 +23672,8 @@ test("the folder path a quote frame holds is kept whole on both doors", () => {
   // batch changed is that the card stopped masking them, so the pair is an over-mask on the
   // terminal rather than the width difference it was. No door prints a key whole here: the
   // frame stage's two pair frames walk this family, and its whole-secret count is 3 on the
-  // commit before this rule and 3 on this one, out of 288 secret shapes.
+  // commit before this rule and 3 on this one, out of the 288 secret shapes the stage's
+  // eight frames then held (eleven frames and 396 now: still 3 on every door).
   const split = [
     [
       '"api_key": "MyDirectory/SomeFolderName2024"',
@@ -23723,6 +23724,128 @@ test("the folder path a quote frame holds is kept whole on both doors", () => {
     // delivered peel at about 200 ms and about 245 ms, so the bound reddens the regression and
     // still keeps a tenfold margin over the honest cost
     assert.ok(ms < 4000, `${name} 耗时 ${Math.round(ms)}ms CPU`)
+  }
+})
+
+test("a key standing in the field's own name position is masked by both doors", () => {
+  // A vendor token that stands on the left of the mark — 'xoxb-123456789012-abcdef="Notes/Data"',
+  // '{"xoxb-…":"Notes/Data"}', '--api-key="AKIAIOSFODNN7EX"' — is the field's own name carrying
+  // key material, and with the key in the name position the mark is behind it, not in front.
+  // Both doors read that left edge with a reader written for a value: the terminal's
+  // vendor-span filter carried the run floor and the multi-piece arms but not the three
+  // narrow readings its own vendorFrontKey asks of a whole word (a body of twelve that
+  // alternates case, a run of eleven digits, an access-key id cut at its tail), and it judged
+  // the body with the assignment's own "=" still on it — "abcdef=" is a piece no arm reads —
+  // so the Slack id reached the terminal whole beside a cell the card masked. The card's
+  // vendorSpanOf asked the id run of the span rather than the body, so the mark cut the
+  // anchor and `AKIAIOSFODNN7EX="Notes/Data"` printed whole there. And the field branch of
+  // both doors knew underscore names only, so a value behind a dashed name printed whole on
+  // the card ('--api-key="wJalrXUtnFEMI/K7MDENG"', 'x-api-key=…'), while on the terminal a
+  // dashed name long enough to push the whole word over the compact floor was read as one key
+  // and eaten with its value ('content-type="Ab1Cd2Ef3Gh4Ij5K"' -> 'cont…Ij5K"'). The readers
+  // ask the same questions now, and the rows below stand for each arm on its own shape: the
+  // run of eleven digits ('xoxb-123456789012-abcdef'), the body of twelve that alternates
+  // ('ghp_AbCdEfGhIjKl'), the id cut at its tail ('AKIAIOSFODNN7EX'), and a name that opens
+  // on an underscore or carries dashes ('_private_key=', 'content-type=') — the last two are
+  // the shapes the review round found and the name stage in tools/parity-corpus.mjs now counts.
+  const six = (v) => [
+    ["card", testables.cardText(v, "")],
+    ["host", testables.hostText(v)],
+    ["name", testables.nameText(v, "")],
+    ["maskAll", testables.maskAll(v, true)],
+    ["arg", arg(v)],
+    ["scrub", scrub(v)],
+  ]
+  const agree = [
+    ['--api-key="AKIAIOSFODNN7EX"', '--api-key="AKIA…N7EX"'],
+    ['--api-key="xoxb-123456789012-abcdef"', '--api-key="xoxb…cdef"'],
+    ['--api-key="wJalrXUtnFEMI/K7MDENG"', '--api-key="wJal…DENG"'],
+    ["--api-key=wJalrXUtnFEMI/K7MDENG", "--api-key=wJal…DENG"],
+    ['x-api-key="AKIAIOSFODNN7EX"', 'x-api-key="AKIA…N7EX"'],
+    ['x-api-key="xoxb-123456789012-abcdef"', 'x-api-key="xoxb…cdef"'],
+    ['x-api-key="wJalrXUtnFEMI/K7MDENG"', 'x-api-key="wJal…DENG"'],
+    ["x-api-key=wJalrXUtnFEMI/K7MDENG", "x-api-key=wJal…DENG"],
+    ['x-content-type="AKIAIOSFODNN7EXAMPLE"', 'x-content-type="AKIA…MPLE"'],
+    ['{"xoxb-123456789012-abcdef":"Notes/Data"}', '{"xoxb…cdef":"Notes/Data"}'],
+    ['{"xoxb-123456789012-abcdef":"plain"}', '{"xoxb…cdef":"plain"}'],
+    ['{"xoxb-2918273645-2837465023-aBcDeFg":"Notes/Data"}', '{"xoxb…DeFg":"Notes/Data"}'],
+    ['{"ghp_AbCdEfGhIjKl":"Notes/Data"}', '{"ghp_…IjKl":"Notes/Data"}'],
+    ['AKIAIOSFODNN7EX="plain"', 'AKIA…lain"'],
+    ["_private_key=Ab1Cd2Ef3Gh4Ij5K", "_private_key=Ab1C…Ij5K"],
+    ['{"_pk":"Ab1Cd2Ef3Gh4Ij5K"}', '{"_pk":"Ab1C…Ij5K"}'],
+    ['content-type="Ab1Cd2Ef3Gh4Ij5K"', 'content-type="Ab1C…Ij5K"'],
+    ['state-of-the-art="Ab1Cd2Ef3Gh4Ij5K"', 'state-of-the-art="Ab1C…Ij5K"'],
+    ["well-known=AbCd1234EfGh5678", "well-known=AbCd…5678"],
+    // the access-key id cut at its tail, in the shapes the corpus stages do not spell: nested
+    // behind a second name, glued behind a prefix piece, and behind the sk- front or a front's
+    // own lower-case spelling. The dashed field branch covers the flag and header spellings of
+    // this id, so these rows are the only ones that go red when the terminal's span filter
+    // drops its id reading (measured: pulling it out leaves the grid, the frame stage and the
+    // name stage byte-identical)
+    ['payload={"api_key":"AKIAIOSFODNN7EX"}', 'payload={"api_key":"AKIA…N7EX"}'],
+    ["akia-AKIAIOSFODNN7EX", "akia…N7EX"],
+    ["sk-AKIAIOSFODNN7EX", "sk-A…N7EX"],
+    ["asia-ASIAIOSFODNN7EX", "asia…N7EX"],
+    ["aida-AIDAIOSFODNN7EX", "aida…N7EX"],
+  ]
+  for (const [v, want] of agree) {
+    for (const [tag, out] of six(v)) {
+      assert.equal(out, want, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
+  }
+  // Where the two doors still part on these rows, they part on width and not on the
+  // answer: the card masks the cell it read as one key ('AKIA…Data"') and the terminal
+  // masks the key's own span and leaves the path it frames readable ('AKIA…ata"',
+  // 'xoxb…def="Notes/Data"'). Pinned as they stand, so the batch that closes the width
+  // has to change the row — and no door hands the name back whole on any of them.
+  const split = [
+    ['AKIAIOSFODNN7EX="Notes/Data"', "AKIAIOSFODNN7EX", ['AKIA…Data"', 'AKIA…Data"', 'AKIA…Data"', 'AKIA…Data"', 'AKIA…ata"', 'AKIA…ata"']],
+    ["AKIAIOSFODNN7EX='Notes/Data'", "AKIAIOSFODNN7EX", ["AKIA…Data'", "AKIA…Data'", "AKIA…Data'", "AKIA…Data'", "AKIA…ata'", "AKIA…ata'"]],
+    ['AKIAIOSFODNN7EX="Notes/Data" end', "AKIAIOSFODNN7EX", ['AKIA…Data" end', 'AKIA…Data" end', 'AKIA…Data" end', 'AKIA…Data" end', 'AKIA…ata" end', 'AKIA…ata" end']],
+    ['AKIAIOSFODNN7EX="Notes/2024"', "AKIAIOSFODNN7EX", ['AKIA…2024"', 'AKIA…2024"', 'AKIA…2024"', 'AKIA…2024"', 'AKIA…024"', 'AKIA…024"']],
+    ['AKIAIOSFODNN7EX="MyDirectory/SomeFolderName2024"', "AKIAIOSFODNN7EX", ['AKIA…2024"', 'AKIA…2024"', 'AKIA…2024"', 'AKIA…2024"', 'AKIA…024"', 'AKIA…024"']],
+    ['xoxb-123456789012-abcdef="Notes/Data"', "xoxb-123456789012-abcdef", ['xoxb…Data"', 'xoxb…Data"', 'xoxb…Data"', 'xoxb…Data"', 'xoxb…def="Notes/Data"', 'xoxb…def="Notes/Data"']],
+    ['xoxb-123456789012-abcdef="Notes/Data",', "xoxb-123456789012-abcdef", ['xoxb…Data",', 'xoxb…Data",', 'xoxb…Data",', 'xoxb…Data",', 'xoxb…def="Notes/Data",', 'xoxb…def="Notes/Data",']],
+    ['xoxb-2918273645-2837465023-aBcDeFg="Notes/Data"', "xoxb-2918273645-2837465023-aBcDeFg", ['xoxb…Data"', 'xoxb…Data"', 'xoxb…Data"', 'xoxb…Data"', 'xoxb…eFg="Notes/Data"', 'xoxb…eFg="Notes/Data"']],
+    ['ghp_AbCdEfGhIjKl="Notes/Data"', "ghp_AbCdEfGhIjKl", ['ghp_…Data"', 'ghp_…Data"', 'ghp_…Data"', 'ghp_…Data"', 'ghp_…jKl="Notes/Data"', 'ghp_…jKl="Notes/Data"']],
+  ]
+  for (const [v, name, want] of split) {
+    six(v).forEach(([tag, out], k) => {
+      assert.equal(out, want[k], `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+      assert.ok(!out.includes(name), `${tag}: ${JSON.stringify(v)} prints the name whole`)
+    })
+  }
+  // a dashed field's name stays outside the mask on both doors now: the card's whole-word
+  // path and the terminal's compact reading each used to eat it
+  // ("well-known=AbCd1234EfGh5678" printed "well…5678" on the card and on the terminal)
+  // the ordinary names have to stay names — the reading that masks a token in this
+  // position must not eat a field that only looks like one. All six doors print these
+  // as typed, dashed and underscore-opening names included, so the widened name question
+  // stays a name question and not a licence to mask a sentence.
+  const kept = [
+    'token="Notes/Data"',
+    'api_key="plain"',
+    'MyDirectory="Notes/Data"',
+    'token:"Notes/Data"',
+    "--content-type=text/plain",
+    "content-type=text/plain",
+    "--x-api-version=2026.11.9",
+    "x-api-version=2026.11.9",
+    "--my-dir=Notes/Data",
+    "retry-count=3",
+    '_private_key="Notes/Data"',
+    'x-api-key="MyDirectory/SomeFolderName2024"',
+    // the floor this batch does not move: a vendor front over a body of eight alternating
+    // letters is under the twelve of the alternation arm and the sixteen of the run arm, so
+    // both doors keep it whole in this position as they keep it bare (the name stage in
+    // tools/parity-corpus.mjs prints 18 such rows)
+    'ghp_AbCdEfGh="Notes/Data"',
+    '{"ghp_AbCdEfGh":"plain"}',
+  ]
+  for (const v of kept) {
+    for (const [tag, out] of six(v)) {
+      assert.equal(out, v, `${tag}: ${JSON.stringify(v)} -> ${JSON.stringify(out)}`)
+    }
   }
 })
 

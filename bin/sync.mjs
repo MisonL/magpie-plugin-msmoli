@@ -6486,7 +6486,12 @@ const argWords = (x) =>
     if (eq > 0 && !CRED_NAME.test(left) && wordyCamel(value)) return w
     if (
       eq > 0 &&
-      /^[A-Za-z_][A-Za-z0-9_]*$/.test(left) &&
+      // a dashed identifier is a field name here too, as it is on the card: asked of the
+      // underscore-only shape, a name long enough to push the whole word over the compact
+      // floor was read as one key and eaten with its value — content-type="Ab1Cd2Ef3Gh4Ij5K"
+      // printed cont…Ij5K" where a shorter api-key="…" kept its name — which is the over-mask
+      // the card's branch declines.
+      /^[A-Za-z_][A-Za-z0-9_-]*$/.test(left) &&
       // a name inside a frame is a field's name: the quote or bracket is the
       // only frame there is, and a one-letter JSON key ("{\"k\":\"<key>\"}")
       // is a name all the same — the value behind it still has to read as a
@@ -6659,7 +6664,10 @@ const argWords = (x) =>
       // to be a single unbroken run of 16+ — a key's length is in one piece,
       // a name's is in words.
       if (c.length < 12) return false
-      const body = span.slice(span.search(/[-_]/) + 1)
+      // (the tail off, as the card's vendorSpanOf does: an assignment's "=" sits in the
+      // span's own alphabet, and the pieces below are judged as key material — "abcdef=" is
+      // a piece no arm reads, so a token glued to a mark was handed back whole)
+      const body = span.slice(span.search(/[-_]/) + 1).replace(/[^A-Za-z0-9]+$/, "")
       // a piece of 16+ is the plain case ("ghp_abcdefghijklmnopqrstuvwx");
       // a key whose body is several pieces of 8+ ("sk-ant-api03-…_kbwt") is
       // still no name if the pieces are all key material and the whole body
@@ -6673,7 +6681,17 @@ const argWords = (x) =>
       // key): a name carries no slash inside it, so the reading is only taken
       // for a span that has one, and only when the whole reads as a key
       const slashed = span.includes("/") && pieces.join("").length >= 16 && isKey(pieces.join(""), false)
-      return slashed || pieces.some((piece) => piece.length >= 16) ||
+      // the same three narrow readings vendorFrontKey asks of a whole word and the card's
+      // vendorSpanOf asks of a span, the two files' shared comment for them: a body of
+      // twelve that alternates case with no run of three, a run of eleven digits, an
+      // access-key id cut at its tail. The filter carried only the run floor and the
+      // multi-piece arms, so "xoxb-123456789012-abcdef" — a twelve-digit group and a short
+      // tail, under the run floor on either side — reached the terminal whole in the name
+      // position while the card masked it.
+      const altKey = (piece) => piece.length >= 12 && /[a-z]/.test(piece) && /[A-Z]/.test(piece) && !/[a-z]{3,}/.test(piece) && !/[A-Z]{3,}/.test(piece)
+      const digitRun = (piece) => /^[0-9]{11,}$/.test(piece)
+      return /^(?:akia|asia|aida)[A-Z0-9]{11,}$/i.test(body) || slashed || pieces.some((piece) => piece.length >= 16) ||
+        pieces.some(altKey) || pieces.some(digitRun) ||
         (body.length >= 20 && pieces.length >= 3 && pieces.every((piece) => /^[A-Za-z0-9]+$/.test(piece)) && pieces.some((piece) => /[0-9]/.test(piece))) ||
         (pieces.length === 1 && body.length >= 12 && /[0-9]/.test(body) && /[a-z]/.test(body) && /[A-Z]/.test(body))
     })

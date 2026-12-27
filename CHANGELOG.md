@@ -8,6 +8,129 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The round-31 parity sweep's fifteenth batch: a key standing in the field's own name
+  position is masked by both doors, and the value behind a dashed name is too. Both doors
+  read the left of a mark with readers written for a value, and the key on that left went
+  out whole in four places. The terminal's vendor-span filter carried the run floor and the
+  multi-piece arms but not the three narrow readings its own `vendorFrontKey` asks of a
+  whole word (a body of twelve that alternates case, a run of eleven digits, an access-key
+  id cut at its tail), and it judged the body with the assignment's own `=` still on it —
+  `abcdef=` is a piece no arm reads — so `xoxb-123456789012-abcdef="Notes/Data"` stayed as
+  typed on `arg`/`scrub` against `xoxb…Data"` on the card, with
+  `xoxb-2918273645-2837465023-aBcDeFg=…` and `ghp_AbCdEfGhIjKl=…`, the single-quoted and
+  JSON-member spellings alike. The card's `vendorSpanOf` asked the id run of the span
+  rather than the body, so the mark cut the anchor: `AKIAIOSFODNN7EX="Notes/Data"` and its
+  single-quoted twin printed whole on the card while the terminal masked them. The card's
+  field reading knew underscore names only, so a value behind a dashed name printed whole
+  there while the terminal masked it: `--api-key="wJalrXUtnFEMI/K7MDENG"`, its unquoted
+  twin, and the header spelling `x-api-key=…` (the grid spells no dashed name, so the card
+  had printed `x-api-key=wJalrXUtnFEMI/K7MDENG` whole on every run). The same shape on the
+  other side of the mark ate names instead of leaving them: a dashed name long enough to push
+  the whole word over the compact floor was read as one key and masked with its value on both
+  doors — `content-type="Ab1Cd2Ef3Gh4Ij5K"` printed `cont…Ij5K"` while the shorter
+  `api-key="…"` kept its name. The card's side of that was fixed in the first cut and the
+  terminal's only in review: with the card's branch widened and the terminal's still
+  underscore-only one shape went out two ways, `content-type="Ab1C…Ij5K"` on the card against
+  `cont…Ij5K"` on the terminal. The terminal's filter now strips the tail the card strips and
+  asks the card's three narrow readings, the card asks the id of the body, and a dashed
+  identifier is a name to both doors' field branch like an underscore one, opening on `_`
+  included: the value behind it is asked the same key questions, so `content-type=text/plain`
+  and `retry-count=3` keep their readings, and the field name stays outside the
+  mask on either door — `well-known=AbCd1234EfGh5678` printed `well…5678` on
+  both and prints `well-known=AbCd…5678` now, and
+  `_private_key=Ab1Cd2Ef3Gh4Ij5K` prints `_private_key=Ab1C…Ij5K`.
+  The sweep now has the stages that see these shapes. The frame stage gained three frames
+  the batch-14 rule also reached and the eight it walked before spelled none of — the glued
+  `token:"…"`, the flag `--api-key="…"` and the header `x-api-key="…"` — and a name-side
+  stage walks the token in the name position: 504 shapes, 14 names x 3 frames x 4 values x
+  3 tails. The controls are the whole point of that stage: it spells the dashed names
+  (`x-api-key`, `content-type`) and one opening on an underscore (`_private_key`), and it puts
+  a key-shaped value (`Ab1Cd2Ef3Gh4Ij5K`) behind them, because whether a door leaves a field
+  name outside its mask is only asked where a mask wants to eat it — a stage whose controls
+  carry folder and word values alone reads a name eaten by a mask as agreement. On the parent
+  commit, with the new stage, the frame stage prints 1122 shapes (11 frames x 34 values x 3
+  tails): kept 609, masked 312, divergent 201, and of its 396 secret shapes 9 whole on the
+  card, 15 on the terminal, 3 on every door (the quoted `"K7MDENG"` residual of the seventh
+  batch); after the batch the holes are 3 / 3 / 3 — masked 351, divergent 162 — and the
+  residual alone is left. The name stage on the parent commit prints NAME-CARD-LEAK 12,
+  NAME-CLI-LEAK 33, NAME-BOTH-LEAK 18, NAME-CARD-OVER 0, NAME-CLI-OVER 0, NAME-BOTH-OVER 9,
+  name-SPAN 132, name-masked-alike 138, name-kept-alike 162; after the batch the two leak
+  classes are 0 and all three over-mask classes are 0, with name-SPAN 162 and
+  name-masked-alike 162: 54 rows left a bad class, 30 to a width split over the same mask
+  decision and 24 to six-door agreement. The batch's own review round is tangled with that
+  count and the record sorts it out. Of the 54, nine are the `content-type` rows: already bad at
+  the parent, where both doors ate the dashed name (NAME-BOTH-OVER 9), and still bad after the
+  first cut, which widened the card's name shape only and left the terminal eating it
+  (NAME-CLI-OVER 9: `cont…Ij5K"` on the terminal against `content-type="Ab1C…Ij5K"` on the card)
+  until the terminal's shape took dashes too. The other nine are the `_private_key` rows: they
+  were `name-masked-alike` at the parent (both doors print `_private_key=Ab1C…Ij5K`) and are
+  again at the delivered tree, so they are in no part of the 54 — the first cut's card shape,
+  opening on a letter only, dropped the `_` and put them into NAME-CARD-OVER 9 (`_pri…Ij5K` on
+  the card against `_private_key=Ab1C…Ij5K` on the terminal), which the review round returned.
+  Both regressions are pinned in the case as well as counted on the stage: the first cut's own
+  reading of these stages — masked 333, divergent 180, NAME-CARD-OVER 9, NAME-CLI-OVER 9,
+  name-masked-alike 144 — is what the review round was handed, and reverting either fix on the
+  delivered tree brings its nine rows back (NAME-CARD-OVER 9 for the card's `_`,
+  NAME-CLI-OVER 9 for the terminal's dashed name). The 2244-shape grid is unchanged in every
+  class (SPAN 172, masked-alike 782, kept-alike 1287, CARD-LEAK 0, CLI-LEAK 0, BOTH-LEAK 3,
+  CARD-OVER 0, CLI-OVER 0, terminal self-disagreement 6): its labels put the secret in
+  the value position and spell no dashed name.
+  Each arm has its own shape and its own row in this batch's case, and pulling one out of the
+  delivered tree reddens the case on that row; seven of the eight move a count with them, and
+  which ones do is part of the record. The run of eleven digits
+  (`arg: {"xoxb-123456789012-abcdef":"Notes/Data"}`, NAME-CLI-LEAK 0 -> 18), the body of twelve
+  that alternates (`arg: {"ghp_AbCdEfGhIjKl":"Notes/Data"}`, NAME-CLI-LEAK 0 -> 9), the body
+  with the mark left on it (`arg: xoxb-2918273645-2837465023-aBcDeFg="Notes/Data"`,
+  NAME-CLI-LEAK 0 -> 6) and the card's id asked of the body (`card: AKIAIOSFODNN7EX="plain"`,
+  NAME-CARD-LEAK 0 -> 12) move the name stage alone — the flag and header frames they moved on
+  the first cut are read by the field branch now, so the stage's row and the case's row are the
+  same row. The two dashed names move the frame stage as well: out on the card, card whole 3 ->
+  9, masked 351 -> 336, divergent 162 -> 177, with NAME-CARD-OVER 0 -> 9; out on the terminal,
+  masked 351 -> 333, divergent 162 -> 180, with NAME-CLI-OVER 0 -> 9. The card's opening
+  underscore moves NAME-CARD-OVER 0 -> 9 and no frame row. The terminal's access-key id moves
+  no count at all — grid, frame stage and name stage byte-identical with it pulled — and that
+  is not the same as inert; "this reading" is the terminal's. A differential probe run for this
+  entry (its script is not carried in the tree) walked 63 cut ids — the three access-key fronts
+  at 21 lengths each — through 18 frames and found six of its 1134 rows where the terminal's
+  reading is the only reader left, the id nested behind a second name
+  (`payload={"api_key":"AKIAIOSFODNN7EX"}`) and glued behind a prefix piece
+  (`akia-AKIAIOSFODNN7EX`), each in the three fronts. A second sweep of 63 ids — each front cut
+  at lengths 12 to 32 — (its script is not carried either) walked two frames the first did not,
+  a `sk-` front and the front's own lower-case spelling, and found six rows of the same kind,
+  all six at the 15-character cut. One of those six, `akia-AKIAIOSFODNN7EX`, is a row the first
+  sweep had already turned up, so the two sweeps together name eleven spellings and not twelve.
+  Five of the eleven are in the case — the two above and `sk-AKIAIOSFODNN7EX`,
+  `asia-ASIAIOSFODNN7EX`, `aida-AIDAIOSFODNN7EX` — which is where an arm the stages cannot
+  spell has to live, and the five pin a reading on each door rather than one: pulled, the
+  terminal's reddens the case on all five rows (arg and scrub, ten assertions), and asking the
+  card's id of the span again instead of the body (`index.mjs`, the same test one file over)
+  puts four of the five out whole on all four card doors. The family is wider than what is
+  pinned, and bounded by where a span's body starts: the reading asks the id of that body — all
+  of the span behind its first separator, or the whole span when it carries neither — so it
+  reaches an id beginning right behind that separator (`sk-ASIAIOSFODNN7EX`,
+  `asia-AKIAIOSFODNN7EX`, and `x-sk-AKIAIOSFODNN7EX`, whose span starts at the `sk-` front with
+  the piece glued ahead of it lying outside that span) and an id that is the span's own head,
+  which is the span a reader sees when what stands ahead is no front from the front list:
+  `zz-AKIAIOSFODNN7EX`, and `github_pat-AKIAIOSFODNN7EX` too, since the front list spells that
+  one with an underscore. All of these print whole on `arg`/`scrub` with the reading pulled and
+  are not in the case. Where a known front does start the span ahead of the id and the body no
+  longer begins on the id, the id arm does not reach it (`github_pat_AKIAIOSFODNN7EX`,
+  `sk_live_AKIAIOSFODNN7EX`, `sk-ant-AKIAIOSFODNN7EX`, `ya29.AKIAIOSFODNN7EX` print whole on
+  six doors here as on the parent). A second front ahead of the id goes two ways, and either
+  list is a sample: `ghp-sk-AKIAIOSFODNN7EX`, `xoxb_sk-AKIAIOSFODNN7EX`,
+  `ghp-akia-AKIAIOSFODNN7EX` and `sg.sk-AKIAIOSFODNN7EX` are still this reading's (pulled, they
+  print whole on `arg`/`scrub`), while `xoxb-sk-AKIAIOSFODNN7EX`, `sk-akia-AKIAIOSFODNN7EX`,
+  `ghp_sk-AKIAIOSFODNN7EX`, `glpat-sk-AKIAIOSFODNN7EX` and `akia-sk-ASIAIOSFODNN7EX` print
+  whole on six doors here as on the parent, a hole no reader reaches; those samples are
+  recorded in the Known issues below. Spellings some other reader already holds stay masked
+  with it pulled (`SK-AKIAIOSFODNN7EX`, `sk-akiaIOSFODNN7EX`, `ms-AKIAIOSFODNN7EX`). The next
+  batch either pins that family in the case or adds a frame that walks it, as with the flag arm
+  below. What the batch does not move is stated with it: the eight-letter body under every
+  floor (`ghp_AbCdEfGh`) prints whole on both doors in this position as it does bare — the name
+  stage's NAME-BOTH-LEAK 18 — and the rows both doors mask can still differ by width (the card
+  masks the cell it read as one key, the terminal the key's own span and leaves the path it
+  frames readable: `AKIA…Data"` against `AKIA…ata"`, `xoxb…Data"` against
+  `xoxb…def="Notes/Data"`), recorded in the Known issues below.
 - The round-31 parity sweep's fourteenth batch: the folder path a quote frame holds stays
   whole. `"api_key":"MyDirectory/SomeFolderName2024"` is the same statement as
   `api_key: MyDirectory/SomeFolderName2024`, which both doors keep, but every reader that
@@ -20,20 +143,54 @@ All notable changes to this project are documented here. The format follows
   `--api-key="…path…"`, `payload={"api_key":"…path…"}`, `'api_key':'…path…'` and
   `"api_key":\`…path…\`` all stay as typed on all six doors. Four sites carry the rule — the
   card's `maskKeys`, the terminal's `show()` flag arm, its `argWords` assignment branch and its
-  word pass — and three more were dropped once measured inert: a branch that asked the tree
-  question of a value whose frame was already off, a `maskSpaced` clause, and a redundant term in
-  the assignment branch's own condition. Re-adding the three together, or each one alone, leaves
-  this batch's case green and the grid and the frame stage byte-identical. Pulling each kept site
+  word pass — and three more were dropped once measured inert. For the next batch to re-add them
+  as they were tried: `bin/sync.mjs`'s quoted-value arm also asked `!folderTree(val)` beside
+  `isKey(val)`, the card's spaced run asked `rest.some(framedMember)` beside
+  `rest.some(folderTree)` (`index.mjs`), and the assignment branch's guard read
+  `(!framedFolder(value) || !framedMember(w))` where it now reads `!framedMember(w)`
+  (`bin/sync.mjs`). Re-adding the three together, or each one alone, leaves this batch's case
+  green and the grid and the frame stage byte-identical (re-added once more on the fifteenth
+  batch's tree, where that stage walks eleven frames and a name stage sits beside it: all three
+  surfaces still byte-identical, both batches' cases green). Pulling each kept site
   out once is caught, though not each by the same surface: the card's word pass moves CARD-OVER
-  0 -> 3, kept-alike 1287 -> 1284 and the frame stage back to kept 387 with divergent 219 (a
-  frame row counts as kept only where both doors agree, so either word site alone undoes the whole
-  move), and the terminal's word pass does the same with CLI-OVER 0 -> 3; the flag arm and the
-  assignment branch move no count on either surface — the grid holds no flag label and no glued
-  `name=` frame, and the frame stage neither — and are caught by this batch's case alone: without
-  the flag arm its flag row prints `--ap…024"`, and pulling the assignment branch's guard out
-  prints `api_key="MyD…024"` on the member row that guard protects (`toke…024"` on the glued row
-  is what asking that branch of the value rather than the cell does, two sentences on); and with
-  the name gate out, the case's card row prints `AKIAIOSFODNN7EXAMPLE="Notes/2024"` with its key whole.
+  0 -> 3, kept-alike 1287 -> 1284 and the frame stage back to kept 387 with divergent 219 on
+  this batch's eight frames (kept 609 -> 567, masked 351 -> 321, divergent 162 -> 234 on the
+  eleven the fifteenth batch walks, with NAME-CARD-OVER 0 -> 54 and name-kept-alike 162 -> 108
+  there; a frame row counts as kept only where both doors agree, so either word site alone
+  undoes the whole move), and the terminal's word pass does the same with CLI-OVER 0 -> 3 (the
+  same three frame numbers, NAME-CLI-OVER 0 -> 54 and name-kept-alike 162 -> 108 there); the
+  flag arm and the assignment branch moved no count on either surface as the stage then stood —
+  the grid holds no flag label and no glued `name=` frame, and the eight frames held neither —
+  so those two were caught by this batch's case alone: without the flag arm its flag row prints
+  `--ap…024"`, and pulling the assignment branch's guard out prints `api_key="MyD…024"` on the
+  member row that guard protects (`toke…024"` on the glued row is what asking that branch of the
+  value rather than the cell does, two sentences on); and with the name gate out, the case's
+  card row prints `AKIAIOSFODNN7EXAMPLE="Notes/2024"` with its key whole. Measured again on the
+  fifteenth batch's tree the two sites do move counts, which is what adding the three frames
+  bought: out with the flag arm's guard, this frame stage goes kept 609 -> 606 and divergent 162
+  -> 165 and this batch's case reddens; out with the assignment branch's guard, kept 609 -> 606,
+  divergent 162 -> 165, and the name stage goes name-SPAN 162 -> 198 and name-kept-alike 162 ->
+  126, and both cases redden. Taking the flag term out altogether moves six frame rows the other
+  way (masked 351 -> 357, divergent 162 -> 156), reddens neither batch's case and frees no
+  secret on any of the three surfaces, because the dashed field branch the fifteenth batch
+  widened reads the flag spelling wherever it reads the name: with the term out,
+  `--api-key="AKIAIOSFODNN7EXAMPLE"` falls from the arm's `--ap…PLE"` to the branch's
+  `--api-key="AKIA…MPLE"`. It does not read it wherever the arm does — the branch wants two
+  letters in the name, no dot in it and no digit at its head (two letters when the value carries
+  no frame: `--x="q19jry150l16"` carries one, so a single letter is enough and both trees mask
+  it), and declines a name that fails any of the three — and there the term is the only reader
+  left: with it out, `--x=q19jry150l16` and `--x=tkx5y0cs2vrn4bpsktexha`, the same two values
+  behind `--_x=` and behind `--api-key.x=`, and `--123-key=AbCd1234+/EfGh5678+/IjKl9012==` —
+  fourteen spellings, each with and without a trailing word — print whole on `arg` and `scrub`
+  (28 cells over the four names, the three values and those two tails, found in review and
+  listed here after reproducing every one of them; the count rides on the tail set, since a
+  comma tail adds `--123-key=AbCd1234+/EfGh5678+/IjKl9012==,` and makes it 30). Those fourteen
+  are a sample of the declined names, not the list: the same two tails over fifteen of them
+  (`--a=`, `--k=`, `--z=`, `--A=`, `--_a=`, `--1x=`, `--9x=`, `--x9=`, `--x-=`, `--a.b=`,
+  `--x.y=` beside the four above) leave 116 cells, 58 spellings, to the arm alone. So the guard
+  is measured and the term is load-bearing beside the branch, not redundant with it; the two
+  stages spell none of those spellings, which is registered in Known issues.
+
   The rule is asked only of a word that names itself (`framedMember`). Asked of a bare quoted
   value it moved the mask onto the mark in front of it: `token:"…path…"` went from
   `token:"MyD…024"` to `toke…024"`, spending the mask's leading characters on the field's own
@@ -50,7 +207,8 @@ All notable changes to this project are documented here. The format follows
   leaves the value bare behind every other one, so a member is all the frame it can spell: no
   assignment, flag, single-quoted, CJK-marked or two-member frame is in it. The sweep now carries
   a frame stage of its own for that
-  (`tools/parity-corpus.mjs`, and it is where the next batch of frame work reads its numbers):
+  (`tools/parity-corpus.mjs`, and it is where the next batch of frame work reads its numbers; the
+  fifteenth batch took it to 11 frames and 1122 shapes, so these are this batch's own reading):
   816 shapes, 8 frames x 34 values x 3 tails, kept 387 -> 423, divergent 219 -> 153, and the one
   the stage exists to watch — secrets whole on every door — 3 before and 3 after, out of 288
   secret shapes. So the rule moved 36 shapes to being kept whole and settled 66 of the
@@ -63,18 +221,26 @@ All notable changes to this project are documented here. The format follows
   the pinned rows — the card keeps it whole there, a leak recorded in the Known issues below.
   What the floors inside `treeBehind` are worth is stated honestly: taking the
   numeral-led decline out of one copy or out of both moves nothing — grid, frame stage and this
-  case all unchanged (the frame stage walks `2024/SomeFolderName` in all eight frames), because
+  case all unchanged (the stage walks `2024/SomeFolderName` in every frame it has, eleven of them
+  as of the fifteenth batch, and the decline was re-measured there: still nothing), because
   the readings that mask those shapes today catch them first — so it stays as the helper's
   definition rather than a proven
-  guard, while the digit-inside-component decline does move 3 rows of the frame stage (its
-  removal settles them from divergent to masked-alike: 153 -> 150 and 240 -> 243). The
-  two-component floor is definitional — a quoted value with no slash is not a tree — and it
-  moves nothing either: with it out, the grid, the frame stage and direct one-component probes
-  (`{"token":"AbCdEfGh"}`, a sixteen- and a twenty-two-character run) print the same on the
-  two trees. Not because such values go unmasked — the runs do come out masked, `AbCd…MnOp`
-  and `tkx5…exha` on all six doors, and so does `api_key="SingleFolderName"` — but because
-  the readers that mask them are the key readers, not the frame rule, so the floor moves
-  them identically in or out.
+  guard, while the digit-inside-component decline does move 3 rows of the frame stage: its
+  removal settles them from divergent to masked-alike, 153 -> 150 and 240 -> 243 on this batch's
+  eight frames and 162 -> 159 and 351 -> 354 on the eleven the fifteenth batch walks
+  (re-measured). The two-component floor is definitional — a quoted value with no slash is not a
+  tree — and inside `treeBehind` it is inert then and now: with `segs.length >= 2` out of both
+  copies the grid, the frame stage and the name stage print byte-identical and both cases stay
+  green on the fifteenth batch's tree, as the grid, the eight frames and direct one-component
+  probes (`{"token":"AbCdEfGh"}`, a sixteen- and a twenty-two-character run; called directly at
+  the time, no script kept) printed the same on the two trees then. Where the bound is the
+  folder readers' own it moves four grid rows: out of the card's `folderTree` (and the
+  terminal's copy) the grid goes SPAN 172 -> 168 and masked-alike 782 -> 786 with the frame and
+  name stages unchanged and both cases green (found in review). Not because such values go
+  unmasked — the runs do come out masked, `AbCd…MnOp` and
+  `tkx5…exha` on all six doors, and so does `api_key="SingleFolderName"` — but because the
+  readers that mask them are the key readers, not the frame rule, so the floor moves them
+  identically in or out.
   Six of the case's rows pin doors that still part, and they are recorded rather than fixed: a
   quoted value arriving as its own word differs by width (`"api_key": "MyDi…2024"` on the card
   against `"MyD…024"` in the terminal), the card prints the frame's closing quote twice behind a
@@ -82,8 +248,9 @@ All notable changes to this project are documented here. The format follows
   not on the card, and the last three — a comma, a second member or a bracket behind the frame —
   are kept by the card while the terminal still masks the cell. The terminal's mask on those is
   the one it had at 252835e; what this batch changed is that the card stopped masking them. Two
-  of the frame stage's eight frames are exactly those shapes with a key in the second member, and
-  its whole-secret count is 3 before and 3 after, so no door hands a key back in them.
+  of the frame stage's then-eight frames are exactly those shapes with a key in the second member
+  (the stage walks eleven since the fifteenth batch), and its whole-secret count is 3 before and
+  3 after, so no door hands a key back in them.
   The suite's existing 200 000-character punctuation case (`a pasted-back card keeps its mask
   instead of masking around it`) caught a cost regression the first draft introduced: written as
   `X+$`, peeling a word's trailing frame backtracks once per character of a run of marks. The peel
@@ -103,33 +270,64 @@ All notable changes to this project are documented here. The format follows
   terminal. The card's run reader splits at `+/`, so each half is 8 characters and neither
   reaches the 16-character run floor. The grid cannot see it (`VALUES` holds a three-group
   run only), so the first move is adding that class there, then fixing the card.
-- A vendor token in the name position of an assignment, whose digit runs are followed by a
-  lower-case tail segment, is printed whole by the terminal while the card masks it:
-  `xoxb-123456789012-abcdef="Notes/Data"` stays as typed on `arg`/`scrub`
-  against `xoxb…Data"` on the card, and the same holds for `="Notes"`, `='Notes/Data'` and
-  `{"xoxb-…":"Notes/Data"}` (measured here, all six doors). A tail segment that carries a digit
-  (`aBcdEF1`, `abcdefgh1`) is masked, and a letters-only tail is masked only once it reaches the
-  run floor (15–16 characters: `aBcDeFgHiJkLmNoP`); letters-only tails below that — lower, upper
-  or mixed (`aBcDeFg`) — print whole on both trees (measured here and at 252835e). So the row
-  names the common spelling, and the class is wider than the probed shape, not narrower.
-  The terminal's readers do not ask
-  the left of the `=` when the right is a quoted value, and the frame rule is not what keeps it:
-  `framedName` already declines an `xoxb-` name through `VENDOR`, and the parent commit 252835e
-  prints the same shapes whole (measured). The corpus cannot see it — every grid label puts the
-  secret in the value position — so the first move of the next batch is a label family with the
-  secret on the name side, then the terminal's reading of the left of `=`.
+- With a key in the name position the two doors still differ by width on some rows
+  (name-SPAN 162 of the name stage's 504 shapes): the card masks the cell it read as one
+  key (`AKIA…Data"`, `xoxb…Data"`), the terminal masks the key's own vendor span and
+  leaves the path it frames readable (`AKIA…ata"`, `xoxb…def="Notes/Data"`,
+  `ghp_…jKl="Notes/Data"`). Both mask; the next name batch either settles the width or
+  pins it.
+- NAME-BOTH-LEAK 18 in the name stage: a vendor front over a body of eight alternating
+  letters (`ghp_AbCdEfGh`) is under the twelve of the alternation arm and the sixteen of
+  the run arm, so both doors keep it whole in the name position as they keep it bare;
+  closing it would need a floor below those.
 - A glued `name=value` spends mask characters on the field's own name on both doors:
   `token=MyDirectory/SomeFolderName2024` prints `toke…2024` and `api_key=…` prints `api_…2024`,
   against the rule that a field's name stays outside the mask of the value it names. The card's
   reading of `token:"MyDirectory/SomeFolderName2024"` (`toke…2024"`) is pinned in this batch's
   case as the wrong shape, not as the wanted one.
-- The frame stage walks eight frames and not the two this batch's rule also reaches:
-  there is no glued `token:"…"` frame and no `--flag="…"` frame in `FRAME_LABELS`, which is why
-  the flag arm and the assignment branch can be pulled out without moving a single count — for
-  the assignment guard both the replacement (asking it of the value) and the true removal leave
-  the grid and the frame stage byte-identical (measured), and the case catches each, and only
-  the case. Adding the two frames is the tool move that belongs with the next
-  frame batch, and it will move the stage's totals — they are quoted here as 816 shapes.
+- The frame stage walks eleven frames (1122 shapes) — the three the fifteenth batch added were
+  the glued `token:"…"`, the flag `--api-key="…"` and the header `x-api-key="…"` — and a
+  name-side stage beside it walks the token in the name position (504 shapes); those two stages
+  are the numbers the next frame or name batch reads. The batch-14 flag arm in the terminal's
+  `show()` was measured apart on them: its `!framedFolder(flagVal)` guard is load-bearing (out,
+  kept 609 -> 606, divergent 162 -> 165, batch 14's case red) and so is its term (out, masked
+  351 -> 357, divergent 162 -> 156, no case red, no corpus secret freed) — but the term's own
+  work is invisible to the stages, because the field branch the fifteenth batch widened covers
+  the flag spellings the stages walk and not the ones it declines. A flag probe found in review
+  and re-run for this entry (24 spellings: the four declined names, three values, the tails blank
+  and " end") has 28 cells that only the arm masks: with the term out `--x=q19jry150l16` and
+  `--x=tkx5y0cs2vrn4bpsktexha`, the same two values behind `--_x=` and behind `--api-key.x=`, and
+  `--123-key=AbCd1234+/EfGh5678+/IjKl9012==` — fourteen spellings, each with and without a
+  trailing word — print whole on `arg`/`scrub`; the branch wants two letters in the name when the
+  value carries no frame, no dot and no digit at its head, and these names have none of that. The
+  count is the tail set's as much as the names' (a comma tail brings it to 30) and the fourteen
+  are a sample of the declined names (fifteen of them over the same values and tails leave 116
+  cells to the arm). The script is not carried in the tree, so only the shapes written here are
+  re-runnable from here. So the arm is a measured site without a stage count, and the next batch
+  either pins the family in the case or adds a frame that walks it. Four older gaps sit beside
+  it and are not this batch's — all four reproduce on the fourteenth batch's tree as they do on
+  this one: some access-key ids with two other pieces ahead of them print whole on every door
+  (`xoxb-sk-AKIAIOSFODNN7EX`, `sk-akia-AKIAIOSFODNN7EX`, `ghp_sk-AKIAIOSFODNN7EX`,
+  `glpat-sk-AKIAIOSFODNN7EX`, `akia-sk-ASIAIOSFODNN7EX`), while other spellings of that shape
+  are reached by one terminal reading on this tree (`ghp-sk-AKIAIOSFODNN7EX`,
+  `xoxb_sk-AKIAIOSFODNN7EX`, `ghp-akia-AKIAIOSFODNN7EX`, `sg.sk-AKIAIOSFODNN7EX`); the card
+  prints those same `--x=`, `--_x=` and `--api-key.x=` shapes whole on both trees (it masks
+  `--123-key=`: `--123-key=AbCd…12==`); a single-dash `-x=q19jry150l16` is printed whole by all
+  six doors; and the terminal leaves whole a flag value that ends on a mark when the name is
+  declined and no value reader reaches that value inside the cell either — `--x=q19jry150l16,`,
+  `--x=q19jry150l16;`, `--x=q19jry150l16*` and `--x=q19jry150l16|` print whole on `arg`/`scrub`
+  where the card masks them, and `--x=q19jry150l16.` prints whole on six doors, as do `!`, `:`,
+  `'`, `)`, `]`, `~`, `^`, `#` and `$` behind the same name — the marks named here are the ones
+  tried. Key-likeness is not the line: `tkx5y0cs2vrn4bpsktexha` and `q19jry150l16ab` stand
+  masked on six doors bare and whole on the terminal behind `--x=` with a comma, while
+  `--x=Ab1Cd2Ef3Gh4Ij5K,` stays masked because a value reader does reach it there. Nor is it
+  every mark behind every name: `--api-key=q19jry150l16,` and `token=q19jry150l16,` are read by
+  the branch, and `--x=Ab1Cd2Ef3Gh4Ij5K,` and `--123-key=AbCd1234+/EfGh5678+/IjKl9012==,` by a
+  value reader or by the arm (that last one is the cell that takes the arm-only count from 28 to
+  30 above), all six doors masked. The last of the four is a leak on the terminal's side for
+  `,`, `;`, `*` and `|` and on both doors for the rest named above, in a frame no stage walks:
+  the first move is a tail that spells it, then each door ending the value at the mark instead
+  of giving up on the word.
 - The frame's punctuation is still counted as a mask character in some shapes
   (`--api-key="AKIAIOSFODNN7EXAMPLE"` prints `--ap…PLE"` on the terminal, where the frame's own
   quote is inside the mask, against `--api-key="AKIA…MPLE"` on the card), and a whole JSON object

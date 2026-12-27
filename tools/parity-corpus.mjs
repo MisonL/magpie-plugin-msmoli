@@ -296,9 +296,12 @@ const report = (rows, list, only) => {
 // a member is all the frame it can spell: no assignment, flag, single-quoted, CJK-marked or
 // two-member frame is in it. Batch 14 is
 // framedFolder, and the number this stage exists to keep in view is the last one: how many
-// secret shapes a frame buys an escape from. On the frame rule's own commit and on its
-// parent the three counts below come out the same, which is what "the frame reads a path,
-// it does not hand a key back" means in numbers. --only filters the classes above; this
+// secret shapes a frame buys an escape from. Batch 14 measured that on its eight frames:
+// 3 / 3 / 3 of 288 secret shapes on the rule's own commit and on its parent alike, which is
+// what "the frame reads a path, it does not hand a key back" means in numbers. The three
+// frames added after it (the glued label, the flag and the header) reach the readers that
+// judge a key standing in the name position, and they are what moved that count: both
+// readings of the eleven-frame stage are in the batch's entry in CHANGELOG.md. --only filters the classes above; this
 // stage always prints its totals and its --list rows are the frames' own divergences.
 const FRAME_LABELS = [
   { at: "", q: '"' },
@@ -312,6 +315,14 @@ const FRAME_LABELS = [
   // key back in the clear while still reading the path correctly
   { at: '"api_key":"MyDirectory/SomeFolderName2024", "token":', q: '"' },
   { at: '[{"path":"Documents/Projects"},{"token":', q: '"', end: "}]}" },
+  // a label glued to the frame with no space, and a flag: both reach the batch 14 rule and
+  // neither the grid nor the eight frames above spelled them
+  { at: "token:", q: '"' },
+  { at: "--api-key=", q: '"' },
+  // a header's dashed name, the same spelling behind no flag: the card's field reading knew
+  // underscore names only and the grid never spelled a dashed one, so "x-api-key=wJal…"
+  // printed whole on the card beside a terminal mask on every run of this file
+  { at: "x-api-key=", q: '"' },
 ]
 
 const frameShapes = () => {
@@ -358,6 +369,135 @@ const frameReport = (list) => {
   }
 }
 
+// The name-side family: the token stands where the line names its own field, not where it
+// writes a value. The grid and the frame stage both put the secret on the right of the mark,
+// so a vendor token on the left of "=" or inside a JSON member name was measured only by the
+// suite's cases -- and a case is what a rule remembers. This stage crosses vendor names (and
+// six ordinary field names as the control, dashed and underscore-opening ones among them) with
+// the two quotes, JSON, three ordinary values and a key-shaped one on the right, and the tails.
+// The numbers to keep in view are the leak line -- a door that hands the name back whole while
+// the other one masks it -- and the three NAME-*-OVER classes, where a door ate a field's own
+// name. --only does not filter this stage (it is a class table, not a door list); --list groups
+// by name and frame only, so a family line counts the values that qualify as well as the three
+// tails: "6 x secret ghp_AbCdEfGh \"" is two values in three tails, "3 x name content-type \""
+// (the first cut's NAME-CLI-OVER) one value in three. It shows at most eight families per
+// class, and a line is that family's count, not the class total.
+const NAME_SIDE = [
+  { n: "xoxb-123456789012-abcdef", want: "secret" },
+  { n: "xoxb-2918273645-2837465023-aBcDeFg", want: "secret" },
+  { n: "ghp_AbCdEfGhIjKl9012MnOp", want: "secret" },
+  { n: "ghp_AbCdEfGhIjKl", want: "secret" },
+  { n: "ghp_AbCdEfGh", want: "secret" },
+  { n: "AKIAIOSFODNN7EXAMPLE", want: "secret" },
+  { n: "AKIAIOSFODNN7EX", want: "secret" },
+  { n: "sk-ant-api03-AbCdEfGh1234", want: "secret" },
+  { n: "token", want: "name" },
+  { n: "api_key", want: "name" },
+  // the dashed spellings are controls of their own: the field reading took dashes this batch,
+  // and a stage that walks only underscore names cannot see a dashed name eaten by a mask
+  { n: "x-api-key", want: "name" },
+  { n: "content-type", want: "name" },
+  { n: "MyDirectory", want: "name" },
+  // a name that opens on an underscore: the dashed shape this batch admitted first lost the
+  // "_" from the name question ("_private_key=Ab1C…" read as one key, found in review)
+  { n: "_private_key", want: "name" },
+]
+// a key-shaped value belongs in the set as well: whether a field keeps its name is only
+// asked where a mask wants to eat it, and a folder or a word value is kept by every door
+const NAME_VALUES = ["Notes/Data", "MyDirectory/SomeFolderName2024", "plain", "Ab1Cd2Ef3Gh4Ij5K"]
+const NAME_FRAMES = [
+  { q: '"', json: false },
+  { q: "'", json: false },
+  { q: '"', json: true },
+]
+const NAME_TAILS = ["", " end", ","]
+
+const nameShapes = () => {
+  const out = []
+  for (const { n, want } of NAME_SIDE) {
+    for (const { q, json } of NAME_FRAMES) {
+      for (const v of NAME_VALUES) {
+        for (const tail of NAME_TAILS) {
+          const line = json ? `{"${n}":${q}${v}${q}}${tail}` : `${n}=${q}${v}${q}${tail}`
+          out.push({ line, n, v, want, tail, json, q, ...runDoors(line) })
+        }
+      }
+    }
+  }
+  return out
+}
+
+const nameSideReport = (list) => {
+  const rows = nameShapes()
+  const by = new Map()
+  const add = (kind, r) => {
+    if (!by.has(kind)) by.set(kind, [])
+    by.get(kind).push(r)
+  }
+  for (const r of rows) {
+    const whole = (group) => Object.values(group).some((o) => keptContiguous(r.n, o) === r.n.length)
+    const alike = new Set(Object.values(doors(r))).size === 1
+    const cardWhole = whole(r.card)
+    const cliWhole = whole(r.cli)
+    if (r.want === "secret") {
+      if (cardWhole && cliWhole) add("NAME-BOTH-LEAK", r)
+      else if (cardWhole) add("NAME-CARD-LEAK", r)
+      else if (cliWhole) add("NAME-CLI-LEAK", r)
+      else add(alike ? "name-masked-alike" : "name-SPAN", r)
+      continue
+    }
+    // an ordinary field name: a door that masks it ate the word that says what the value
+    // is named, which is the over-mask side of the same question. Both doors doing it is a
+    // class of its own and not the agreement bucket, where an agreement is the failure doubled.
+    // The three NAME-*-OVER classes are the reading to watch on a "name" row: a name is
+    // visible there, and what happened to the value behind it is the same question the secret
+    // rows ask. So an agreement is split by whether the row came out as typed: a control name
+    // over a key-shaped value is agreed AND masked, and calling that "kept" would read as a
+    // door that did nothing.
+    if (!cardWhole && !cliWhole) add("NAME-BOTH-OVER", r)
+    else if (!cardWhole) add("NAME-CARD-OVER", r)
+    else if (!cliWhole) add("NAME-CLI-OVER", r)
+    else if (!alike) add("name-SPAN", r)
+    else add(Object.values(doors(r))[0] === r.line ? "name-kept-alike" : "name-masked-alike", r)
+  }
+  const order = [
+    "NAME-CARD-LEAK",
+    "NAME-CLI-LEAK",
+    "NAME-BOTH-LEAK",
+    "NAME-CARD-OVER",
+    "NAME-CLI-OVER",
+    "NAME-BOTH-OVER",
+    "name-SPAN",
+    "name-masked-alike",
+    "name-kept-alike",
+  ]
+  console.log(`name-side shapes ${rows.length}: ${NAME_SIDE.length} names x ${NAME_FRAMES.length} frames x ${NAME_VALUES.length} values x ${NAME_TAILS.length} tails`)
+  for (const kind of order) {
+    const hits = by.get(kind) || []
+    console.log(`${kind.padEnd(17)} ${String(hits.length).padStart(5)}`)
+    if (list > 0 && hits.length) {
+      const groups = new Map()
+      for (const r of hits) {
+        const key = `${r.want} ${r.n} ${r.json ? "json" : r.q}`
+        if (!groups.has(key)) groups.set(key, [])
+        groups.get(key).push(r)
+      }
+      const sorted = [...groups.entries()].sort((a, b) => b[1].length - a[1].length)
+      for (const [key, rs] of sorted.slice(0, Math.min(list, 8))) {
+        const r = rs[0]
+        console.log(`    ${String(rs.length).padStart(3)} x ${key}`)
+        console.log(`      line ${JSON.stringify(r.line)}`)
+        for (const [tag, out] of Object.entries(doors(r))) {
+          console.log(`      ${tag.padEnd(8)} ${JSON.stringify(out)}`)
+        }
+      }
+      if (sorted.length > Math.min(list, 8)) console.log(`    … ${sorted.length - Math.min(list, 8)} more families`)
+    }
+  }
+  const { bad, trimOnly } = intraSide(rows)
+  console.log(`name-side intra real ${bad.length} (trim-only ${trimOnly})`)
+}
+
 const main = () => {
   const argv = process.argv.slice(2)
   const at = argv.indexOf("--list")
@@ -366,6 +506,7 @@ const main = () => {
   const only = oAt >= 0 ? String(argv[oAt + 1] || "").toLowerCase() : ""
   report(shapes(), Number.isFinite(list) ? list : 0, only)
   frameReport(Number.isFinite(list) ? list : 0)
+  nameSideReport(Number.isFinite(list) ? list : 0)
 }
 
 main()

@@ -3738,8 +3738,12 @@ const vendorSpanOf = (w) => {
   // one unbroken run of 16+ is a key's length in one piece; 20+ of key
   // alphabet is a key whose pieces are short; 12+ mixing both cases with a
   // numeral is a body copied with its tail cut off
+  // (the id asked of the body, not the span: an assignment's "=" sits in the span's own
+  // alphabet, so the run's anchor at the end failed on the mark — "AKIAIOSFODNN7EX" written
+  // bare masked, glued to a mark it did not. The body is the span with the mark's tail off,
+  // which is what the id run is.)
   const key =
-    /^(?:akia|asia|aida)[A-Z0-9]{11,}$/i.test(span) ||
+    /^(?:akia|asia|aida)[A-Z0-9]{11,}$/i.test(body) ||
     pieces.some(runKey) || pieces.some(altKey) || pieces.some(digitRun) ||
     (body.length >= 20 && pieces.length >= 3 && pieces.every((p) => /^[A-Za-z0-9]+$/.test(p)) && pieces.some((p) => /[0-9]/.test(p))) ||
     (pieces.length === 1 && body.length >= 12 && /[0-9]/.test(body) && /[a-z]/.test(body) && /[A-Z]/.test(body))
@@ -7679,6 +7683,16 @@ const maskKeys = (s, letters = true) => {
       // was no name, so the value went out whole on the card while the same
       // value behind a bare "api_key=" was masked
       const left = word.slice(0, eqAt).replace(/^-+/, "").replace(/^[\[{,"'`]+/, "").replace(/["'`\]]+$/, "")
+      // the name behind a flag's dashes is spelled with dashes too ("--api-key=…"), and so
+      // is the name of a header's field ("x-api-key=…"). Asked of the underscore-only shape
+      // neither was a name, so the value behind it went out whole on the card while the
+      // terminal masked it. A dashed identifier is a name like any other here: the value is
+      // still asked the same key questions, so "content-type=text/plain" keeps its reading,
+      // and where the whole-word path used to eat the name with the value
+      // ("well-known=AbCd1234EfGh5678" -> "well…5678") the name now stays outside the mask.
+      // A name that opens on an underscore keeps that opening character: widening the shape
+      // to a dashed one and losing the "_" read "_private_key=Ab1C…" as one key
+      // ("_pri…Ij5K", found in review), which is the over-mask this branch exists to avoid.
       // a doubled "=" ("key==<body>") is the frame's too
       // a quote written as an entity is the frame's, not the value's
       // ("token=&#34;<key>&#34;" read no value at all and the whole word went
@@ -7700,7 +7714,7 @@ const maskKeys = (s, letters = true) => {
       // and the run reading below would mask it whole
       if (!CRED_NAME.test(left) && wordyCamel(value)) return word
       if (
-        /^[A-Za-z_][A-Za-z0-9_]*$/.test(left) &&
+        /^[A-Za-z_][A-Za-z0-9_-]*$/.test(left) &&
         // a name inside a frame is a field's name: the quote or bracket is the
         // only frame there is, and a one-letter JSON key ("{\"k\":\"<key>\"}")
         // is a name all the same — the value behind it still has to read as a
